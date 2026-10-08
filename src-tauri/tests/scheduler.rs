@@ -49,6 +49,7 @@ fn card(id: &str, project: &str, status: CardStatus, checkpoint: Option<&str>, p
         code: id.into(),
         title: id.into(),
         kind: CardKind::Feature,
+        priority: CardPriority::Normal,
         prompt: String::new(),
         details: String::new(),
         acceptance: vec![],

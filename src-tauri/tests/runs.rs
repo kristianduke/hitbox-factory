@@ -20,6 +20,7 @@ fn setup(db: &Connection) -> (Project, Card) {
         NewCard {
             title: "Dash ability".into(),
             kind: None,
+            priority: None,
             prompt: Some("Add a dash on Shift.".into()),
             details: Some("Use the new Input System.".into()),
             acceptance: Some(vec![ChecklistItem { id: "a".into(), text: "Dash covers 3 units".into(), done: false }]),

@@ -162,6 +162,8 @@ pub fn migrations() -> Migrations<'static> {
     M::up("ALTER TABLE cards ADD COLUMN merged_commit TEXT;"),
     // Push the base branch to `origin` after each approved merge.
     M::up("ALTER TABLE projects ADD COLUMN push_after_merge INTEGER NOT NULL DEFAULT 0;"),
+    // 'low' | 'normal' | 'high' | 'urgent'
+    M::up("ALTER TABLE cards ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal';"),
     ])
 }
 

@@ -180,6 +180,7 @@ export type Card = {
 	code: string,
 	title: string,
 	kind: CardKind,
+	priority: CardPriority,
 	prompt: string,
 	details: string,
 	acceptance: ChecklistItem[],
@@ -224,6 +225,7 @@ export type CardPatch = CardPatch_Serialize | CardPatch_Deserialize;
 export type CardPatch_Deserialize = {
 	title?: string | null,
 	kind?: CardKind | null,
+	priority?: CardPriority | null,
 	prompt?: string | null,
 	details?: string | null,
 	acceptance?: ChecklistItem[] | null,
@@ -237,6 +239,7 @@ export type CardPatch_Deserialize = {
 export type CardPatch_Serialize = {
 	title: string | null,
 	kind: CardKind | null,
+	priority: CardPriority | null,
 	prompt: string | null,
 	details: string | null,
 	acceptance: ChecklistItem[] | null,
@@ -246,6 +249,9 @@ export type CardPatch_Serialize = {
 	effort?: string | null,
 	budgetUsd?: number | null,
 };
+
+/**  How soon a card should run, relative to the others it waits with. */
+export type CardPriority = "low" | "normal" | "high" | "urgent";
 
 /**  Where a card is in its life. Also its board column. */
 export type CardStatus = "backlog" | 
@@ -376,6 +382,8 @@ export type GithubStatus = {
 export type NewCard = {
 	title: string,
 	kind?: CardKind | null,
+	/**  Defaults to Normal. */
+	priority?: CardPriority | null,
 	prompt?: string | null,
 	details?: string | null,
 	acceptance?: ChecklistItem[] | null,

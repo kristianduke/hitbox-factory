@@ -1,4 +1,6 @@
-import type { CardKind, CardStatus, Checkpoint, PermissionMode } from './bindings'
+import { ChevronDown, ChevronUp, ChevronsUp, Minus } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
+import type { CardKind, CardPriority, CardStatus, Checkpoint, PermissionMode } from './bindings'
 import type { BadgeTone } from './components/ui/Badge'
 import type { SelectOption } from './components/ui/Select'
 
@@ -37,6 +39,15 @@ export const KINDS: { value: CardKind; label: string; tone: BadgeTone }[] = [
   { value: 'research', label: 'Research', tone: 'warn' },
 ]
 export const kindOf = (k: CardKind) => KINDS.find((x) => x.value === k) ?? KINDS[0]
+
+/** Highest first, the order a picker lists them. */
+export const PRIORITIES: { value: CardPriority; label: string; icon: LucideIcon; colour: string }[] = [
+  { value: 'urgent', label: 'Urgent', icon: ChevronsUp, colour: 'text-danger' },
+  { value: 'high', label: 'High', icon: ChevronUp, colour: 'text-warn' },
+  { value: 'normal', label: 'Normal', icon: Minus, colour: 'text-fg-faint' },
+  { value: 'low', label: 'Low', icon: ChevronDown, colour: 'text-fg-faint' },
+]
+export const priorityOf = (p: CardPriority) => PRIORITIES.find((x) => x.value === p) ?? PRIORITIES[2]
 
 /** Model aliases: the CLI resolves each to the latest of that family. */
 export const MODELS: SelectOption[] = [

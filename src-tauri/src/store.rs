@@ -337,7 +337,7 @@ pub fn reorder_checkpoints(db: &Connection, project_id: &str, ids: &[String]) ->
 
 const CARD_COLS: &str = "c.id, c.project_id, c.number, p.key, c.title, c.kind, c.prompt, c.details, c.acceptance, c.tags, \
      c.checkpoint_id, c.model, c.effort, c.budget_usd, c.status, c.position, c.branch, c.worktree_path, \
-     c.session_id, c.created_at, c.updated_at";
+     c.session_id, c.created_at, c.updated_at, c.priority";
 
 fn card_row(r: &Row) -> rusqlite::Result<Card> {
     let number: i32 = r.get(2)?;
@@ -349,6 +349,7 @@ fn card_row(r: &Row) -> rusqlite::Result<Card> {
         code: format!("{key}-{number}"),
         title: r.get(4)?,
         kind: dec(r.get(5)?)?,
+        priority: dec(r.get(21)?)?,
         prompt: r.get(6)?,
         details: r.get(7)?,
         acceptance: dec_json(r.get(8)?)?,
@@ -437,8 +438,8 @@ pub fn create_card(db: &Connection, project_id: &str, input: NewCard) -> AppResu
     let t = now();
     tx.execute(
         "INSERT INTO cards (id, project_id, number, title, kind, prompt, details, acceptance, tags, checkpoint_id,
-                            model, effort, budget_usd, status, position, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)",
+                            model, effort, budget_usd, status, position, created_at, updated_at, priority)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16, ?17)",
         params![
             id,
             project_id,
@@ -455,7 +456,8 @@ pub fn create_card(db: &Connection, project_id: &str, input: NewCard) -> AppResu
             input.budget_usd,
             enc(&status),
             position,
-            t
+            t,
+            enc(&input.priority.unwrap_or(CardPriority::Normal))
         ],
     )?;
     tx.commit()?;
@@ -468,6 +470,7 @@ pub fn update_card(db: &Connection, id: &str, p: CardPatch) -> AppResult<Card> {
     let mut sets: Vec<(&str, V)> = Vec::new();
     if let Some(v) = p.title { sets.push(("title", V::Text(required(&v, "The title")?))) }
     if let Some(v) = p.kind { sets.push(("kind", V::Text(enc(&v)))) }
+    if let Some(v) = p.priority { sets.push(("priority", V::Text(enc(&v)))) }
     if let Some(v) = p.prompt { sets.push(("prompt", V::Text(v))) }
     if let Some(v) = p.details { sets.push(("details", V::Text(v))) }
     if let Some(v) = p.acceptance { sets.push(("acceptance", V::Text(serde_json::to_string(&v)?))) }
