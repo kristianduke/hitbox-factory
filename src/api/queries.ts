@@ -1,0 +1,223 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { commands } from '../bindings'
+import type {
+  Card,
+  CardPatch_Deserialize as CardPatch,
+  CardStatus,
+  CheckpointPatch_Deserialize as CheckpointPatch,
+  NewCard,
+  NewCheckpoint,
+  NewProject,
+  ProjectPatch_Deserialize as ProjectPatch,
+} from '../bindings'
+import { unwrap } from './client'
+
+/**
+ * Query keys in one place. Mutations invalidate by prefix: anything under
+ * `['projects', id]` refreshes when that project's data changes.
+ */
+export const keys = {
+  projects: ['projects'] as const,
+  summaries: ['projects', 'summaries'] as const,
+  project: (id: string) => ['projects', id] as const,
+  checkpoints: (projectId: string) => ['projects', projectId, 'checkpoints'] as const,
+  cards: (projectId: string) => ['projects', projectId, 'cards'] as const,
+}
+
+// ---------------------------------------------------------------- projects
+
+export function useProjects() {
+  return useQuery({ queryKey: keys.projects, queryFn: () => unwrap(commands.listProjects()) })
+}
+
+export function useProjectSummaries() {
+  return useQuery({ queryKey: keys.summaries, queryFn: () => unwrap(commands.projectSummaries()) })
+}
+
+export function useProject(id: string) {
+  return useQuery({ queryKey: keys.project(id), queryFn: () => unwrap(commands.getProject(id)) })
+}
+
+export function useCreateProject() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: NewProject) => unwrap(commands.createProject(input)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.projects }),
+  })
+}
+
+export function useUpdateProject(id: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (patch: ProjectPatch) => unwrap(commands.updateProject(id, patch)),
+    onSuccess: (project) => {
+      qc.setQueryData(keys.project(id), project)
+      // Card codes embed the key, so a key change reaches the cards too.
+      qc.invalidateQueries({ queryKey: keys.projects })
+    },
+  })
+}
+
+export function useDeleteProject() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => unwrap(commands.deleteProject(id)),
+    onSuccess: (_, id) => {
+      qc.removeQueries({ queryKey: keys.project(id) })
+      qc.invalidateQueries({ queryKey: keys.projects })
+    },
+  })
+}
+
+export function useInspectRepo() {
+  return useMutation({ mutationFn: (path: string) => unwrap(commands.inspectRepo(path)) })
+}
+
+/** `git init` a folder, with a first commit. */
+export function useInitRepo() {
+  return useMutation({ mutationFn: (path: string) => unwrap(commands.initRepo(path)) })
+}
+
+// ------------------------------------------------------------- checkpoints
+
+export function useCheckpoints(projectId: string) {
+  return useQuery({
+    queryKey: keys.checkpoints(projectId),
+    queryFn: () => unwrap(commands.listCheckpoints(projectId)),
+  })
+}
+
+export function useCreateCheckpoint(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: NewCheckpoint) => unwrap(commands.createCheckpoint(projectId, input)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.checkpoints(projectId) }),
+  })
+}
+
+export function useUpdateCheckpoint(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: CheckpointPatch }) =>
+      unwrap(commands.updateCheckpoint(id, patch)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.checkpoints(projectId) }),
+  })
+}
+
+export function useDeleteCheckpoint(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => unwrap(commands.deleteCheckpoint(id)),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.checkpoints(projectId) })
+      // Cards in it fell back to no checkpoint.
+      qc.invalidateQueries({ queryKey: keys.cards(projectId) })
+    },
+  })
+}
+
+export function useReorderCheckpoints(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (ids: string[]) => unwrap(commands.reorderCheckpoints(projectId, ids)),
+    onSuccess: (list) => qc.setQueryData(keys.checkpoints(projectId), list),
+  })
+}
+
+// ------------------------------------------------------------------- cards
+
+export function useCards(projectId: string) {
+  return useQuery({ queryKey: keys.cards(projectId), queryFn: () => unwrap(commands.listCards(projectId)) })
+}
+
+/** Swap one card in the cached list, so an edit shows without a refetch. */
+function patchCached(qc: ReturnType<typeof useQueryClient>, card: Card) {
+  qc.setQueryData<Card[]>(keys.cards(card.projectId), (list) =>
+    list?.map((c) => (c.id === card.id ? card : c)),
+  )
+}
+
+export function useCreateCard(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: NewCard) => unwrap(commands.createCard(projectId, input)),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.cards(projectId) })
+      qc.invalidateQueries({ queryKey: keys.summaries })
+    },
+  })
+}
+
+export function useUpdateCard() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: CardPatch }) => unwrap(commands.updateCard(id, patch)),
+    onSuccess: (card) => patchCached(qc, card),
+  })
+}
+
+/**
+ * Moves are optimistic: the board has already shown the card in its new place
+ * by the time this runs. On success the server's list (with renumbered
+ * positions) replaces the cache; on failure the cache is rolled back.
+ */
+export function useMoveCard(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, status, index }: { id: string; status: CardStatus; index: number; optimistic: Card[] }) =>
+      unwrap(commands.moveCard(id, status, index)),
+    onMutate: async ({ optimistic }) => {
+      await qc.cancelQueries({ queryKey: keys.cards(projectId) })
+      const previous = qc.getQueryData<Card[]>(keys.cards(projectId))
+      qc.setQueryData(keys.cards(projectId), optimistic)
+      return { previous }
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.previous) qc.setQueryData(keys.cards(projectId), ctx.previous)
+    },
+    onSuccess: (list) => {
+      qc.setQueryData(keys.cards(projectId), list)
+      qc.invalidateQueries({ queryKey: keys.summaries })
+    },
+  })
+}
+
+export function useDeleteCard(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => unwrap(commands.deleteCard(id)),
+    onSuccess: (_, id) => {
+      qc.setQueryData<Card[]>(keys.cards(projectId), (list) => list?.filter((c) => c.id !== id))
+      qc.invalidateQueries({ queryKey: keys.summaries })
+    },
+  })
+}
+
+export function useAddAttachments(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ cardId, paths }: { cardId: string; paths: string[] }) =>
+      unwrap(commands.addAttachments(cardId, paths)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.cards(projectId) }),
+  })
+}
+
+export function useDeleteAttachment(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => unwrap(commands.deleteAttachment(id)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.cards(projectId) }),
+  })
+}
+
+/** Several cards to one status (multi-select). Not optimistic: the result says what moved. */
+export function useMoveCards(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ ids, status }: { ids: string[]; status: CardStatus }) => unwrap(commands.moveCards(ids, status)),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: keys.cards(projectId) })
+      qc.invalidateQueries({ queryKey: keys.summaries })
+    },
+  })
+}

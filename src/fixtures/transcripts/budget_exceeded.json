@@ -1,0 +1,34 @@
+[
+  {
+    "type": "started",
+    "sessionId": "8f1e5d2c-3208-410d-be80-7b12eb97f6d9",
+    "model": "claude-haiku-5-5",
+    "cwd": "C:\\Projects\\Fighter"
+  },
+  {
+    "type": "tool_use",
+    "id": "toolu_018wAaEjidwN3hikyyScfBje",
+    "name": "Write",
+    "summary": "Write story.txt",
+    "input": "{\n  \"content\": \"The lighthouse keeper's daughter, Mara, had never seen the sea up close. Her father kept the lamp lit every night, and every night he told her the same thing: the light was not for the ships. The light was for whoever was still out there, trying to find their way home.\\n\\nShe didn't believe him until the storm.\\n\\nIt came in at dusk, a wall of grey water that swallowed the horizon. The radio crackled with a voice she didn't recognize, calling out coordinates in a language she half knew. Her father was sick in bed, his breath rattling, so the lamp fell to her.\\n\\nShe climbed the spiral stairs with a flask of tea in one hand and a torch in the other. The wind shook the glass. At the top, she checked the wick, turned the brass crank, and watched the beam sweep across the churning dark.\\n\\nFor an hour, nothing. Then, far out, a single red flare bloomed and died.\\n\\nShe kept the light turning. Her arms ached. She counted the rotations the way her father had taught her, one, two, three, until the numbers blurred into a kind of prayer.\\n\\nNear midnight, a small boat appeared at the edge of the beam, rocking wildly, its single lantern swinging. Mara leaned out the window and waved both arms. The boat turned toward her, slowly, steadily, following the path of light.\\n\\nBy dawn, the storm had broken. Three fishermen sat wrapped in blankets, sipping the tea she'd made hours before. Her father stood in the doorway, leaning on the frame, staring at her as if she were a stranger.\\n\\n\\\"You kept it lit,\\\" he said.\\n\\n\\\"You told me it was for whoever was still out there,\\\" she replied. \\\"So I kept looking.\\\"\\n\\nHe nodded, and for the first time, she understood.\\n\",\n  \"file_path\": \"C:/Projects/Fighter/story.txt\"\n}"
+  },
+  {
+    "type": "finished",
+    "outcome": "error_max_budget_usd",
+    "isError": true,
+    "usage": {
+      "costUsd": 0.00494406,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "numTurns": 1,
+      "durationMs": 13733.0
+    },
+    "report": null,
+    "errors": [
+      "Reached maximum budget ($0.001)"
+    ],
+    "permissionDenials": []
+  }
+]

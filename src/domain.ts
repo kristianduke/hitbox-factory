@@ -1,0 +1,140 @@
+import type { CardKind, CardStatus, Checkpoint, PermissionMode } from './bindings'
+import type { BadgeTone } from './components/ui/Badge'
+import type { SelectOption } from './components/ui/Select'
+
+/** Board columns, in order. Status is the column. */
+export const STATUSES: { id: CardStatus; title: string; accent?: string; hint: string }[] = [
+  { id: 'backlog', title: 'Backlog', hint: 'Planned, not yet handed to an agent.' },
+  { id: 'queued', title: 'Queued', accent: 'var(--color-fg-faint)', hint: 'Waiting for a free agent, or for its checkpoint to open.' },
+  { id: 'running', title: 'Running', accent: 'var(--color-accent)', hint: 'An agent is working on it.' },
+  { id: 'needs_input', title: 'Needs input', accent: 'var(--color-warn)', hint: 'The agent stopped with questions, or the run failed.' },
+  { id: 'review', title: 'Review', accent: '#60a5fa', hint: 'The agent says it’s done. Test it.' },
+  { id: 'done', title: 'Done', hint: 'Accepted and merged.' },
+]
+
+export const statusTitle = (s: CardStatus) => STATUSES.find((x) => x.id === s)?.title ?? s
+
+/**
+ * Which moves a person may make by drag. Mirrors `manual_move_allowed` in
+ * src-tauri/src/store.rs. The server enforces it; this keeps the board from
+ * offering moves the server will refuse.
+ */
+export function canMoveManually(from: CardStatus, to: CardStatus): boolean {
+  if (from === to) return true
+  if (to === 'running') return false
+  if ((from === 'backlog' && to === 'queued') || (from === 'queued' && to === 'backlog')) return true
+  if (from === 'review' && to === 'done') return true
+  if (from === 'done' && to === 'backlog') return true
+  if ((from === 'needs_input' || from === 'review') && to === 'backlog') return true
+  return false
+}
+
+export const KINDS: { value: CardKind; label: string; tone: BadgeTone }[] = [
+  { value: 'feature', label: 'Feature', tone: 'accent' },
+  { value: 'system', label: 'System', tone: 'neutral' },
+  { value: 'bug', label: 'Bug', tone: 'danger' },
+  { value: 'task', label: 'Task', tone: 'neutral' },
+  { value: 'research', label: 'Research', tone: 'warn' },
+]
+export const kindOf = (k: CardKind) => KINDS.find((x) => x.value === k) ?? KINDS[0]
+
+/** Model aliases: the CLI resolves each to the latest of that family. */
+export const MODELS: SelectOption[] = [
+  { value: 'fable', label: 'Fable', description: 'Most capable, for big or ambiguous work' },
+  { value: 'opus', label: 'Opus', description: 'Deep reasoning, larger systems' },
+  { value: 'sonnet', label: 'Sonnet', description: 'Balanced default for most cards' },
+  { value: 'haiku', label: 'Haiku', description: 'Fast and cheap, for small clear tasks' },
+]
+export const modelLabel = (m: string) => MODELS.find((x) => x.value === m)?.label ?? m
+
+export const EFFORTS: SelectOption[] = [
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+  { value: 'xhigh', label: 'Extra high' },
+  { value: 'max', label: 'Max' },
+]
+export const effortLabel = (e: string) => EFFORTS.find((x) => x.value === e)?.label ?? e
+
+export const PERMISSION_MODES: (SelectOption & { value: PermissionMode })[] = [
+  {
+    value: 'acceptEdits',
+    label: 'Edits + allowlisted commands',
+    description: 'File edits are automatic; only the commands listed below may run.',
+  },
+  { value: 'auto', label: 'Automatic', description: 'Claude Code decides. Anything needing approval is refused.' },
+  {
+    value: 'bypassPermissions',
+    label: 'Fully autonomous',
+    description: 'No checks at all. Agents can run any command on this machine.',
+  },
+]
+
+// --------------------------------------------------------------- checkpoints
+
+/**
+ * Checkpoints grouped into tracks: a track is a chain that starts at a
+ * checkpoint with no link (or a link to a missing one). Tracks run in
+ * parallel; within one, each waits on the one it follows.
+ */
+export interface Track {
+  /** The head checkpoint's id. */
+  id: string
+  name: string
+  /** 0-based, in priority order of the heads; drives the track colour. */
+  index: number
+}
+
+export function tracksOf(checkpoints: Checkpoint[]): Map<string, Track> {
+  const byId = new Map(checkpoints.map((c) => [c.id, c]))
+  const headOf = (c: Checkpoint): Checkpoint => {
+    const seen = new Set<string>()
+    let cur = c
+    while (cur.afterCheckpointId && byId.has(cur.afterCheckpointId) && !seen.has(cur.id)) {
+      seen.add(cur.id)
+      cur = byId.get(cur.afterCheckpointId)!
+    }
+    return cur
+  }
+  const heads = checkpoints.filter((c) => headOf(c).id === c.id)
+  const trackOfHead = new Map(heads.map((h, i) => [h.id, { id: h.id, name: h.name, index: i }]))
+  return new Map(checkpoints.map((c) => [c.id, trackOfHead.get(headOf(c).id)!]))
+}
+
+/** A small, theme-safe palette for telling tracks apart. */
+const TRACK_COLOURS = ['#34d399', '#60a5fa', '#f472b6', '#fbbf24', '#a78bfa', '#22d3ee', '#fb923c']
+export const trackColour = (index: number) => TRACK_COLOURS[index % TRACK_COLOURS.length]
+
+/** Done / total cards for a checkpoint, and whether it counts as complete. */
+export function checkpointProgress(
+  checkpoint: Checkpoint,
+  cards: { checkpointId: string | null; status: CardStatus }[],
+) {
+  const mine = cards.filter((c) => c.checkpointId === checkpoint.id)
+  const done = mine.filter((c) => c.status === 'done').length
+  const complete = checkpoint.completedOverride || (mine.length > 0 && done === mine.length)
+  return { total: mine.length, done, complete }
+}
+
+/**
+ * Is a card in `checkpointId` free to start? Every checkpoint up its chain must
+ * be complete. Mirrors the scheduler's gate (milestone 3).
+ */
+export function gateFor(
+  checkpointId: string | null,
+  checkpoints: Checkpoint[],
+  cards: { checkpointId: string | null; status: CardStatus }[],
+): { open: true } | { open: false; waitingOn: Checkpoint } {
+  if (!checkpointId) return { open: true }
+  const byId = new Map(checkpoints.map((c) => [c.id, c]))
+  const seen = new Set<string>()
+  let cur = byId.get(checkpointId)
+  while (cur?.afterCheckpointId && !seen.has(cur.id)) {
+    seen.add(cur.id)
+    const prev = byId.get(cur.afterCheckpointId)
+    if (!prev) break
+    if (!checkpointProgress(prev, cards).complete) return { open: false, waitingOn: prev }
+    cur = prev
+  }
+  return { open: true }
+}

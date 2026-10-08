@@ -1,0 +1,190 @@
+//! The app's SQLite database: opening it and keeping its schema current.
+//!
+//! One file in the app data dir. Migrations are append-only: never edit one
+//! that has shipped; add the next. `rusqlite_migration` tracks the applied
+//! count in SQLite's `user_version`, so there's no bookkeeping table.
+
+use rusqlite::Connection;
+use rusqlite_migration::{Migrations, M};
+use std::path::Path;
+
+use crate::error::AppResult;
+
+pub fn migrations() -> Migrations<'static> {
+    Migrations::new(vec![M::up(
+        r#"
+        CREATE TABLE projects (
+            id               TEXT PRIMARY KEY,
+            name             TEXT NOT NULL,
+            -- Card code prefix: HB → HB-1, HB-2…
+            key              TEXT NOT NULL,
+            repo_path        TEXT NOT NULL,
+            base_branch      TEXT NOT NULL DEFAULT 'main',
+            -- 'subscription' | 'api_key'
+            billing          TEXT NOT NULL DEFAULT 'subscription',
+            -- 'acceptEdits' (with allowed_tools) | 'auto' | 'bypassPermissions'
+            permission_mode  TEXT NOT NULL DEFAULT 'acceptEdits',
+            allowed_tools    TEXT NOT NULL DEFAULT '[]',
+            default_model    TEXT NOT NULL DEFAULT 'sonnet',
+            default_effort   TEXT NOT NULL DEFAULT 'high',
+            max_concurrent   INTEGER NOT NULL DEFAULT 2,
+            mcp_config_path  TEXT,
+            -- Prepended to every prompt: what the project is, conventions, where things live.
+            brief            TEXT NOT NULL DEFAULT '',
+            budget_usd       REAL,
+            active           INTEGER NOT NULL DEFAULT 1,
+            next_card_number INTEGER NOT NULL DEFAULT 1,
+            created_at       REAL NOT NULL,
+            updated_at       REAL NOT NULL
+        );
+
+        CREATE TABLE checkpoints (
+            id                  TEXT PRIMARY KEY,
+            project_id          TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            name                TEXT NOT NULL,
+            description         TEXT NOT NULL DEFAULT '',
+            -- Priority across the whole project: lower runs first.
+            sort_order          INTEGER NOT NULL,
+            -- The checkpoint that must be complete before this one's cards can start.
+            -- NULL = the head of its own chain (an independent queue).
+            after_checkpoint_id TEXT REFERENCES checkpoints(id) ON DELETE SET NULL,
+            completed_override  INTEGER NOT NULL DEFAULT 0,
+            created_at          REAL NOT NULL
+        );
+        CREATE INDEX checkpoints_project ON checkpoints(project_id, sort_order);
+
+        CREATE TABLE cards (
+            id            TEXT PRIMARY KEY,
+            project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            number        INTEGER NOT NULL,
+            title         TEXT NOT NULL,
+            -- 'feature' | 'system' | 'bug' | 'task' | 'research'
+            kind          TEXT NOT NULL DEFAULT 'feature',
+            -- What the agent is asked to do (markdown).
+            prompt        TEXT NOT NULL DEFAULT '',
+            -- Supporting context: design notes, references, constraints (markdown).
+            details       TEXT NOT NULL DEFAULT '',
+            -- JSON: [{ id, text, done }]
+            acceptance    TEXT NOT NULL DEFAULT '[]',
+            -- JSON: [{ label, tone }]
+            tags          TEXT NOT NULL DEFAULT '[]',
+            checkpoint_id TEXT REFERENCES checkpoints(id) ON DELETE SET NULL,
+            -- NULL = the project's default.
+            model         TEXT,
+            effort        TEXT,
+            budget_usd    REAL,
+            -- 'backlog' | 'queued' | 'running' | 'needs_input' | 'review' | 'done'
+            status        TEXT NOT NULL DEFAULT 'backlog',
+            -- Order within its status column.
+            position      INTEGER NOT NULL DEFAULT 0,
+            -- Filled in once work starts (milestone 2).
+            branch        TEXT,
+            worktree_path TEXT,
+            session_id    TEXT,
+            created_at    REAL NOT NULL,
+            updated_at    REAL NOT NULL,
+            UNIQUE (project_id, number)
+        );
+        CREATE INDEX cards_project ON cards(project_id, status, position);
+
+        CREATE TABLE attachments (
+            id          TEXT PRIMARY KEY,
+            card_id     TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+            file_name   TEXT NOT NULL,
+            -- Absolute path of our copy, under the app data dir.
+            stored_path TEXT NOT NULL,
+            -- 'image' | 'document' | 'other'
+            kind        TEXT NOT NULL,
+            size_bytes  REAL NOT NULL,
+            created_at  REAL NOT NULL
+        );
+        CREATE INDEX attachments_card ON attachments(card_id);
+        "#,
+    ),
+    // Milestone 2: agent runs, their transcripts, the card conversation, settings.
+    M::up(
+        r#"
+        CREATE TABLE runs (
+            id                 TEXT PRIMARY KEY,
+            card_id            TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+            project_id         TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            -- 'initial' | 'answer' | 'fix' | 'rebase'
+            kind               TEXT NOT NULL,
+            -- 'running' | 'complete' | 'needs_input' | 'failed' | 'stopped'
+            status             TEXT NOT NULL,
+            session_id         TEXT,
+            model              TEXT NOT NULL,
+            effort             TEXT NOT NULL,
+            -- The prompt as sent, for the record.
+            prompt             TEXT NOT NULL,
+            started_at         REAL NOT NULL,
+            ended_at           REAL,
+            -- JSON RunUsage / AgentReport, once known.
+            usage              TEXT,
+            report             TEXT,
+            error              TEXT
+        );
+        CREATE INDEX runs_card ON runs(card_id, started_at);
+        CREATE INDEX runs_recent ON runs(started_at);
+
+        CREATE TABLE run_events (
+            run_id  TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+            seq     INTEGER NOT NULL,
+            at      REAL NOT NULL,
+            -- JSON TranscriptItem.
+            item    TEXT NOT NULL,
+            PRIMARY KEY (run_id, seq)
+        );
+
+        CREATE TABLE card_thread (
+            id         TEXT PRIMARY KEY,
+            card_id    TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+            run_id     TEXT REFERENCES runs(id) ON DELETE SET NULL,
+            -- 'report' | 'answer' | 'review' | 'system'
+            kind       TEXT NOT NULL,
+            body       TEXT NOT NULL,
+            report     TEXT,
+            created_at REAL NOT NULL
+        );
+        CREATE INDEX card_thread_card ON card_thread(card_id, created_at);
+
+        CREATE TABLE settings (
+            key   TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+
+        -- A run that was mid-flight when the app last closed can't be resumed
+        -- as a live process; the startup sweep marks those runs stopped.
+        "#,
+    ),
+    // The merge commit an approved card became, so its changes stay viewable
+    // after its branch and worktree are gone.
+    M::up("ALTER TABLE cards ADD COLUMN merged_commit TEXT;"),
+    // Push the base branch to `origin` after each approved merge.
+    M::up("ALTER TABLE projects ADD COLUMN push_after_merge INTEGER NOT NULL DEFAULT 0;"),
+    ])
+}
+
+/// Open (creating if needed) and migrate the database at `path`.
+pub fn open(path: &Path) -> AppResult<Connection> {
+    let mut conn = Connection::open(path)?;
+    configure(&conn)?;
+    migrations().to_latest(&mut conn)?;
+    Ok(conn)
+}
+
+/// An in-memory database with the full schema, for tests.
+#[doc(hidden)]
+pub fn open_in_memory() -> AppResult<Connection> {
+    let mut conn = Connection::open_in_memory()?;
+    configure(&conn)?;
+    migrations().to_latest(&mut conn)?;
+    Ok(conn)
+}
+
+fn configure(conn: &Connection) -> AppResult<()> {
+    // Foreign keys are off by default in SQLite; the cascades depend on them.
+    // WAL keeps the UI's reads from waiting on a long write.
+    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
+    Ok(())
+}

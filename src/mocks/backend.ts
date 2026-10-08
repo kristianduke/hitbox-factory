@@ -1,0 +1,499 @@
+/**
+ * An in-memory stand-in for the Rust backend, for Storybook. It answers the
+ * same commands (`mockIPC` routes `invoke` here) over a seeded project with a
+ * card in every state, whose runs replay real recorded transcripts.
+ *
+ * Not a second implementation of the app's rules; just enough behaviour for
+ * screens to be explored and play-tested: moves, edits, starting, answering,
+ * approving, stopping.
+ */
+import type {
+  AgentReport,
+  Card,
+  CardDiff,
+  UsageRecord,
+  CardStatus,
+  Checkpoint,
+  ErrorPayload,
+  GithubRepo,
+  GithubStatus,
+  Project,
+  RemoteInfo,
+  UpdateInfo,
+  RateLimit,
+  Run,
+  RunEventRecord,
+  Settings,
+  StatusCounts,
+  ThreadEntry,
+  TranscriptItem,
+} from '../bindings'
+import { emit } from '@tauri-apps/api/event'
+import budgetJson from '../fixtures/transcripts/budget_exceeded.json'
+import completeJson from '../fixtures/transcripts/complete.json'
+import needsInputJson from '../fixtures/transcripts/needs_input.json'
+import cardDiffJson from '../fixtures/diffs/card.json'
+
+type Args = Record<string, unknown>
+
+const MIN = 60_000
+
+export class MockBackend {
+  projects: Project[] = []
+  checkpoints: Checkpoint[] = []
+  cards: Card[] = []
+  runs: Run[] = []
+  events = new Map<string, RunEventRecord[]>()
+  thread: ThreadEntry[] = []
+  rateLimit: RateLimit | null = null
+  settings: Settings = { claudePath: '', maxConcurrent: 4 }
+  apiKey: string | null = null
+  usage: UsageRecord[] = []
+  github: GithubStatus = { installed: true, login: 'hitbox-dev' }
+  githubRepos: GithubRepo[] = []
+  remotes = new Map<string, RemoteInfo>()
+  /** What the update feed offers; null = up to date. Updates are off unless `updates` is set. */
+  update: UpdateInfo | null = null
+  updates = false
+  /** Folders that are git repositories; any path containing "nogit" isn't, until initialised. */
+  initialised = new Set<string>()
+  private seq = 0
+
+  constructor(seed: (b: MockBackend) => void = seedDemo) {
+    seed(this)
+  }
+
+  id(prefix: string) {
+    return `${prefix}-${++this.seq}`
+  }
+
+  /** The `mockIPC` callback. Throws `{ kind, message }` like the real commands. */
+  handle = (cmd: string, payload?: unknown): unknown => {
+    const args = (payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {}) as Args
+    const fn = (this.commands as Record<string, (a: Args) => unknown>)[cmd]
+    if (!fn) {
+      // Plugins (dialog, opener, event) and anything not modelled: a harmless no-op.
+      return null
+    }
+    // A copy, as real IPC delivers: handing out our own arrays would let the
+    // query cache share state with the backend and miss later changes.
+    const result = fn(args)
+    return result === undefined ? null : structuredClone(result)
+  }
+
+  private fail(message: string, kind: ErrorPayload['kind'] = 'invalid'): never {
+    throw { kind, message } satisfies ErrorPayload
+  }
+
+  private card(id: unknown) {
+    return this.cards.find((c) => c.id === id) ?? this.fail('That card no longer exists.', 'not_found')
+  }
+
+  private setStatus(card: Card, status: CardStatus) {
+    const position = this.cards.filter((c) => c.projectId === card.projectId && c.status === status).length
+    Object.assign(card, { status, position, updatedAt: Date.now() })
+    // As the real runner does: tell the UI, which refetches.
+    setTimeout(() => void emit('card-changed', { projectId: card.projectId, cardId: card.id }), 0)
+  }
+
+  private commands = {
+    list_projects: () => this.projects,
+    inspect_repo: ({ path }: Args) => {
+      const p = String(path)
+      if (!p.trim()) this.fail("That folder doesn't exist.")
+      if (/nogit/i.test(p) && !this.initialised.has(p)) throw { kind: 'not_a_repo', message: "That folder isn't inside a git repository." }
+      return { path: p, branches: ['main'], currentBranch: 'main', isUnity: /unity|game|fighter/i.test(p) }
+    },
+    create_project: ({ input }: Args) => {
+      const i = input as { name: string; key: string; repoPath: string; baseBranch: string }
+      const project: Project = { ...this.projects[0], ...i, id: this.id('project'), brief: '', budgetUsd: null, createdAt: Date.now(), updatedAt: Date.now() }
+      this.projects.push(project)
+      return project
+    },
+    init_repo: ({ path }: Args) => {
+      this.initialised.add(String(path))
+      return { path: String(path), branches: ['main'], currentBranch: 'main', isUnity: false }
+    },
+    github_status: () => this.github,
+    github_login_start: () => {
+      if (!this.github.installed) this.fail("The GitHub CLI (gh) isn't installed. Get it from cli.github.com, then try again.")
+      // The person enters the code on GitHub a moment later.
+      setTimeout(() => {
+        this.github = { ...this.github, login: 'hitbox-dev' }
+        void emit('github-changed', { error: null })
+      }, 1200)
+      return { code: 'C0DE-1234', url: 'https://github.com/login/device' }
+    },
+    github_login_cancel: () => null,
+    github_logout: () => {
+      this.github = { ...this.github, login: null }
+      return null
+    },
+    github_repos: () => this.githubRepos,
+    github_clone: ({ repo, parent }: Args) => {
+      const name = String(repo).split('/').pop()!.replace(/\.git$/, '')
+      if (!String(parent).trim()) this.fail('Choose an existing folder to clone into.')
+      return `${String(parent).replace(/[\\/]+$/, '')}\\${name}`
+    },
+    project_remote: ({ projectId }: Args) => this.remotes.get(projectId as string) ?? { url: null, github: null, unpushed: null },
+    publish_project: ({ projectId, name }: Args) => {
+      const remote: RemoteInfo = { url: `https://github.com/${this.github.login}/${name}.git`, github: `${this.github.login}/${name}`, unpushed: 0 }
+      this.remotes.set(projectId as string, remote)
+      return remote
+    },
+    push_project: ({ projectId }: Args) => {
+      const remote = this.remotes.get(projectId as string) ?? this.fail('This repository has no origin remote to push to.')
+      remote.unpushed = 0
+      return remote
+    },
+    app_version: () => ({ version: '0.1.0', updates: this.updates }),
+    update_check: () => this.update,
+    update_install: () => new Promise(() => {}), // downloads "forever": the app would restart
+    get_project: ({ id }: Args) => this.projects.find((p) => p.id === id) ?? this.fail('That project no longer exists.', 'not_found'),
+    project_summaries: () =>
+      this.projects.map((p) => {
+        const counts: StatusCounts = { backlog: 0, queued: 0, running: 0, needsInput: 0, review: 0, done: 0 }
+        for (const c of this.cards.filter((c) => c.projectId === p.id)) {
+          const key = ({ needs_input: 'needsInput' } as Record<string, keyof StatusCounts>)[c.status] ?? (c.status as keyof StatusCounts)
+          counts[key]++
+        }
+        return { projectId: p.id, counts }
+      }),
+    update_project: ({ id, patch }: Args) => {
+      const p = this.projects.find((x) => x.id === id)!
+      Object.assign(p, stripUndefined(patch as object), { updatedAt: Date.now() })
+      return p
+    },
+    list_checkpoints: ({ projectId }: Args) =>
+      this.checkpoints.filter((c) => c.projectId === projectId).sort((a, b) => a.sortOrder - b.sortOrder),
+    list_cards: ({ projectId }: Args) => this.cards.filter((c) => c.projectId === projectId),
+    create_card: ({ projectId, input }: Args) => {
+      const i = input as Partial<Card> & { title: string; prompt?: string }
+      const number = this.cards.filter((c) => c.projectId === projectId).length + 1
+      const card = makeCard({ id: this.id('card'), projectId: projectId as string, number, title: i.title, prompt: i.prompt ?? '' })
+      Object.assign(card, stripUndefined(i), { status: 'backlog', position: this.cards.filter((c) => c.status === 'backlog').length })
+      this.cards.push(card)
+      return card
+    },
+    update_card: ({ id, patch }: Args) => {
+      const c = this.card(id)
+      Object.assign(c, stripUndefined(patch as object), { updatedAt: Date.now() })
+      return c
+    },
+    move_card: ({ id, status, index }: Args) => {
+      const c = this.card(id)
+      const allowed = ['backlog>queued', 'queued>backlog', 'review>done', 'done>backlog', 'needs_input>backlog', 'review>backlog']
+      if (c.status !== status && !allowed.includes(`${c.status}>${status}`)) this.fail(`A card can't be moved there by hand.`)
+      const column = this.cards
+        .filter((x) => x.projectId === c.projectId && x.status === status && x.id !== c.id)
+        .sort((a, b) => a.position - b.position)
+      column.splice(index as number, 0, c)
+      c.status = status as CardStatus
+      column.forEach((x, i) => (x.position = i))
+      return this.cards.filter((x) => x.projectId === c.projectId)
+    },
+    move_cards: ({ ids, status }: Args) => {
+      let moved = 0
+      let skipped = 0
+      for (const id of ids as string[]) {
+        const c = this.card(id)
+        const ok = ['backlog>queued', 'queued>backlog', 'review>done', 'done>backlog', 'needs_input>backlog', 'review>backlog'].includes(
+          `${c.status}>${status}`,
+        )
+        if (c.status === status) continue
+        if (!ok) {
+          skipped++
+          continue
+        }
+        this.setStatus(c, status as CardStatus)
+        moved++
+      }
+      return { moved, skipped }
+    },
+    card_diff: ({ cardId }: Args) => {
+      const c = this.card(cardId)
+      const real = cardDiffJson as unknown as CardDiff
+      if (c.status === 'done') return { ...real, source: 'merged', branch: null, uncommitted: false }
+      if (c.branch) return { ...real, branch: c.branch }
+      return { ...real, source: 'none', files: [], commits: [], additions: 0, deletions: 0, uncommitted: false }
+    },
+    usage_records: ({ since }: Args) => this.usage.filter((u) => u.startedAt >= (since as number)),
+    project_spend: ({ projectId }: Args) => this.usage.filter((u) => u.projectId === projectId).reduce((s, u) => s + u.costUsd, 0),
+    api_key_status: () => ({ set: !!this.apiKey, hint: this.apiKey ? `…${this.apiKey.slice(-4)}` : null }),
+    set_api_key: ({ key }: Args) => {
+      const k = String(key).trim()
+      if (!k.startsWith('sk-ant-')) this.fail("That doesn't look like an Anthropic API key (they start with sk-ant-).")
+      this.apiKey = k
+      return { set: true, hint: `…${k.slice(-4)}` }
+    },
+    clear_api_key: () => {
+      this.apiKey = null
+      return null
+    },
+    list_attention_cards: () =>
+      this.cards.filter((c) => c.status === 'needs_input' || c.status === 'review').sort((a, b) => b.updatedAt - a.updatedAt),
+    delete_card: ({ id }: Args) => {
+      this.cards = this.cards.filter((c) => c.id !== id)
+      return null
+    },
+    list_runs: ({ projectId }: Args) =>
+      this.runs.filter((r) => !projectId || r.projectId === projectId).sort((a, b) => b.startedAt - a.startedAt),
+    list_card_runs: ({ cardId }: Args) => this.runs.filter((r) => r.cardId === cardId).sort((a, b) => b.startedAt - a.startedAt),
+    list_run_events: ({ runId }: Args) => this.events.get(runId as string) ?? [],
+    list_card_thread: ({ cardId }: Args) => this.thread.filter((e) => e.cardId === cardId),
+    get_rate_limit: () => this.rateLimit,
+    get_settings: () => this.settings,
+    update_settings: ({ patch }: Args) => Object.assign(this.settings, stripUndefined(patch as object)),
+    locate_claude: () => this.settings.claudePath || 'C:\\Users\\dev\\.local\\bin\\claude.exe',
+    start_card: ({ cardId }: Args) => {
+      const c = this.card(cardId)
+      return this.startRun(c, c.sessionId ? 'answer' : 'initial')
+    },
+    answer_card: ({ cardId, answers }: Args) => {
+      const c = this.card(cardId)
+      this.addThread(c.id, 'answer', answers as string)
+      return this.startRun(c, 'answer')
+    },
+    request_changes: ({ cardId, issues }: Args) => {
+      const c = this.card(cardId)
+      this.addThread(c.id, 'review', issues as string)
+      return this.startRun(c, 'fix')
+    },
+    approve_card: ({ cardId }: Args) => {
+      const c = this.card(cardId)
+      if (c.status !== 'review') this.fail('Only cards in Review can be approved.')
+      this.setStatus(c, 'done')
+      Object.assign(c, { branch: null, worktreePath: null, sessionId: null })
+      this.addThread(c.id, 'system', 'Approved and merged into `main`.')
+      return null
+    },
+    stop_run: ({ runId }: Args) => {
+      const r = this.runs.find((x) => x.id === runId) ?? this.fail("That run isn't running.")
+      Object.assign(r, { status: 'stopped', endedAt: Date.now(), error: 'Stopped by you.' })
+      this.setStatus(this.card(r.cardId), 'needs_input')
+      this.addThread(r.cardId, 'system', 'You stopped the agent.')
+      return null
+    },
+    send_run_message: ({ runId, text }: Args) => {
+      this.appendEvent(runId as string, { type: 'user_message', text: text as string })
+      return null
+    },
+  }
+
+  /** A new run on a card: Running, with the prompt as its first step. */
+  startRun(card: Card, kind: Run['kind']): Run {
+    const run = makeRun({ id: this.id('run'), card, kind, status: 'running', startedAt: Date.now() })
+    this.runs.push(run)
+    this.setStatus(card, 'running')
+    card.sessionId ??= this.id('session')
+    this.appendEvent(run.id, { type: 'user_message', text: `# Card ${card.code}: ${card.title}\n\n${card.prompt}` })
+    return run
+  }
+
+  appendEvent(runId: string, item: TranscriptItem) {
+    const list = this.events.get(runId) ?? []
+    const record: RunEventRecord = { runId, seq: list.length, at: Date.now(), item }
+    list.push(record)
+    this.events.set(runId, list)
+    return record
+  }
+
+  addThread(cardId: string, kind: ThreadEntry['kind'], body: string, report: AgentReport | null = null, ago = 0) {
+    const entry: ThreadEntry = { id: this.id('thread'), cardId, runId: null, kind, body, report, createdAt: Date.now() - ago * MIN }
+    this.thread.push(entry)
+    return entry
+  }
+}
+
+function stripUndefined<T extends object>(o: T): Partial<T> {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>
+}
+
+// --------------------------------------------------------------- the demo
+
+const complete = completeJson as TranscriptItem[]
+const needsInput = needsInputJson as TranscriptItem[]
+const budget = budgetJson as TranscriptItem[]
+
+export function makeCard(c: Partial<Card> & Pick<Card, 'id' | 'projectId' | 'number' | 'title'>): Card {
+  return {
+    code: `FGT-${c.number}`,
+    kind: 'feature',
+    prompt: '',
+    details: '',
+    acceptance: [],
+    tags: [],
+    checkpointId: null,
+    model: null,
+    effort: null,
+    budgetUsd: null,
+    status: 'backlog',
+    position: 0,
+    branch: null,
+    worktreePath: null,
+    sessionId: null,
+    attachments: [],
+    createdAt: Date.now() - 3 * 86_400_000,
+    updatedAt: Date.now() - 60 * MIN,
+    ...c,
+  }
+}
+
+function makeRun(r: Partial<Run> & { id: string; card: Card; kind: Run['kind']; status: Run['status'] }): Run {
+  const { card, ...rest } = r
+  return {
+    cardId: card.id,
+    projectId: card.projectId,
+    cardCode: card.code,
+    cardTitle: card.title,
+    sessionId: card.sessionId,
+    model: card.model ?? 'sonnet',
+    effort: card.effort ?? 'high',
+    startedAt: Date.now(),
+    endedAt: null,
+    usage: null,
+    report: null,
+    error: null,
+    ...rest,
+  }
+}
+
+const finished = (items: TranscriptItem[]) => items.find((i) => i.type === 'finished') as Extract<TranscriptItem, { type: 'finished' }>
+
+export function seedDemo(b: MockBackend) {
+  const now = Date.now()
+  const project: Project = {
+    id: 'fighter',
+    name: 'Fighter',
+    key: 'FGT',
+    repoPath: 'C:\\Projects\\Fighter',
+    baseBranch: 'main',
+    billing: 'subscription',
+    permissionMode: 'acceptEdits',
+    allowedTools: ['Bash(git add:*)', 'Bash(git commit:*)', 'Bash(dotnet test:*)'],
+    defaultModel: 'sonnet',
+    defaultEffort: 'high',
+    maxConcurrent: 2,
+    mcpConfigPath: null,
+    brief: 'A 2D fighting game in Unity 6. Gameplay code lives in Assets/Scripts/Gameplay.',
+    budgetUsd: null,
+    active: true,
+    pushAfterMerge: false,
+    createdAt: now - 7 * 86_400_000,
+    updatedAt: now - 86_400_000,
+  }
+  const tools: Project = { ...project, id: 'tools', name: 'Level Tools', key: 'LVL', repoPath: 'C:\\Projects\\LevelTools', brief: '' }
+  b.projects.push(project, tools)
+  b.remotes.set(project.id, { url: 'https://github.com/hitbox-dev/fighter.git', github: 'hitbox-dev/fighter', unpushed: 2 })
+  const repo = (fullName: string, description: string, isPrivate: boolean, daysAgo: number): GithubRepo => ({
+    fullName,
+    description,
+    private: isPrivate,
+    defaultBranch: 'main',
+    url: `https://github.com/${fullName}`,
+    updatedAt: new Date(now - daysAgo * 86_400_000).toISOString(),
+  })
+  b.githubRepos.push(
+    repo('hitbox-dev/fighter', 'A 2D fighting game in Unity 6.', true, 0),
+    repo('hitbox-dev/netcode-lab', 'Rollback netcode experiments.', true, 3),
+    repo('hitbox-studio/frame-data', 'Frame data tables and tooling.', false, 12),
+    repo('hitbox-dev/dotfiles', '', false, 40),
+  )
+
+  const cp = (id: string, name: string, sortOrder: number, after: string | null, description = ''): Checkpoint => ({
+    id,
+    projectId: project.id,
+    name,
+    description,
+    sortOrder,
+    afterCheckpointId: after,
+    completedOverride: false,
+    createdAt: now,
+  })
+  b.checkpoints.push(
+    cp('movement', 'Movement', 0, null, 'The player walks, runs and jumps.'),
+    cp('combat', 'Combat', 1, 'movement', 'Attacks, hitboxes and damage.'),
+    cp('ui', 'UI polish', 2, null, 'Menus and HUD.'),
+  )
+
+  const card = (number: number, title: string, status: CardStatus, extra: Partial<Card> = {}) => {
+    const c = makeCard({ id: `c${number}`, projectId: project.id, number, title, status, position: number, ...extra })
+    b.cards.push(c)
+    return c
+  }
+
+  card(1, 'Walk and run', 'done', { checkpointId: 'movement', prompt: 'CharacterController-based walk and run.' })
+  card(2, 'Jump with coyote time', 'queued', { checkpointId: 'movement', prompt: 'Jump on Space with 0.1s coyote time.' })
+  card(3, 'Dash ability', 'queued', {
+    checkpointId: 'combat',
+    model: 'opus',
+    prompt: 'Add a dash on Shift with an 8-frame i-frame window.\nUse the new Input System.',
+    acceptance: [
+      { id: 'a1', text: 'Dash covers 3 units', done: false },
+      { id: 'a2', text: 'Cooldown of 0.5s', done: false },
+    ],
+  })
+  const working = card(4, 'Pause menu', 'running', { checkpointId: 'ui', prompt: 'A pause menu on Escape: Resume, Settings, Quit.', sessionId: 's4', branch: 'factory/fgt-4-c4', worktreePath: 'C:\\worktrees\\fgt-4' })
+  const asking = card(5, 'Save system', 'needs_input', { kind: 'system', prompt: 'Add a save system.', sessionId: 's5', branch: 'factory/fgt-5-c5', worktreePath: 'C:\\worktrees\\fgt-5' })
+  const review = card(6, 'Hello file', 'review', { kind: 'task', model: 'haiku', prompt: 'Create hello.txt containing hi.', sessionId: 's6', branch: 'factory/fgt-6-c6', worktreePath: 'C:\\worktrees\\fgt-6' })
+  card(7, 'Main menu', 'backlog', { checkpointId: 'ui', prompt: 'Title screen with Play / Quit.' })
+  const failed = card(8, 'Story intro', 'needs_input', { kind: 'research', model: 'haiku', budgetUsd: 0.01, prompt: 'Write a 300-word intro story.', sessionId: 's8' })
+
+  // A live run: the complete recording, minus its ending.
+  const live = makeRun({ id: 'run-live', card: working, kind: 'initial', status: 'running', startedAt: now - 2 * MIN })
+  b.runs.push(live)
+  b.appendEvent(live.id, { type: 'user_message', text: `# Card ${working.code}: ${working.title}\n\n${working.prompt}` })
+  complete.filter((i) => i.type !== 'finished').forEach((i) => b.appendEvent(live.id, i))
+
+  // Needs input: questions in the thread.
+  const ni = finished(needsInput)
+  const askRun = makeRun({ id: 'run-ask', card: asking, kind: 'initial', status: 'needs_input', startedAt: now - 40 * MIN, endedAt: now - 38 * MIN, usage: ni.usage, report: ni.report })
+  b.runs.push(askRun)
+  needsInput.forEach((i) => b.appendEvent(askRun.id, i))
+  b.addThread(asking.id, 'report', ni.report!.summary, ni.report, 38)
+
+  // Review: a finished report with testing notes.
+  const done = finished(complete)
+  const reviewReport: AgentReport = { ...done.report!, testingNotes: 'Open hello.txt at the repo root. It should read exactly "hi".', followUps: [] }
+  const reviewRun = makeRun({ id: 'run-review', card: review, kind: 'initial', status: 'complete', startedAt: now - 15 * MIN, endedAt: now - 14 * MIN, usage: done.usage, report: reviewReport })
+  b.runs.push(reviewRun)
+  complete.forEach((i) => b.appendEvent(reviewRun.id, i))
+  b.addThread(review.id, 'report', reviewReport.summary, reviewReport, 14)
+
+  // Failed: budget.
+  const bf = finished(budget)
+  const failRun = makeRun({ id: 'run-fail', card: failed, kind: 'initial', status: 'failed', startedAt: now - 90 * MIN, endedAt: now - 89 * MIN, usage: bf.usage, error: 'it reached the card\'s budget (Reached maximum budget ($0.01))' })
+  b.runs.push(failRun)
+  budget.forEach((i) => b.appendEvent(failRun.id, i))
+  b.addThread(failed.id, 'system', "The run ended without finishing: it reached the card's budget (Reached maximum budget ($0.01))", null, 89)
+
+  b.rateLimit = (complete.find((i) => i.type === 'rate_limit') as Extract<TranscriptItem, { type: 'rate_limit' }>).limit
+
+  // A month of usage, deterministic so the charts look the same every load.
+  let seed = 42
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646
+  const models = ['sonnet', 'sonnet', 'sonnet', 'opus', 'haiku', 'fable']
+  const pool = b.cards.filter((c) => c.projectId === project.id)
+  for (let day = 0; day < 30; day++) {
+    if (day % 7 === 6) continue // a quiet day each week
+    const runs = 1 + Math.floor(rnd() * 5)
+    for (let i = 0; i < runs; i++) {
+      const card = pool[Math.floor(rnd() * pool.length)]
+      const model = card.model ?? models[Math.floor(rnd() * models.length)]
+      const scale = model === 'fable' ? 2.4 : model === 'opus' ? 1.2 : model === 'haiku' ? 0.04 : 0.35
+      b.usage.push({
+        runId: `u${day}-${i}`,
+        projectId: rnd() < 0.15 ? tools.id : project.id,
+        cardId: card.id,
+        cardCode: card.code,
+        cardTitle: card.title,
+        model,
+        status: 'complete',
+        startedAt: now - day * 86_400_000 - i * 3_600_000,
+        costUsd: Math.round(scale * (0.4 + rnd()) * 1e4) / 1e4,
+        inputTokens: Math.round(40_000 + rnd() * 400_000),
+        outputTokens: Math.round(1_000 + rnd() * 20_000),
+      })
+    }
+  }
+}

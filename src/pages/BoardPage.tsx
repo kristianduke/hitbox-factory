@@ -1,0 +1,251 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Archive, HelpCircle, ListPlus, LoaderCircle, Lock, Paperclip, ScanEye, X } from 'lucide-react'
+import { useParams, useSearchParams } from 'react-router'
+import { errorMessage } from '../api/client'
+import { useCards, useCheckpoints, useMoveCard, useMoveCards, useProject } from '../api/queries'
+import type { Card, CardStatus } from '../bindings'
+import { KanbanBoard } from '../components/kanban/KanbanBoard'
+import type { KanbanColumnData } from '../components/kanban/KanbanBoard'
+import { KanbanCard } from '../components/kanban/KanbanCard'
+import { Badge } from '../components/ui/Badge'
+import { Button } from '../components/ui/Button'
+import { Skeleton } from '../components/ui/Loading'
+import { Select } from '../components/ui/Select'
+import { useToast } from '../components/ui/Toast'
+import {
+  STATUSES,
+  canMoveManually,
+  gateFor,
+  kindOf,
+  modelLabel,
+  statusTitle,
+  trackColour,
+  tracksOf,
+} from '../domain'
+import { CardEditor } from './CardEditor'
+
+type Editing = { kind: 'edit'; id: string } | { kind: 'new' } | null
+
+export function BoardPage() {
+  const { projectId = '' } = useParams()
+  const project = useProject(projectId)
+  const cards = useCards(projectId)
+  const checkpoints = useCheckpoints(projectId)
+  const move = useMoveCard(projectId)
+  const moveMany = useMoveCards(projectId)
+  const toast = useToast()
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+
+  // Escape clears a selection (when no dialog is open to take the key first).
+  useEffect(() => {
+    if (selected.size === 0) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[role="dialog"]')) setSelected(new Set())
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selected.size])
+
+  function bulk(status: CardStatus) {
+    const ids = [...selected]
+    moveMany.mutate(
+      { ids, status },
+      {
+        onSuccess: ({ moved, skipped }) => {
+          setSelected(new Set())
+          const where = statusTitle(status)
+          toast.show(
+            skipped
+              ? `${moved} moved to ${where}; ${skipped} can't go there by hand.`
+              : `${moved} card${moved === 1 ? '' : 's'} moved to ${where}.`,
+          )
+        },
+        onError: (e) => toast.error(errorMessage(e)),
+      },
+    )
+  }
+  const [params, setParams] = useSearchParams()
+  const [trackFilter, setTrackFilter] = useState('all')
+  // The open card lives in the URL (`?card=…`), so other screens can link to it.
+  const editing: Editing = params.get('card') === 'new' ? { kind: 'new' } : params.get('card') ? { kind: 'edit', id: params.get('card')! } : null
+  const setEditing = (e: Editing) =>
+    setParams(e === null ? {} : { card: e.kind === 'new' ? 'new' : e.id }, { replace: e === null })
+
+  const cps = useMemo(() => checkpoints.data ?? [], [checkpoints.data])
+  const all = useMemo(() => cards.data ?? [], [cards.data])
+  const tracks = useMemo(() => tracksOf(cps), [cps])
+  const checkpointById = useMemo(() => new Map(cps.map((c) => [c.id, c])), [cps])
+
+  const visible = trackFilter === 'all' ? all : all.filter((c) => c.checkpointId && tracks.get(c.checkpointId)?.id === trackFilter)
+
+  const columns: KanbanColumnData<Card>[] = STATUSES.map((s) => ({
+    id: s.id,
+    title: s.title,
+    accent: s.accent,
+    // New cards start in Backlog; nowhere else makes sense to create into.
+    addable: s.id === 'backlog',
+    items: visible.filter((c) => c.status === s.id).sort((a, b) => a.position - b.position),
+  }))
+
+  const trackOptions = [
+    { value: 'all', label: 'All checkpoints' },
+    ...Array.from(new Map([...tracks.values()].map((t) => [t.id, t])).values()).map((t) => ({
+      value: t.id,
+      label: t.name,
+      leading: <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ background: trackColour(t.index) }} />,
+    })),
+  ]
+
+  if (cards.isPending || project.isPending) {
+    return (
+      <div className="flex gap-3 p-6">
+        {STATUSES.map((s) => (
+          <Skeleton key={s.id} className="h-96 w-72 shrink-0" />
+        ))}
+      </div>
+    )
+  }
+
+  const editingCard = editing?.kind === 'edit' ? all.find((c) => c.id === editing.id) ?? null : null
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex shrink-0 items-center gap-3 px-6 pt-5 pb-3">
+        <div className="w-56">
+          <Select value={trackFilter} onChange={setTrackFilter} options={trackOptions} aria-label="Filter by track" />
+        </div>
+        {selected.size > 0 ? (
+          <div role="toolbar" aria-label="Selected cards" className="fade-in flex items-center gap-2">
+            <span className="text-xs text-fg-secondary">{selected.size} selected</span>
+            <Button size="sm" variant="accent" icon={ListPlus} loading={moveMany.isPending} onClick={() => bulk('queued')}>
+              Queue
+            </Button>
+            <Button size="sm" icon={Archive} loading={moveMany.isPending} onClick={() => bulk('backlog')}>
+              Back to backlog
+            </Button>
+            <Button size="sm" variant="ghost" icon={X} onClick={() => setSelected(new Set())}>
+              Clear
+            </Button>
+          </div>
+        ) : (
+          <p className="text-xs text-fg-faint">
+            Ctrl-click to select several.
+          </p>
+        )}
+      </div>
+
+      <KanbanBoard
+        columns={columns}
+        className="min-h-0 flex-1 px-6 pb-6"
+        canMove={(_card, from, to) => canMoveManually(from as CardStatus, to as CardStatus)}
+        onChange={(cols, m) => {
+          // The board's view of the filtered columns; fold it back into the full list.
+          const placed = new Map<string, { status: CardStatus; position: number }>()
+          for (const col of cols) col.items.forEach((c, i) => placed.set(c.id, { status: col.id as CardStatus, position: i }))
+          const optimistic = all.map((c) => (placed.has(c.id) ? { ...c, ...placed.get(c.id)! } : c))
+          // The filtered view's index → an index in the full column.
+          const target = cols.find((c) => c.id === m.toColumnId)!.items
+          const after = target[m.toIndex - 1]
+          const fullColumn = all
+            .filter((c) => c.status === m.toColumnId && c.id !== m.itemId)
+            .sort((a, b) => a.position - b.position)
+          const index = after ? fullColumn.findIndex((c) => c.id === after.id) + 1 : 0
+          move.mutate(
+            { id: m.itemId, status: m.toColumnId as CardStatus, index, optimistic },
+            {
+              onError: (e) =>
+                toast.error(`Couldn’t move to ${statusTitle(m.toColumnId as CardStatus)}: ${errorMessage(e)}`),
+            },
+          )
+        }}
+        onOpenCard={(c) => setEditing({ kind: 'edit', id: c.id })}
+        selectedIds={selected}
+        onToggleSelect={(c) =>
+          setSelected((s) => {
+            const next = new Set(s)
+            if (next.has(c.id)) next.delete(c.id)
+            else next.add(c.id)
+            return next
+          })
+        }
+        onAddCard={() => setEditing({ kind: 'new' })}
+        renderCard={(card) => {
+          const cp = card.checkpointId ? checkpointById.get(card.checkpointId) : undefined
+          const track = card.checkpointId ? tracks.get(card.checkpointId) : undefined
+          const gate = card.status === 'queued' ? gateFor(card.checkpointId, cps, all) : { open: true as const }
+          const kind = kindOf(card.kind)
+          return (
+            <KanbanCard
+              code={card.code}
+              title={card.title}
+              description={card.prompt.split('\n').find((l) => l.trim()) ?? undefined}
+              tags={[{ label: kind.label, tone: kind.tone }, ...card.tags.map((t) => ({ label: t.label, tone: t.tone ?? undefined }))]}
+              footer={
+                <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-faint">
+                  {cp && track && (
+                    <span className="flex items-center gap-1" title={`Checkpoint: ${cp.name}`}>
+                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full" style={{ background: trackColour(track.index) }} />
+                      {cp.name}
+                    </span>
+                  )}
+                  <span className="font-mono">{modelLabel(card.model ?? project.data!.defaultModel)}</span>
+                  {card.attachments.length > 0 && (
+                    <span className="flex items-center gap-0.5" title={`${card.attachments.length} attachments`}>
+                      <Paperclip size={11} strokeWidth={1.75} aria-hidden="true" />
+                      {card.attachments.length}
+                    </span>
+                  )}
+                  <StatusMark status={card.status} />
+                  {!gate.open && (
+                    <Badge tone="warn" icon={Lock} className="normal-case tracking-normal">
+                      after {gate.waitingOn.name}
+                    </Badge>
+                  )}
+                </span>
+              }
+            />
+          )
+        }}
+      />
+
+      <CardEditor
+        projectId={projectId}
+        open={editing !== null}
+        card={editingCard}
+        isNew={editing?.kind === 'new'}
+        defaultCheckpointId={trackFilter === 'all' ? null : trackFilter}
+        onClose={() => setEditing(null)}
+      />
+    </div>
+  )
+}
+
+/** What the card is waiting on, at a glance: an agent, you, or nothing. */
+function StatusMark({ status }: { status: CardStatus }) {
+  switch (status) {
+    case 'running':
+      return (
+        <Badge tone="accent" icon={Working} className="normal-case tracking-normal">
+          working
+        </Badge>
+      )
+    case 'needs_input':
+      return (
+        <Badge tone="warn" icon={HelpCircle} className="normal-case tracking-normal">
+          needs you
+        </Badge>
+      )
+    case 'review':
+      return (
+        <Badge tone="neutral" icon={ScanEye} className="normal-case tracking-normal">
+          test it
+        </Badge>
+      )
+    default:
+      return null
+  }
+}
+
+function Working({ size }: { size?: number }) {
+  return <LoaderCircle size={size} strokeWidth={2} className="animate-spin" />
+}

@@ -1,0 +1,414 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+import { emit } from '@tauri-apps/api/event'
+import { expect, userEvent, waitFor, within } from 'storybook/test'
+import type { TranscriptItem } from '../bindings'
+import completeJson from '../fixtures/transcripts/complete.json'
+import { AppStory } from '../mocks/AppStory'
+import { seedDemo } from '../mocks/backend'
+import type { MockBackend } from '../mocks/backend'
+
+/*
+ * Whole screens of the app over the in-memory backend (src/mocks): a demo
+ * project with a card in every state, and runs that replay real recorded
+ * transcripts. Play tests drive the actual flows end to end.
+ */
+const meta = {
+  title: 'Screens',
+  component: AppStory,
+  parameters: { layout: 'fullscreen' },
+} satisfies Meta<typeof AppStory>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+const page = () => within(document.body)
+
+export const Projects: Story = {
+  args: { path: '/' },
+  play: async () => {
+    await expect(await page().findByText('Fighter')).toBeInTheDocument()
+    await expect(page().getByText('1 running')).toBeInTheDocument()
+    await expect(page().getByText('3 need you')).toBeInTheDocument()
+  },
+}
+
+export const Board: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const running = await page().findByRole('region', { name: 'Running' })
+    await expect(within(running).getByText('Pause menu')).toBeInTheDocument()
+    await expect(within(running).getByText('working')).toBeInTheDocument()
+    // Dash waits on Movement, which isn't complete.
+    const queued = page().getByRole('region', { name: 'Queued' })
+    await expect(within(queued).getByText('after Movement')).toBeInTheDocument()
+  },
+}
+
+/** Needs input: the conversation leads, an option fills the answer, sending resumes the agent. */
+export const CardNeedsInput: Story = {
+  args: { path: '/projects/fighter?card=c5' },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Save system/ })
+    const option = await within(dialog).findByRole('button', { name: /^Local JSON/ })
+    await userEvent.click(option)
+    // One question: the option alone, not the agent's whole question pasted back.
+    const answer = within(dialog).getByLabelText('Your answer') as HTMLTextAreaElement
+    await expect(answer.value).toMatch(/^Local JSON/)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Answer & resume' }))
+    await waitFor(() => expect(within(dialog).getAllByText('Running').length).toBeGreaterThan(0))
+    await expect(within(dialog).getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+  },
+}
+
+/** Review: testing notes up top; approving moves the card to Done. */
+export const CardInReview: Story = {
+  args: { path: '/projects/fighter?card=c6' },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Hello file/ })
+    await expect(await within(dialog).findByText('How to test it')).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve & merge' }))
+    await expect(await page().findByText('FGT-6 approved and merged.')).toBeInTheDocument()
+    await waitFor(() => expect(within(dialog).getByText('Approved and merged into', { exact: false })).toBeInTheDocument())
+  },
+}
+
+export const CardRunning: Story = {
+  args: { path: '/projects/fighter?card=c4' },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Pause menu/ })
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Stop' }))
+    await waitFor(() => expect(within(dialog).getAllByText('Needs input').length).toBeGreaterThan(0))
+  },
+}
+
+export const CardFailedOnBudget: Story = { args: { path: '/projects/fighter?card=c8' } }
+
+export const CardInBacklog: Story = {
+  args: { path: '/projects/fighter?card=c7' },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Main menu/ })
+    // Edit, then start: the button offers to save first.
+    await userEvent.type(within(dialog).getByLabelText('Prompt'), ' Add an options screen.')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save & start' }))
+    await expect(await page().findByText('FGT-7 handed to an agent.')).toBeInTheDocument()
+  },
+}
+
+/**
+ * A live run finishes while you watch: the backend pushes the final step
+ * and a card change, the way the real runner's events arrive.
+ */
+function finishLiveRun(b: MockBackend) {
+  setTimeout(() => {
+    const finished = (completeJson as TranscriptItem[]).find((i) => i.type === 'finished')!
+    const run = b.runs.find((r) => r.id === 'run-live')!
+    const record = b.appendEvent(run.id, finished)
+    Object.assign(run, { status: 'complete', endedAt: Date.now(), usage: finished.type === 'finished' ? finished.usage : null })
+    const card = b.cards.find((c) => c.id === run.cardId)!
+    card.status = 'review'
+    void emit('run-event', { runId: run.id, cardId: run.cardId, projectId: run.projectId, record })
+    void emit('card-changed', { projectId: run.projectId, cardId: run.cardId })
+  }, 1500)
+}
+
+export const AgentsLive: Story = {
+  args: { path: '/agents?run=run-live', onBackend: finishLiveRun },
+  play: async () => {
+    await expect(await page().findByText('Working…')).toBeInTheDocument()
+    await expect(page().getByLabelText('Message the agent')).toBeInTheDocument()
+    await expect(await page().findByText('Work complete', {}, { timeout: 5000 })).toBeInTheDocument()
+    await waitFor(() => expect(page().queryByText('Working…')).toBeNull())
+  },
+}
+
+export const AgentsMessageMidRun: Story = {
+  args: { path: '/agents?run=run-live' },
+  play: async () => {
+    const box = await page().findByLabelText('Message the agent')
+    await userEvent.type(box, 'Use the new Input System for Escape.{Enter}')
+    await waitFor(() => expect(box).toHaveValue(''))
+  },
+}
+
+export const AgentsFailedRun: Story = { args: { path: '/agents?run=run-fail' } }
+
+export const Checkpoints: Story = {
+  args: { path: '/projects/fighter/checkpoints' },
+  play: async () => {
+    await expect(await page().findByText('Waiting on Movement')).toBeInTheDocument()
+  },
+}
+
+export const ProjectSettings: Story = { args: { path: '/projects/fighter/settings' } }
+
+export const AppSettings: Story = {
+  args: { path: '/settings' },
+  play: async () => {
+    await expect(await page().findByText(/claude\.exe/)).toBeInTheDocument()
+  },
+}
+
+export const Usage: Story = { args: { path: '/usage' } }
+
+/** The bell counts cards waiting on you; the Inbox groups them. */
+export const Inbox: Story = {
+  args: { path: '/inbox' },
+  play: async () => {
+    await expect(await page().findByRole('link', { name: 'Inbox: 3 cards need you' })).toBeInTheDocument()
+    const answer = page().getByRole('region', { name: 'Needs an answer' })
+    await expect(within(answer).getByText('Save system')).toBeInTheDocument()
+    await expect(within(answer).getByText('Story intro')).toBeInTheDocument()
+    const test = page().getByRole('region', { name: 'Ready to test' })
+    await expect(within(test).getByText('Hello file')).toBeInTheDocument()
+  },
+}
+
+/** Select several (Ctrl-click), queue them in one go; ones that can't move are reported. */
+export const BoardQueueSelected: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const user = userEvent.setup()
+    const cardEl = async (title: string) => (await page().findByText(title)).closest('[role="button"]') as HTMLElement
+    await user.keyboard('{Control>}')
+    await user.click(await cardEl('Main menu')) // backlog → can queue
+    await user.click(await cardEl('Pause menu')) // running → can't
+    await user.keyboard('{/Control}')
+    const bar = page().getByRole('toolbar', { name: 'Selected cards' })
+    await expect(within(bar).getByText('2 selected')).toBeInTheDocument()
+    await user.click(within(bar).getByRole('button', { name: 'Queue' }))
+    await expect(await page().findByText("1 moved to Queued; 1 can't go there by hand.")).toBeInTheDocument()
+    const queued = page().getByRole('region', { name: 'Queued' })
+    await waitFor(() => expect(within(queued).getByText('Main menu')).toBeInTheDocument())
+    await expect(page().queryByRole('toolbar', { name: 'Selected cards' })).toBeNull()
+  },
+}
+
+/** Review a card's changes: the summary in the editor, the full diff above it; Escape peels off just the diff. */
+export const CardChanges: Story = {
+  args: { path: '/projects/fighter?card=c6' },
+  play: async () => {
+    const editor = await page().findByRole('dialog', { name: /Hello file/ })
+    await expect(await within(editor).findByText(/some not committed yet/)).toBeInTheDocument()
+    await userEvent.click(within(editor).getByRole('button', { name: 'View changes' }))
+    const diff = await page().findByRole('dialog', { name: /Changes: Hello file/ })
+    await expect(within(diff).getByRole('navigation', { name: 'Changed files' })).toBeInTheDocument()
+    await expect(within(diff).getByText('Binary file, not shown.')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(page().queryByRole('dialog', { name: /Changes:/ })).toBeNull())
+    await expect(page().getByRole('dialog', { name: /Hello file/ })).toBeInTheDocument()
+  },
+}
+
+/** A month of usage: the hero spend, cost by day by model, and the table view of the same numbers. */
+export const UsageMonth: Story = {
+  args: { path: '/usage' },
+  play: async () => {
+    const spend = await page().findByRole('region', { name: 'Spend' }).catch(() => null)
+    await expect(spend ?? (await page().findByLabelText('Spend'))).toHaveTextContent(/\$\d/)
+    await expect(page().getByRole('list', { name: 'Legend' })).toBeInTheDocument()
+    await userEvent.click(page().getByRole('button', { name: 'Show as table' }))
+    await expect(await page().findByRole('columnheader', { name: 'Total' })).toBeInTheDocument()
+  },
+}
+
+/** API key: a bad key is refused; a good one is stored and only its last four characters come back. */
+export const AppSettingsApiKey: Story = {
+  args: { path: '/settings' },
+  play: async () => {
+    const box = await page().findByLabelText('Key')
+    await userEvent.type(box, 'not-a-key')
+    await userEvent.click(page().getByRole('button', { name: 'Save key' }))
+    await expect(await page().findByText(/doesn't look like an Anthropic API key/)).toBeInTheDocument()
+    await userEvent.clear(page().getByLabelText('Key'))
+    await userEvent.type(page().getByLabelText('Key'), 'sk-ant-api03-demo-0000wxyz')
+    await userEvent.click(page().getByRole('button', { name: 'Save key' }))
+    await expect(await page().findByText('…wxyz')).toBeInTheDocument()
+    await expect(page().getByLabelText('Replace key')).toHaveValue('')
+  },
+}
+
+/** The Agents screen offers the same card diff, from the run being watched. */
+export const AgentsChanges: Story = {
+  args: { path: '/agents?run=run-review' },
+  play: async () => {
+    const btn = await page().findByRole('button', { name: /^Changes/ })
+    await userEvent.click(btn)
+    const diff = await page().findByRole('dialog', { name: /Changes: Hello file/ })
+    await expect(within(diff).getByRole('navigation', { name: 'Changed files' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+  },
+}
+
+/** Clone a GitHub repository into a new project: pick it, pick the folder, clone, then the usual fields. */
+export const NewProjectFromGithub: Story = {
+  args: { path: '/' },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'New project' }))
+    const dialog = await page().findByRole('dialog', { name: 'New project' })
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Clone from GitHub' }))
+    await expect(await within(dialog).findByText('hitbox-dev')).toBeInTheDocument()
+    await userEvent.type(within(dialog).getByLabelText('Repository'), 'netcode')
+    const list = within(dialog).getByRole('listbox', { name: 'Your repositories' })
+    await waitFor(() => expect(within(list).getAllByRole('option')).toHaveLength(1))
+    await userEvent.click(within(list).getByRole('option', { name: /netcode-lab/ }))
+    await userEvent.clear(within(dialog).getByLabelText('Clone into'))
+    await userEvent.type(within(dialog).getByLabelText('Clone into'), 'C:\\Projects')
+    await expect(within(dialog).getByText('Creates C:\\Projects\\netcode-lab')).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Clone' }))
+    await expect(await within(dialog).findByText('C:\\Projects\\netcode-lab')).toBeInTheDocument()
+    await expect(within(dialog).getByLabelText('Name')).toHaveValue('netcode-lab')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create project' }))
+    await waitFor(() => expect(page().queryByRole('dialog', { name: 'New project' })).toBeNull())
+  },
+}
+
+/** Pasting a URL picks that repository, even one that isn't in the list. */
+export const NewProjectPasteUrl: Story = {
+  args: { path: '/' },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'New project' }))
+    const dialog = await page().findByRole('dialog', { name: 'New project' })
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Clone from GitHub' }))
+    await userEvent.type(await within(dialog).findByLabelText('Repository'), 'https://github.com/someone/else.git')
+    await expect(within(dialog).getByText('someone/else')).toBeInTheDocument()
+    // The last clone's folder is remembered; replace it.
+    await userEvent.clear(within(dialog).getByLabelText('Clone into'))
+    await userEvent.type(within(dialog).getByLabelText('Clone into'), 'D:\\Code')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Clone' }))
+    await expect(await within(dialog).findByText('D:\\Code\\else')).toBeInTheDocument()
+  },
+}
+
+/** Signed out: the clone tab signs in first (device code), then lists the repositories. */
+export const NewProjectSignInFirst: Story = {
+  args: {
+    path: '/',
+    seed: (b) => {
+      seedDemo(b)
+      b.github = { installed: true, login: null }
+    },
+  },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'New project' }))
+    const dialog = await page().findByRole('dialog', { name: 'New project' })
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Clone from GitHub' }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Sign in with GitHub' }))
+    await expect(await within(dialog).findByLabelText('One-time code')).toHaveTextContent('C0DE-1234')
+    await expect(await page().findByText('Signed in to GitHub.', {}, { timeout: 4000 })).toBeInTheDocument()
+    await expect(await within(dialog).findByRole('listbox', { name: 'Your repositories' })).toBeInTheDocument()
+  },
+}
+
+/** No GitHub CLI: say so, and where to get it. */
+export const AppSettingsGithubMissing: Story = {
+  args: {
+    path: '/settings',
+    seed: (b) => {
+      seedDemo(b)
+      b.github = { installed: false, login: null }
+    },
+  },
+  play: async () => {
+    await expect(await page().findByRole('button', { name: 'Get the GitHub CLI' })).toBeInTheDocument()
+  },
+}
+
+/** Signed in, then out. */
+export const AppSettingsGithub: Story = {
+  args: { path: '/settings' },
+  play: async () => {
+    await expect(await page().findByText('hitbox-dev')).toBeInTheDocument()
+    await userEvent.click(page().getByRole('button', { name: 'Sign out' }))
+    await expect(await page().findByRole('button', { name: 'Sign in with GitHub' })).toBeInTheDocument()
+  },
+}
+
+/** A project on GitHub: unpushed commits, a push, and push-after-approving. */
+export const ProjectSettingsRemote: Story = {
+  args: { path: '/projects/fighter/settings' },
+  play: async () => {
+    await expect(await page().findByText('2 commits on “main” not pushed yet.')).toBeInTheDocument()
+    await userEvent.click(page().getByRole('button', { name: 'Push' }))
+    await expect(await page().findByText('Pushed “main”.')).toBeInTheDocument()
+    await expect(await page().findByText('“main” is up to date with origin.')).toBeInTheDocument()
+    await userEvent.click(page().getByRole('switch', { name: 'Push after approving' }))
+    await expect(page().getByRole('button', { name: 'Save changes' })).toBeEnabled()
+  },
+}
+
+/** A local-only project: publish it as a new private GitHub repository. */
+export const ProjectSettingsPublish: Story = {
+  args: { path: '/projects/tools/settings' },
+  play: async () => {
+    const name = await page().findByLabelText('Repository name')
+    await expect(name).toHaveValue('LevelTools')
+    await expect(page().getByRole('switch', { name: 'Private repository' })).toBeChecked()
+    await userEvent.click(page().getByRole('button', { name: 'Publish to GitHub' }))
+    await expect(await page().findByText('Published to GitHub as hitbox-dev/LevelTools.')).toBeInTheDocument()
+    await expect(await page().findByText('“main” is up to date with origin.')).toBeInTheDocument()
+  },
+}
+
+/** Updates: a check by hand brings up the prompt (warning that an agent is working); "Later" puts it off, Install… brings it back. */
+export const AppSettingsUpdate: Story = {
+  args: {
+    path: '/settings',
+    seed: (b) => {
+      seedDemo(b)
+      b.updates = true
+      b.update = { version: '0.2.0', notes: '- Clone projects from GitHub\n- Push approved work', date: null }
+    },
+  },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'Check now' }))
+    const dialog = await page().findByRole('dialog', { name: 'Factory 0.2.0 is out' })
+    await expect(within(dialog).getByText('Clone projects from GitHub')).toBeInTheDocument()
+    await expect(await within(dialog).findByText(/1 agent is working/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Later' }))
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+    await expect(page().getByText('Version 0.2.0 is available.')).toBeInTheDocument()
+    await userEvent.click(page().getByRole('button', { name: 'Install…' }))
+    await expect(await page().findByRole('dialog', { name: 'Factory 0.2.0 is out' })).toBeInTheDocument()
+  },
+}
+
+/** A build without a feed (dev) says so and offers no check. */
+export const AppSettingsNoUpdates: Story = {
+  args: { path: '/settings' },
+  play: async () => {
+    await expect(await page().findByText(/no update feed/)).toBeInTheDocument()
+    await expect(page().queryByRole('button', { name: 'Check now' })).toBeNull()
+  },
+}
+
+/** A folder with no repository: asked first, then `git init` and on with the form. */
+export const NewProjectInitRepo: Story = {
+  args: { path: '/' },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'New project' }))
+    const dialog = await page().findByRole('dialog', { name: 'New project' })
+    await userEvent.type(within(dialog).getByLabelText('Repository folder'), 'C:\\Projects\\NoGitYet')
+    await userEvent.tab()
+    const ask = await page().findByRole('dialog', { name: 'Not a git repository' })
+    await userEvent.click(within(ask).getByRole('button', { name: 'Create repository' }))
+    await waitFor(() => expect(page().queryByRole('dialog', { name: 'Not a git repository' })).toBeNull())
+    await expect(await within(dialog).findByText('Git repository found.')).toBeInTheDocument()
+    await expect(within(dialog).getByLabelText('Name')).toHaveValue('NoGitYet')
+  },
+}
+
+/** Declining leaves the folder alone and the form waiting. */
+export const NewProjectInitDeclined: Story = {
+  args: { path: '/' },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'New project' }))
+    const dialog = await page().findByRole('dialog', { name: 'New project' })
+    await userEvent.type(within(dialog).getByLabelText('Repository folder'), 'C:\\Projects\\NoGitYet')
+    await userEvent.tab()
+    const ask = await page().findByRole('dialog', { name: 'Not a git repository' })
+    await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(page().queryByRole('dialog', { name: 'Not a git repository' })).toBeNull())
+    await expect(within(dialog).getByRole('button', { name: 'Create project' })).toBeDisabled()
+  },
+}

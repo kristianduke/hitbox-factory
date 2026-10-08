@@ -1,0 +1,256 @@
+import { useState } from 'react'
+import { Activity, ExternalLink, FileDiff, Send, Square } from 'lucide-react'
+import { useSearchParams } from 'react-router'
+import { errorMessage } from '../api/client'
+import { useProjects } from '../api/queries'
+import { useCardDiff, useRateLimit, useRunEvents, useRuns, useSendRunMessage, useStopRun } from '../api/runs'
+import type { Run } from '../bindings'
+import { DiffView } from '../components/agent/DiffView'
+import { formatAgo, formatCost, formatDuration } from '../components/agent/format'
+import { RunStatusBadge } from '../components/agent/RunStatus'
+import { Transcript } from '../components/agent/Transcript'
+import { UsageMeters } from '../components/agent/UsageMeters'
+import { Button } from '../components/ui/Button'
+import { fieldClass } from '../components/ui/Field'
+import { Skeleton, Spinner } from '../components/ui/Loading'
+import { Overlay } from '../components/ui/Overlay'
+import { useToast } from '../components/ui/Toast'
+import { modelLabel, effortLabel } from '../domain'
+import { cx } from '../lib/cx'
+
+/**
+ * Every agent run, across projects: what's working now, and what ran before.
+ * Pick one to read its transcript: live while it runs, with Stop and a box
+ * for sending it a message.
+ */
+export function AgentsPage() {
+  const runs = useRuns(null, 200)
+  const projects = useProjects()
+  const rate = useRateLimit()
+  const [params, setParams] = useSearchParams()
+
+  const list = runs.data ?? []
+  const live = list.filter((r) => r.status === 'running')
+  const past = list.filter((r) => r.status !== 'running')
+  const selectedId = params.get('run') ?? live[0]?.id ?? past[0]?.id
+  const selected = list.find((r) => r.id === selectedId)
+  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? ''
+
+  const select = (id: string) => setParams({ run: id }, { replace: true })
+
+  return (
+    <div className="flex h-full min-h-0">
+      <aside className="flex w-80 shrink-0 flex-col border-r border-line bg-canvas/80">
+        <div className="border-b border-line px-4 py-4">
+          <h1 className="heading text-lg text-fg">Agents</h1>
+          <p className="mt-0.5 text-xs text-fg-muted">
+            {live.length === 0 ? 'Nothing running.' : `${live.length} working now.`}
+          </p>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {runs.isPending ? (
+            <div className="flex flex-col gap-2 p-3">
+              {[0, 1, 2].map((i) => (
+                <Skeleton key={i} className="h-14" />
+              ))}
+            </div>
+          ) : list.length === 0 ? (
+            <p className="px-4 py-6 text-sm text-fg-faint">
+              No runs yet. Open a card and press <span className="text-fg-secondary">Start now</span>.
+            </p>
+          ) : (
+            <>
+              {live.length > 0 && <ListHeading>Working now</ListHeading>}
+              {live.map((r) => (
+                <RunListItem key={r.id} run={r} project={projectName(r.projectId)} active={r.id === selectedId} onSelect={select} />
+              ))}
+              {past.length > 0 && <ListHeading>Recent</ListHeading>}
+              {past.map((r) => (
+                <RunListItem key={r.id} run={r} project={projectName(r.projectId)} active={r.id === selectedId} onSelect={select} />
+              ))}
+            </>
+          )}
+        </div>
+
+        <div className="border-t border-line px-4 py-4">
+          <p className="mb-3 text-[10px] font-medium uppercase tracking-wider text-fg-faint">Plan usage</p>
+          <UsageMeters limit={rate.data ?? null} />
+        </div>
+      </aside>
+
+      <section className="min-w-0 flex-1">
+        {selected ? (
+          <RunDetail key={selected.id} run={selected} project={projectName(selected.projectId)} />
+        ) : (
+          <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+            <Activity size={26} strokeWidth={1.25} aria-hidden="true" className="text-fg-faint" />
+            <p className="mt-3 text-sm text-fg-muted">Pick a run to read its transcript.</p>
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function ListHeading({ children }: { children: React.ReactNode }) {
+  return <p className="px-4 pt-4 pb-1 text-[10px] font-medium uppercase tracking-wider text-fg-faint">{children}</p>
+}
+
+export function RunListItem({
+  run,
+  project,
+  active,
+  onSelect,
+}: {
+  run: Run
+  project: string
+  active: boolean
+  onSelect: (id: string) => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-current={active || undefined}
+      onClick={() => onSelect(run.id)}
+      className={cx(
+        'relative flex w-full flex-col gap-1 border-b border-line px-4 py-2.5 text-left transition-colors',
+        active ? 'bg-fill-hover' : 'hover:bg-fill',
+      )}
+    >
+      {active && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5 bg-accent" />}
+      <span className="flex items-center gap-2">
+        <span className="font-mono text-[11px] text-fg-faint">{run.cardCode}</span>
+        <span className="min-w-0 flex-1 truncate text-sm text-fg">{run.cardTitle}</span>
+      </span>
+      <span className="flex items-center gap-2 text-[11px] text-fg-faint">
+        <RunStatusBadge status={run.status} />
+        <span className="truncate">{project}</span>
+        <span className="ml-auto shrink-0">{formatAgo(run.startedAt)}</span>
+      </span>
+    </button>
+  )
+}
+
+function RunDetail({ run, project }: { run: Run; project: string }) {
+  const events = useRunEvents(run.id)
+  const stop = useStopRun()
+  const send = useSendRunMessage()
+  const toast = useToast()
+  const [message, setMessage] = useState('')
+  const live = run.status === 'running'
+  const [showDiff, setShowDiff] = useState(false)
+  // The card's changes (not just this run's), the same view as on the card.
+  // Kept fresh while you watch a live run.
+  const diff = useCardDiff(run.cardId, live && showDiff)
+  const hasChanges = !!diff.data && diff.data.source !== 'none' && diff.data.files.length > 0
+
+  function submit() {
+    const text = message.trim()
+    if (!text) return
+    send.mutate({ runId: run.id, text }, { onSuccess: () => setMessage(''), onError: (e) => toast.error(errorMessage(e)) })
+  }
+
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-canvas/80 px-6 py-3">
+        <div className="min-w-0">
+          <p className="font-mono text-[11px] text-fg-faint">
+            {run.cardCode} · {project}
+          </p>
+          <h2 className="truncate text-base text-fg">{run.cardTitle}</h2>
+        </div>
+        <RunStatusBadge status={run.status} />
+        <p className="flex flex-wrap gap-x-3 font-mono text-[11px] text-fg-faint">
+          <span>{modelLabel(run.model)}</span>
+          <span>{effortLabel(run.effort)} effort</span>
+          <span className="capitalize">{run.kind === 'initial' ? 'first run' : run.kind}</span>
+          {run.usage && <span>{formatCost(run.usage.costUsd)}</span>}
+          {run.endedAt && <span>{formatDuration(run.endedAt - run.startedAt)}</span>}
+        </p>
+        <div className="ml-auto flex items-center gap-2">
+          {hasChanges && (
+            <Button size="sm" variant="ghost" icon={FileDiff} onClick={() => setShowDiff(true)}>
+              Changes{' '}
+              <span className="font-mono text-[11px]">
+                <span className="text-accent">+{diff.data!.additions}</span>{' '}
+                <span className="text-danger">−{diff.data!.deletions}</span>
+              </span>
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={ExternalLink}
+            onClick={() => (window.location.hash = `#/projects/${run.projectId}?card=${run.cardId}`)}
+          >
+            Open card
+          </Button>
+          {live && (
+            <Button
+              size="sm"
+              variant="danger"
+              icon={Square}
+              loading={stop.isPending}
+              onClick={() => stop.mutate(run.id, { onError: (e) => toast.error(errorMessage(e)) })}
+            >
+              Stop
+            </Button>
+          )}
+        </div>
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+        {events.isPending ? (
+          <Spinner label="Loading transcript…" />
+        ) : (
+          <Transcript items={(events.data ?? []).map((e) => e.item)} live={live} className="mx-auto max-w-3xl" />
+        )}
+        {run.error && !live && (
+          <p className="mx-auto mt-3 max-w-3xl text-xs text-fg-muted">{run.error}</p>
+        )}
+      </div>
+
+      {diff.data && (
+        <Overlay
+          open={showDiff}
+          onClose={() => setShowDiff(false)}
+          eyebrow={run.cardCode}
+          title={`Changes: ${run.cardTitle}`}
+          description={live ? 'Updating while the agent works.' : 'Everything changed on this card, across all its runs.'}
+          size="xl"
+        >
+          <DiffView diff={diff.data} className="h-[70vh]" />
+        </Overlay>
+      )}
+
+      {live && (
+        <form
+          className="flex shrink-0 items-end gap-2 border-t border-line bg-canvas/80 px-6 py-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            submit()
+          }}
+        >
+          <textarea
+            aria-label="Message the agent"
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                submit()
+              }
+            }}
+            rows={1}
+            placeholder="Message the agent. Enter to send."
+            className={cx(fieldClass, 'field-sizing-content max-h-40 min-h-10 flex-1 resize-none')}
+          />
+          <Button type="submit" icon={Send} loading={send.isPending} disabled={!message.trim()}>
+            Send
+          </Button>
+        </form>
+      )}
+    </div>
+  )
+}

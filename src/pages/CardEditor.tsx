@@ -1,0 +1,412 @@
+import { useRef, useState } from 'react'
+import { CheckCheck, Eye, FileDiff, Play, Square } from 'lucide-react'
+import { errorMessage } from '../api/client'
+import { useCheckpoints, useCreateCard, useDeleteCard, useProject, useUpdateCard } from '../api/queries'
+import { useCardDiff, useCardRuns, useCardThread, useRunActions, useStopRun } from '../api/runs'
+import type { Card, CardKind, ChecklistItem } from '../bindings'
+import { Conversation } from '../components/agent/Conversation'
+import { DiffView } from '../components/agent/DiffView'
+import type { ComposerMode } from '../components/agent/Conversation'
+import { formatAgo, formatCost } from '../components/agent/format'
+import { RunStatusBadge } from '../components/agent/RunStatus'
+import { KanbanCardEditor } from '../components/kanban/KanbanCardEditor'
+import type { KanbanCardDraft } from '../components/kanban/KanbanCardEditor'
+import { Badge } from '../components/ui/Badge'
+import { Button } from '../components/ui/Button'
+import { Checklist, ChecklistProgress } from '../components/ui/Checklist'
+import { Overlay, OverlayField, OverlaySection } from '../components/ui/Overlay'
+import { SelectField } from '../components/ui/SelectField'
+import { TextAreaField } from '../components/ui/TextAreaField'
+import { TextField } from '../components/ui/TextField'
+import { useToast } from '../components/ui/Toast'
+import { EFFORTS, KINDS, MODELS, effortLabel, modelLabel, statusTitle, trackColour, tracksOf } from '../domain'
+import { AttachmentsSection } from './AttachmentsSection'
+
+/**
+ * The editor's draft for a card. Empty strings mean "not set": no checkpoint,
+ * the project's default model / effort, no budget.
+ */
+interface CardDraft extends KanbanCardDraft {
+  kind: CardKind
+  details: string
+  acceptance: ChecklistItem[]
+  checkpointId: string
+  model: string
+  effort: string
+  budget: string
+}
+
+const STARTER_PROMPT = ''
+
+export function CardEditor({
+  projectId,
+  open,
+  card,
+  isNew,
+  defaultCheckpointId,
+  onClose,
+}: {
+  projectId: string
+  open: boolean
+  card: Card | null
+  isNew: boolean
+  defaultCheckpointId: string | null
+  onClose: () => void
+}) {
+  const project = useProject(projectId)
+  const checkpoints = useCheckpoints(projectId)
+  const create = useCreateCard(projectId)
+  const update = useUpdateCard()
+  const remove = useDeleteCard(projectId)
+  const toast = useToast()
+  const actions = useRunActions(projectId)
+  const stop = useStopRun()
+  const thread = useCardThread(card?.id)
+  const runs = useCardRuns(card?.id)
+  const hasWork = !!card && (!!card.branch || card.status === 'done')
+  const diff = useCardDiff(hasWork ? card?.id : undefined, card?.status === 'running')
+  const [showDiff, setShowDiff] = useState(false)
+  // The in-flight save, so a run action can wait for edits to land first.
+  const pendingSave = useRef<Promise<unknown> | null>(null)
+
+  const cps = checkpoints.data ?? []
+  const tracks = tracksOf(cps)
+  const defaults = project.data
+
+  const draft: CardDraft | null = isNew
+    ? {
+        title: '',
+        description: STARTER_PROMPT,
+        columnId: 'backlog',
+        assigneeId: null,
+        tags: [],
+        kind: 'feature',
+        details: '',
+        acceptance: [],
+        checkpointId: defaultCheckpointId ?? '',
+        model: '',
+        effort: '',
+        budget: '',
+      }
+    : card
+      ? {
+          title: card.title,
+          description: card.prompt,
+          columnId: card.status,
+          assigneeId: null,
+          tags: card.tags.map((t) => ({ label: t.label, tone: t.tone ?? undefined })),
+          kind: card.kind,
+          details: card.details,
+          acceptance: card.acceptance,
+          checkpointId: card.checkpointId ?? '',
+          model: card.model ?? '',
+          effort: card.effort ?? '',
+          budget: card.budgetUsd === null ? '' : String(card.budgetUsd),
+        }
+      : null
+
+  function save(d: CardDraft) {
+    const budget = d.budget.trim() === '' ? null : Number(d.budget)
+    const fields = {
+      title: d.title,
+      kind: d.kind,
+      prompt: d.description,
+      details: d.details,
+      acceptance: d.acceptance,
+      tags: d.tags.map((t) => ({ label: t.label, tone: t.tone ?? null })),
+      checkpointId: d.checkpointId || null,
+      model: d.model || null,
+      effort: d.effort || null,
+      budgetUsd: budget !== null && Number.isFinite(budget) && budget > 0 ? budget : null,
+    }
+    const onError = (e: unknown) => toast.error(`Couldn’t save: ${errorMessage(e)}`)
+    if (isNew) {
+      pendingSave.current = create.mutateAsync(fields).then((c) => toast.success(`${c.code} created.`), onError)
+    } else if (card) {
+      pendingSave.current = update.mutateAsync({ id: card.id, patch: fields }).catch(onError)
+    }
+  }
+
+  /** Save pending edits (if any), wait for them to land, then act. */
+  async function afterSaving(ctx: { dirty: boolean; save: () => boolean }, act: () => void) {
+    if (ctx.dirty) {
+      if (!ctx.save()) return
+      await pendingSave.current
+    }
+    act()
+  }
+
+  const fail = (what: string) => (e: unknown) => toast.error(`${what}: ${errorMessage(e)}`)
+
+  const composerMode: ComposerMode | null =
+    card?.status === 'needs_input' ? 'answer' : card?.status === 'review' ? 'review' : null
+  const runningRun = runs.data?.find((r) => r.status === 'running')
+  // While an agent is on the card, or waiting on you, the conversation is the
+  // point of opening it, so it goes first, above the prompt.
+  const conversationFirst = card?.status === 'running' || card?.status === 'needs_input' || card?.status === 'review'
+  const agentSection = card ? (
+    <OverlaySection title="Agent">
+      <Conversation
+        thread={thread.data ?? []}
+        composer={
+          composerMode
+            ? {
+                mode: composerMode,
+                pending: actions.answer.isPending || actions.requestChanges.isPending,
+                onSubmit: (text) =>
+                  (composerMode === 'answer' ? actions.answer : actions.requestChanges).mutate(
+                    { cardId: card.id, text },
+                    { onError: fail('Couldn’t send') },
+                  ),
+              }
+            : undefined
+        }
+      />
+    </OverlaySection>
+  ) : null
+
+  const checkpointOptions = [
+    { value: '', label: 'No checkpoint', description: 'Can start any time' },
+    ...cps.map((c) => {
+      const t = tracks.get(c.id)
+      return {
+        value: c.id,
+        label: c.name,
+        description: t && t.id !== c.id ? `${t.name} track` : 'Starts a track',
+        leading: (
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 rounded-full"
+            style={{ background: t ? trackColour(t.index) : undefined }}
+          />
+        ),
+      }
+    }),
+  ]
+
+  return (
+    <>
+      <KanbanCardEditor<CardDraft>
+        open={open && draft !== null && !!defaults}
+        onClose={onClose}
+        card={draft}
+        isNew={isNew}
+        code={card?.code}
+        columns={[]}
+        fields={{ status: false, assignee: false }}
+        descriptionLabel="Prompt"
+        descriptionPlaceholder="What should the agent build? Be specific about behaviour, scope, and where it lives in the codebase."
+        onSave={save}
+        onDelete={card ? () => remove.mutate(card.id, { onError: (e) => toast.error(errorMessage(e)) }) : undefined}
+        before={conversationFirst ? agentSection : undefined}
+        footerActions={(ctx) => {
+          if (!card) return null
+          switch (card.status) {
+            case 'backlog':
+            case 'queued':
+              return (
+                <Button
+                  variant="accent"
+                  icon={Play}
+                  loading={actions.start.isPending}
+                  onClick={() =>
+                    void afterSaving(ctx, () =>
+                      actions.start.mutate(card.id, {
+                        onSuccess: () => toast.success(`${card.code} handed to an agent.`),
+                        onError: fail('Couldn’t start'),
+                      }),
+                    )
+                  }
+                >
+                  {ctx.dirty ? 'Save & start' : 'Start now'}
+                </Button>
+              )
+            case 'running':
+              return (
+                <>
+                  {runningRun && (
+                    <Button
+                      variant="ghost"
+                      icon={Eye}
+                      onClick={() => (window.location.hash = `#/agents?run=${runningRun.id}`)}
+                    >
+                      Watch live
+                    </Button>
+                  )}
+                  <Button
+                    variant="danger"
+                    icon={Square}
+                    loading={stop.isPending}
+                    disabled={!runningRun}
+                    onClick={() => runningRun && stop.mutate(runningRun.id, { onError: fail('Couldn’t stop') })}
+                  >
+                    Stop
+                  </Button>
+                </>
+              )
+            case 'review':
+              return (
+                <Button
+                  variant="primary"
+                  icon={CheckCheck}
+                  loading={actions.approve.isPending}
+                  onClick={() =>
+                    void afterSaving(ctx, () =>
+                      actions.approve.mutate(card.id, {
+                        onSuccess: () => toast.success(`${card.code} approved and merged.`),
+                        onError: fail('Couldn’t merge'),
+                      }),
+                    )
+                  }
+                >
+                  Approve & merge
+                </Button>
+              )
+            default:
+              return null
+          }
+        }}
+        aside={({ draft, update }) => (
+          <>
+            {card && (
+              <OverlayField label="Status">
+                <Badge tone={card.status === 'done' ? 'accent' : card.status === 'needs_input' ? 'warn' : 'neutral'}>
+                  {statusTitle(card.status)}
+                </Badge>
+              </OverlayField>
+            )}
+            <SelectField
+              label="Kind"
+              value={draft.kind}
+              onChange={(v) => update({ kind: v as CardKind })}
+              options={KINDS.map((k) => ({ value: k.value, label: k.label }))}
+            />
+            <SelectField
+              label="Checkpoint"
+              value={draft.checkpointId}
+              onChange={(checkpointId) => update({ checkpointId })}
+              options={checkpointOptions}
+            />
+            <SelectField
+              label="Model"
+              value={draft.model}
+              onChange={(model) => update({ model })}
+              options={[
+                { value: '', label: `Project default (${modelLabel(defaults?.defaultModel ?? 'sonnet')})` },
+                ...MODELS,
+              ]}
+            />
+            <SelectField
+              label="Effort"
+              value={draft.effort}
+              onChange={(effort) => update({ effort })}
+              options={[
+                { value: '', label: `Project default (${effortLabel(defaults?.defaultEffort ?? 'high')})` },
+                ...EFFORTS,
+              ]}
+            />
+            <TextField
+              label="Budget (USD)"
+              value={draft.budget}
+              onChange={(budget) => update({ budget: budget.replace(/[^0-9.]/g, '') })}
+              inputMode="decimal"
+              placeholder="No limit"
+              hint="Per run. The agent stops when it's reached."
+            />
+          </>
+        )}
+      >
+        {({ draft, update }) => (
+          <>
+            <TextAreaField
+              label="Details"
+              value={draft.details}
+              onChange={(details) => update({ details })}
+              placeholder="Supporting context: design notes, references, constraints, related systems."
+              rows={4}
+            />
+            <OverlaySection title="Acceptance criteria" actions={<ChecklistProgress items={draft.acceptance} />}>
+              <Checklist
+                items={draft.acceptance}
+                onChange={(acceptance) => update({ acceptance })}
+                placeholder="Add a criterion the work must meet…"
+              />
+            </OverlaySection>
+            {!conversationFirst && agentSection}
+            {hasWork && diff.data && diff.data.source !== 'none' && (
+              <OverlaySection
+                title="Changes"
+                actions={
+                  <Button size="sm" variant="ghost" notch="none" icon={FileDiff} onClick={() => setShowDiff(true)}>
+                    View changes
+                  </Button>
+                }
+              >
+                <p className="text-xs text-fg-secondary">
+                  {diff.data.files.length} file{diff.data.files.length === 1 ? '' : 's'} changed{' '}
+                  <span className="font-mono text-accent">+{diff.data.additions}</span>{' '}
+                  <span className="font-mono text-danger">−{diff.data.deletions}</span>
+                  {diff.data.uncommitted && <span className="text-warn"> · some not committed yet</span>}
+                </p>
+                <ul className="mt-1 flex flex-col">
+                  {diff.data.files.slice(0, 6).map((f) => (
+                    <li key={f.path} className="truncate font-mono text-[11px] text-fg-faint">
+                      {f.path}
+                    </li>
+                  ))}
+                  {diff.data.files.length > 6 && (
+                    <li className="text-[11px] text-fg-faint">and {diff.data.files.length - 6} more</li>
+                  )}
+                </ul>
+              </OverlaySection>
+            )}
+            {card && (runs.data?.length ?? 0) > 0 && (
+              <OverlaySection title="Runs">
+                <ul className="flex flex-col">
+                  {runs.data!.map((r) => (
+                    <li
+                      key={r.id}
+                      className="flex items-center gap-3 border-b border-line py-2 text-xs last:border-b-0"
+                    >
+                      <RunStatusBadge status={r.status} />
+                      <span className="text-fg-secondary capitalize">
+                        {r.kind === 'initial' ? 'First run' : r.kind}
+                      </span>
+                      <span className="font-mono text-fg-faint">{modelLabel(r.model)}</span>
+                      <span className="text-fg-faint">{formatAgo(r.startedAt)}</span>
+                      {r.usage && <span className="font-mono text-fg-faint">{formatCost(r.usage.costUsd)}</span>}
+                      <a
+                        href={`#/agents?run=${r.id}`}
+                        className="ml-auto text-fg-muted underline-offset-2 hover:text-fg hover:underline"
+                      >
+                        Transcript
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </OverlaySection>
+            )}
+            {card ? (
+              <AttachmentsSection card={card} projectId={projectId} />
+            ) : (
+              <OverlaySection title="Attachments">
+                <p className="text-xs text-fg-faint">Create the card first, then add designs, screenshots and files.</p>
+              </OverlaySection>
+            )}
+          </>
+        )}
+      </KanbanCardEditor>
+      {card && diff.data && (
+        <Overlay
+          open={showDiff}
+          onClose={() => setShowDiff(false)}
+          eyebrow={card.code}
+          title={`Changes: ${card.title}`}
+          size="xl"
+        >
+          <DiffView diff={diff.data} className="h-[70vh]" />
+        </Overlay>
+      )}
+    </>
+  )
+}

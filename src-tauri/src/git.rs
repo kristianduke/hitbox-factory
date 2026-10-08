@@ -1,0 +1,251 @@
+//! Git, by shelling out to the user's `git`. Worktrees and merging arrive in
+//! milestone 2; for now this only inspects a repository for the project form.
+
+use std::path::Path;
+use std::process::Command;
+
+use crate::error::{AppError, AppResult};
+use crate::models::RepoInfo;
+
+/// A `git` command with no console window flashing up on Windows.
+pub fn git(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+fn run(dir: &Path, args: &[&str]) -> AppResult<String> {
+    let out = git(dir).args(args).output().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            AppError::Invalid("Git isn't installed, or isn't on PATH.".into())
+        } else {
+            AppError::Io(e)
+        }
+    })?;
+    if !out.status.success() {
+        return Err(AppError::Invalid(String::from_utf8_lossy(&out.stderr).trim().to_string()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// The repository containing `path`: its root, local branches, and whether
+/// it's a Unity project.
+pub fn inspect_repo(path: &str) -> AppResult<RepoInfo> {
+    let dir = Path::new(path);
+    if !dir.is_dir() {
+        return Err(AppError::Invalid("That folder doesn't exist.".into()));
+    }
+    let root = run(dir, &["rev-parse", "--show-toplevel"])
+        .map_err(|_| AppError::NotARepo("That folder isn't inside a git repository.".into()))?;
+    let root_path = Path::new(&root);
+
+    let branches: Vec<String> = run(root_path, &["for-each-ref", "--format=%(refname:short)", "refs/heads"])?
+        .lines()
+        .map(str::to_string)
+        .filter(|b| !b.is_empty())
+        .collect();
+    // An unborn branch (fresh `git init`) has no ref yet; symbolic-ref still names it.
+    let current = run(root_path, &["symbolic-ref", "--short", "-q", "HEAD"]).ok().filter(|s| !s.is_empty());
+
+    Ok(RepoInfo {
+        // git prints forward slashes; keep the platform's own form for display.
+        path: root_path.to_string_lossy().replace('/', std::path::MAIN_SEPARATOR_STR),
+        branches,
+        current_branch: current,
+        is_unity: root_path.join("ProjectSettings").is_dir() && root_path.join("Assets").is_dir(),
+    })
+}
+
+/// Make `path` a git repository on `main`, with a first commit of what's
+/// there: card branches need a commit to start from. A folder with no
+/// `.gitignore` gets one first (Unity's, or the usual build output), so the
+/// first commit isn't hundreds of megabytes of Library or node_modules.
+pub fn init_repo(path: &str) -> AppResult<RepoInfo> {
+    let dir = Path::new(path);
+    if !dir.is_dir() {
+        return Err(AppError::Invalid("That folder doesn't exist.".into()));
+    }
+    if run(dir, &["rev-parse", "--show-toplevel"]).is_ok() {
+        return Err(AppError::Invalid("That folder is already in a git repository.".into()));
+    }
+    let is_unity = dir.join("ProjectSettings").is_dir() && dir.join("Assets").is_dir();
+    let ignore = dir.join(".gitignore");
+    if !ignore.exists() {
+        std::fs::write(&ignore, if is_unity { UNITY_GITIGNORE } else { BASIC_GITIGNORE })?;
+    }
+    run(dir, &["init", "-b", "main"])?;
+    run(dir, &["add", "-A"])?;
+    // The user's own identity if git has one; otherwise the app's, as for merges.
+    let has_identity = run(dir, &["config", "user.email"]).is_ok_and(|e| !e.is_empty());
+    let mut args = vec![];
+    if !has_identity {
+        args.extend(["-c", "user.name=Hitbox Factory", "-c", "user.email=factory@localhost"]);
+    }
+    args.extend(["commit", "--allow-empty", "-m", "Initial commit"]);
+    run(dir, &args)?;
+    inspect_repo(path)
+}
+
+const BASIC_GITIGNORE: &str = "node_modules/
+target/
+dist/
+build/
+*.log
+.DS_Store
+Thumbs.db
+";
+
+const UNITY_GITIGNORE: &str = "/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+*.csproj
+*.sln
+*.suo
+*.user
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+*.apk
+*.aab
+*.unitypackage
+crashlytics-build.properties
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+";
+
+// ---------------------------------------------------------------- worktrees
+
+/// A card's branch: its code for people, plus a slice of its id so a
+/// recreated project (or reused code) can never land on an old card's branch
+/// and pick up its work.
+pub fn card_branch(code: &str, card_id: &str) -> String {
+    let suffix: String = card_id.chars().filter(|c| c.is_ascii_alphanumeric()).take(6).collect();
+    format!("factory/{}-{suffix}", code.to_lowercase())
+}
+
+/// A card's worktree: reused if it's still there, else created, on the
+/// card's existing branch if there is one (a re-opened card keeps its work),
+/// or a new branch from `base`.
+pub fn ensure_worktree(repo: &Path, worktree: &Path, branch: &str, base: &str) -> AppResult<()> {
+    if worktree.join(".git").exists() {
+        return Ok(());
+    }
+    if run(repo, &["rev-parse", "--verify", "--quiet", base]).is_err() {
+        return Err(AppError::Invalid(format!(
+            "The base branch “{base}” has no commits yet. Make a first commit in the repository, then start the card."
+        )));
+    }
+    if let Some(parent) = worktree.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // Clear a stale registration (folder deleted by hand) before re-adding.
+    let _ = run(repo, &["worktree", "prune"]);
+    let wt = worktree.to_string_lossy();
+    let branch_exists = run(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok();
+    if branch_exists {
+        run(repo, &["worktree", "add", &wt, branch])?;
+    } else {
+        run(repo, &["worktree", "add", "-b", branch, &wt, base])?;
+    }
+    Ok(())
+}
+
+/// Commit anything the agent left uncommitted, so approving never loses work.
+/// Returns whether there was anything to commit.
+pub fn commit_leftovers(worktree: &Path, message: &str) -> AppResult<bool> {
+    if run(worktree, &["status", "--porcelain"])?.is_empty() {
+        return Ok(false);
+    }
+    run(worktree, &["add", "-A"])?;
+    run(worktree, &["-c", "user.name=Hitbox Factory", "-c", "user.email=factory@localhost", "commit", "-m", message])?;
+    Ok(true)
+}
+
+/// Commits on `branch` that `base` doesn't have.
+pub fn commits_ahead(repo: &Path, base: &str, branch: &str) -> AppResult<i32> {
+    let n = run(repo, &["rev-list", "--count", &format!("{base}..{branch}")])?;
+    Ok(n.parse().unwrap_or(0))
+}
+
+pub enum MergeOutcome {
+    Merged,
+    /// Nothing on the branch that the base doesn't already have.
+    NothingToMerge,
+    /// Conflicting files; the merge was aborted and the repo left as it was.
+    Conflict(Vec<String>),
+}
+
+/// Merge a card's branch into the base branch, in the main repository.
+///
+/// The main checkout must be on the base branch with no uncommitted changes
+/// to tracked files: that's the folder the user (and the Unity editor) works
+/// in, and a merge there must never trample their edits.
+pub fn merge_into_base(repo: &Path, base: &str, branch: &str, message: &str) -> AppResult<MergeOutcome> {
+    let current = run(repo, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
+    if current != base {
+        return Err(AppError::Invalid(format!(
+            "The project folder has “{current}” checked out. Switch it to “{base}” to merge approved work."
+        )));
+    }
+    if !run(repo, &["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
+        return Err(AppError::Invalid(format!(
+            "The project folder has uncommitted changes on “{base}”. Commit or stash them, then approve again."
+        )));
+    }
+    if commits_ahead(repo, base, branch)? == 0 {
+        return Ok(MergeOutcome::NothingToMerge);
+    }
+    let merged = git(repo)
+        .args(["-c", "user.name=Hitbox Factory", "-c", "user.email=factory@localhost"])
+        .args(["merge", "--no-ff", "-m", message, branch])
+        .output()?;
+    if merged.status.success() {
+        return Ok(MergeOutcome::Merged);
+    }
+    let conflicted: Vec<String> = run(repo, &["diff", "--name-only", "--diff-filter=U"])
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let _ = run(repo, &["merge", "--abort"]);
+    if conflicted.is_empty() {
+        return Err(AppError::Invalid(String::from_utf8_lossy(&merged.stderr).trim().to_string()));
+    }
+    Ok(MergeOutcome::Conflict(conflicted))
+}
+
+/// Remove a card's worktree and (merged) branch once its work is in.
+pub fn remove_worktree(repo: &Path, worktree: &Path, branch: &str) -> AppResult<()> {
+    let wt = worktree.to_string_lossy();
+    if worktree.exists() {
+        run(repo, &["worktree", "remove", "--force", &wt])?;
+    }
+    let _ = run(repo, &["worktree", "prune"]);
+    // -d, not -D: only delete it if it really is merged.
+    let _ = run(repo, &["branch", "-d", branch]);
+    Ok(())
+}
+
+/// The commit `rev` names (HEAD, a branch…).
+pub fn rev_parse(repo: &Path, rev: &str) -> AppResult<String> {
+    run(repo, &["rev-parse", rev])
+}

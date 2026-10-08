@@ -1,0 +1,182 @@
+//! Starts Queued cards on its own, within the limits.
+//!
+//! The rules, in one place (`plan_starts`, pure, so they can be tested):
+//! - A card starts only if its checkpoint's gate is open: every checkpoint up
+//!   its chain is complete. Unlinked chains are independent tracks.
+//! - Order: checkpoint priority first, then position in the Queued column.
+//!   Cards with no checkpoint come after checkpointed ones.
+//! - At most `project.max_concurrent` agents per project, `max_concurrent`
+//!   across the app. Paused projects start nothing.
+//!
+//! The scheduler runs on its own thread. Anything that could free a slot or
+//! open a gate `kick`s it (a card queued, a run ending, settings changed);
+//! it also ticks every few seconds as a safety net.
+
+use std::collections::HashMap;
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use tauri::{AppHandle, Manager};
+
+use crate::commands::AppState;
+use crate::models::*;
+use crate::runner::{self, Instruction};
+use crate::{run_store, store};
+
+static KICK: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
+const SAFETY_TICK: Duration = Duration::from_secs(15);
+
+/// Start the scheduler thread. Call once, at setup.
+pub fn spawn(app: AppHandle) {
+    let (tx, rx) = channel::<()>();
+    let _ = KICK.set(Mutex::new(tx));
+    std::thread::spawn(move || loop {
+        match rx.recv_timeout(SAFETY_TICK) {
+            Ok(()) | Err(RecvTimeoutError::Timeout) => {
+                // Coalesce a burst of kicks into one pass.
+                std::thread::sleep(Duration::from_millis(150));
+                while rx.try_recv().is_ok() {}
+                tick(&app);
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    });
+}
+
+/// Ask for a scheduling pass soon. Cheap; call it after anything relevant.
+pub fn kick() {
+    if let Some(tx) = KICK.get().and_then(|m| m.lock().ok()) {
+        let _ = tx.send(());
+    }
+}
+
+/// One pass: work out what to start, then start it.
+pub fn tick(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let starts = {
+        let Ok(db) = state.db() else { return };
+        let Ok(input) = gather(&db, &state.runner.running_by_project()) else { return };
+        plan_starts(&input)
+    };
+    for card_id in starts {
+        if let Err(e) = runner::start(app, &card_id, Instruction::Initial) {
+            // Couldn't start (no repo, bad billing, Claude missing…): park the
+            // card with the reason, rather than retrying it on every tick.
+            if let Ok(db) = state.db() {
+                let _ = run_store::set_card_status(&db, &card_id, CardStatus::NeedsInput);
+                let _ = run_store::add_thread(
+                    &db,
+                    &card_id,
+                    None,
+                    ThreadKind::System,
+                    &format!("Couldn't start automatically: {e}"),
+                    None,
+                );
+                if let Ok(card) = store::get_card(&db, &card_id) {
+                    runner::card_changed(app, &card.project_id, &card_id);
+                }
+            }
+        }
+    }
+}
+
+/// Everything `plan_starts` decides from.
+pub struct SchedulerInput {
+    pub max_concurrent: i32,
+    pub projects: Vec<Project>,
+    pub checkpoints: Vec<Checkpoint>,
+    /// All cards of the active projects (gates need the Done ones too).
+    pub cards: Vec<Card>,
+    /// Live runs per project id.
+    pub running: HashMap<String, i32>,
+    /// What each project has spent, for its budget.
+    pub spend: HashMap<String, f64>,
+}
+
+fn gather(db: &rusqlite::Connection, running: &HashMap<String, i32>) -> crate::error::AppResult<SchedulerInput> {
+    let settings = run_store::get_settings(db)?;
+    let projects: Vec<Project> = store::list_projects(db)?;
+    let mut checkpoints = Vec::new();
+    let mut cards = Vec::new();
+    let mut spend = HashMap::new();
+    for p in projects.iter().filter(|p| p.active) {
+        checkpoints.extend(store::list_checkpoints(db, &p.id)?);
+        cards.extend(store::list_cards(db, &p.id)?);
+        if p.budget_usd.is_some() {
+            spend.insert(p.id.clone(), run_store::project_spend(db, &p.id)?);
+        }
+    }
+    Ok(SchedulerInput { max_concurrent: settings.max_concurrent, projects, checkpoints, cards, running: running.clone(), spend })
+}
+
+/// Which queued cards to start now, in the order to start them.
+pub fn plan_starts(input: &SchedulerInput) -> Vec<String> {
+    let mut global_free = input.max_concurrent - input.running.values().sum::<i32>();
+    if global_free <= 0 {
+        return vec![];
+    }
+    let mut project_free: HashMap<&str, i32> = input
+        .projects
+        .iter()
+        // Paused projects, and projects that have spent their budget, start nothing.
+        .filter(|p| p.active && !over_budget(p, &input.spend))
+        .map(|p| (p.id.as_str(), p.max_concurrent - input.running.get(&p.id).copied().unwrap_or(0)))
+        .collect();
+
+    let by_id: HashMap<&str, &Checkpoint> = input.checkpoints.iter().map(|c| (c.id.as_str(), c)).collect();
+    let mut queued: Vec<&Card> = input
+        .cards
+        .iter()
+        .filter(|c| c.status == CardStatus::Queued && project_free.contains_key(c.project_id.as_str()))
+        .collect();
+    let rank = |c: &Card| -> (i32, i32) {
+        let cp = c.checkpoint_id.as_deref().and_then(|id| by_id.get(id)).map(|cp| cp.sort_order).unwrap_or(i32::MAX);
+        (cp, c.position)
+    };
+    queued.sort_by_key(|c| rank(c));
+
+    let mut starts = Vec::new();
+    for card in queued {
+        if global_free <= 0 {
+            break;
+        }
+        let free = project_free.get_mut(card.project_id.as_str()).expect("filtered above");
+        if *free <= 0 || !gate_open(card, &by_id, &input.cards) {
+            continue;
+        }
+        *free -= 1;
+        global_free -= 1;
+        starts.push(card.id.clone());
+    }
+    starts
+}
+
+pub fn over_budget(p: &Project, spend: &HashMap<String, f64>) -> bool {
+    p.budget_usd.is_some_and(|b| spend.get(&p.id).copied().unwrap_or(0.0) >= b)
+}
+
+/// Every checkpoint up the card's chain is complete (or it has none).
+pub fn gate_open(card: &Card, by_id: &HashMap<&str, &Checkpoint>, cards: &[Card]) -> bool {
+    let Some(mut cur) = card.checkpoint_id.as_deref().and_then(|id| by_id.get(id)).copied() else { return true };
+    let mut steps = 0;
+    while let Some(prev) = cur.after_checkpoint_id.as_deref().and_then(|id| by_id.get(id)).copied() {
+        if !checkpoint_complete(prev, cards) {
+            return false;
+        }
+        cur = prev;
+        steps += 1;
+        if steps > 1000 {
+            return false; // a cycle slipped in: fail closed
+        }
+    }
+    true
+}
+
+pub fn checkpoint_complete(cp: &Checkpoint, cards: &[Card]) -> bool {
+    if cp.completed_override {
+        return true;
+    }
+    let mine: Vec<&Card> = cards.iter().filter(|c| c.checkpoint_id.as_deref() == Some(&cp.id)).collect();
+    !mine.is_empty() && mine.iter().all(|c| c.status == CardStatus::Done)
+}

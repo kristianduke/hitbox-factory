@@ -1,0 +1,522 @@
+import { useRef, useState } from 'react'
+import type { Meta, StoryObj } from '@storybook/react-vite'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
+import { KanbanBoard } from './KanbanBoard'
+import type { KanbanColumnData, KanbanMove } from './KanbanBoard'
+import { KanbanCard } from './KanbanCard'
+import type { KanbanCardTag } from './KanbanCard'
+import { KanbanCardEditor } from './KanbanCardEditor'
+import type { KanbanCardDraft, KanbanPerson } from './KanbanCardEditor'
+import { Checklist, ChecklistProgress } from '../ui/Checklist'
+import type { ChecklistItem } from '../ui/Checklist'
+import { OverlaySection } from '../ui/Overlay'
+import { SelectField } from '../ui/SelectField'
+
+interface Task {
+  id: string
+  title: string
+  description?: string
+  tags?: KanbanCardTag[]
+  assignee?: string
+  checklist?: ChecklistItem[]
+  estimate?: string
+}
+
+/**
+ * The editor's draft, extended with this board's own fields. They're edited
+ * through the editor's slots and come back in `onSave` like the built-ins.
+ */
+interface TaskDraft extends KanbanCardDraft {
+  checklist: ChecklistItem[]
+  estimate: string
+}
+
+const initial: KanbanColumnData<Task>[] = [
+  {
+    id: 'backlog',
+    title: 'Backlog',
+    items: [
+      { id: 'HB-101', title: 'Import sprite sheet', description: 'PNG strips with a fixed frame width.', tags: [{ label: 'Import' }] },
+      { id: 'HB-102', title: 'Frame data table', tags: [{ label: 'UI' }], assignee: 'Sam' },
+      { id: 'HB-103', title: 'Export to JSON', description: 'Match the engine schema exactly, boxes in local frame space.' },
+    ],
+  },
+  {
+    id: 'doing',
+    title: 'In progress',
+    accent: 'var(--color-accent)',
+    limit: 2,
+    items: [
+      {
+        id: 'HB-104',
+        title: 'Hurtbox editor',
+        tags: [{ label: 'Editor', tone: 'accent' }],
+        assignee: 'Kai',
+        estimate: '5',
+        checklist: [
+          { id: 'c1', text: 'Resize from any edge or corner', done: true },
+          { id: 'c2', text: 'Shift constrains to the dominant axis', done: false },
+          { id: 'c3', text: 'Arrow keys nudge by 1px', done: false },
+        ],
+      },
+      { id: 'HB-105', title: 'Onion skinning', assignee: 'Sam' },
+    ],
+  },
+  {
+    id: 'review',
+    title: 'Review',
+    accent: 'var(--color-warn)',
+    items: [{ id: 'HB-106', title: 'Undo / redo stack', tags: [{ label: 'Blocked', tone: 'danger' }], assignee: 'Ari' }],
+  },
+  { id: 'done', title: 'Done', items: [] },
+]
+
+const people: KanbanPerson[] = [
+  { id: 'Ari', name: 'Ari' },
+  { id: 'Kai', name: 'Kai' },
+  { id: 'Sam', name: 'Sam' },
+]
+
+const tagSuggestions: KanbanCardTag[] = [
+  { label: 'Editor', tone: 'accent' },
+  { label: 'Blocked', tone: 'danger' },
+  { label: 'Needs art', tone: 'warn' },
+  { label: 'Import' },
+  { label: 'UI' },
+]
+
+type Editing = { kind: 'edit'; id: string } | { kind: 'new'; columnId: string } | null
+
+function Board({
+  onMove,
+  onSave,
+}: {
+  onMove: (move: KanbanMove) => void
+  onSave: (draft: KanbanCardDraft) => void
+}) {
+  const [columns, setColumns] = useState(initial)
+  const next = useRef(107)
+  const [editing, setEditing] = useState<Editing>(null)
+
+  const column =
+    editing?.kind === 'edit' ? columns.find((c) => c.items.some((i) => i.id === editing.id)) : undefined
+  const task = editing?.kind === 'edit' ? column?.items.find((i) => i.id === editing.id) : undefined
+
+  const card: TaskDraft | null =
+    editing?.kind === 'new'
+      ? { title: '', description: '', columnId: editing.columnId, assigneeId: null, tags: [], checklist: [], estimate: '' }
+      : task && column
+        ? {
+            title: task.title,
+            description: task.description ?? '',
+            columnId: column.id,
+            assigneeId: task.assignee ?? null,
+            tags: task.tags ?? [],
+            checklist: task.checklist ?? [],
+            estimate: task.estimate ?? '',
+          }
+        : null
+
+  function save(draft: TaskDraft) {
+    onSave(draft)
+    const fields = {
+      title: draft.title,
+      description: draft.description || undefined,
+      assignee: draft.assigneeId ?? undefined,
+      tags: draft.tags,
+      checklist: draft.checklist,
+      estimate: draft.estimate || undefined,
+    }
+    setColumns((cols) => {
+      if (editing?.kind === 'new') {
+        const created: Task = { id: `HB-${next.current++}`, ...fields }
+        return cols.map((c) => (c.id === draft.columnId ? { ...c, items: [...c.items, created] } : c))
+      }
+      if (!task || !column) return cols
+      const updated: Task = { ...task, ...fields }
+      // Same column: update in place. Different column: move it to the end.
+      return cols.map((c) => {
+        if (c.id === column.id && c.id === draft.columnId)
+          return { ...c, items: c.items.map((i) => (i.id === updated.id ? updated : i)) }
+        if (c.id === column.id) return { ...c, items: c.items.filter((i) => i.id !== updated.id) }
+        if (c.id === draft.columnId) return { ...c, items: [...c.items, updated] }
+        return c
+      })
+    })
+  }
+
+  function remove() {
+    if (editing?.kind !== 'edit') return
+    setColumns((cols) => cols.map((c) => ({ ...c, items: c.items.filter((i) => i.id !== editing.id) })))
+  }
+
+  return (
+    <>
+      <KanbanBoard
+        columns={columns}
+        onChange={(cols, move) => {
+          setColumns(cols)
+          onMove(move)
+        }}
+        onOpenCard={(t) => setEditing({ kind: 'edit', id: t.id })}
+        onAddCard={(columnId) => setEditing({ kind: 'new', columnId })}
+        renderCard={(t) => (
+          <KanbanCard
+            code={t.id}
+            title={t.title}
+            description={t.description}
+            tags={t.tags}
+            assignee={t.assignee ? { name: t.assignee } : undefined}
+            footer={t.checklist?.length ? <ChecklistProgress items={t.checklist} /> : undefined}
+          />
+        )}
+        className="h-[32rem]"
+      />
+
+      <KanbanCardEditor
+        open={editing !== null}
+        onClose={() => setEditing(null)}
+        card={card}
+        isNew={editing?.kind === 'new'}
+        code={task?.id}
+        columns={columns}
+        people={people}
+        tagSuggestions={tagSuggestions}
+        onSave={save}
+        onDelete={remove}
+        aside={({ draft, update }) => (
+          <SelectField
+            label="Estimate"
+            value={draft.estimate}
+            onChange={(estimate) => update({ estimate })}
+            placeholder="Not estimated"
+            options={['1', '2', '3', '5', '8', '13'].map((n) => ({
+              value: n,
+              label: `${n} point${n === '1' ? '' : 's'}`,
+            }))}
+          />
+        )}
+      >
+        {({ draft, update }) => (
+          <>
+            <OverlaySection title="Checklist" actions={<ChecklistProgress items={draft.checklist} />}>
+              <Checklist items={draft.checklist} onChange={(checklist) => update({ checklist })} />
+            </OverlaySection>
+            {/* Display-only content needs nothing from the draft. */}
+            {task && (
+              <OverlaySection title="Activity">
+                <p className="text-xs text-fg-faint">
+                  <span className="font-mono">{task.id}</span> created in Backlog.
+                </p>
+              </OverlaySection>
+            )}
+          </>
+        )}
+      </KanbanCardEditor>
+    </>
+  )
+}
+
+const meta = {
+  title: 'Kanban/KanbanBoard',
+  component: Board,
+  args: { onMove: fn(), onSave: fn() },
+  parameters: { layout: 'padded' },
+} satisfies Meta<typeof Board>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const Default: Story = {}
+
+/** Space to lift, → to the next column, Space to drop. */
+export const KeyboardMove: Story = {
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    const card = canvas.getByText('Undo / redo stack').closest('[role="button"]') as HTMLElement
+    card.focus()
+    await userEvent.keyboard(' ')
+    await userEvent.keyboard('{ArrowRight}')
+    await userEvent.keyboard(' ')
+
+    await waitFor(() =>
+      expect(args.onMove).toHaveBeenCalledWith(
+        expect.objectContaining({ itemId: 'HB-106', fromColumnId: 'review', toColumnId: 'done' }),
+      ),
+    )
+    const done = canvas.getByRole('region', { name: 'Done' })
+    await expect(within(done).getByText('Undo / redo stack')).toBeInTheDocument()
+  },
+}
+
+// The editor is portalled to <body>, so these query the whole document.
+const page = () => within(document.body)
+
+/** Enter on a focused card opens the editor; Escape (nothing changed) closes and hands focus back. */
+export const OpenWithKeyboard: Story = {
+  play: async ({ canvasElement, args }) => {
+    const card = within(canvasElement)
+      .getByText('Hurtbox editor')
+      .closest('[role="button"]') as HTMLElement
+    card.focus()
+    await userEvent.keyboard('{Enter}')
+
+    const dialog = await page().findByRole('dialog', { name: 'Edit Hurtbox editor' })
+    await expect(within(dialog).getByLabelText('Title')).toHaveValue('Hurtbox editor')
+    await expect(within(dialog).getByLabelText('Assignee')).toHaveTextContent('Kai')
+    await expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled()
+
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+    await expect(card).toHaveFocus()
+    await expect(args.onMove).not.toHaveBeenCalled()
+  },
+}
+
+/** Edit the title and description, Ctrl+Enter saves, and the card on the board updates. */
+export const EditAndSave: Story = {
+  play: async ({ canvasElement, args }) => {
+    await userEvent.click(within(canvasElement).getByText('Frame data table'))
+    const dialog = await page().findByRole('dialog', { name: 'Edit Frame data table' })
+
+    const title = within(dialog).getByLabelText('Title')
+    await userEvent.clear(title)
+    await userEvent.type(title, 'Frame data panel')
+    await userEvent.type(within(dialog).getByLabelText('Description'), 'Startup, active, recovery.')
+    await userEvent.keyboard('{Control>}{Enter}{/Control}')
+
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+    await expect(args.onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Frame data panel', description: 'Startup, active, recovery.' }),
+    )
+    const backlog = within(canvasElement).getByRole('region', { name: 'Backlog' })
+    await expect(within(backlog).getByText('Frame data panel')).toBeInTheDocument()
+    await expect(within(backlog).getByText('Startup, active, recovery.')).toBeInTheDocument()
+  },
+}
+
+/** Changing Status and saving moves the card to that column. */
+export const MoveViaStatus: Story = {
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByText('Onion skinning'))
+    const dialog = await page().findByRole('dialog', { name: 'Edit Onion skinning' })
+    await userEvent.click(within(dialog).getByLabelText('Status'))
+    await userEvent.click(await page().findByRole('option', { name: 'Done' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    const done = within(canvasElement).getByRole('region', { name: 'Done' })
+    await waitFor(() => expect(within(done).getByText('Onion skinning')).toBeInTheDocument())
+  },
+}
+
+/** Tags: a known one picks up its tone and spelling; Enter adds without saving; Backspace removes. */
+export const EditTags: Story = {
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByText('Export to JSON'))
+    const dialog = await page().findByRole('dialog', { name: 'Edit Export to JSON' })
+    const tags = within(dialog).getByLabelText('Tags')
+
+    await userEvent.type(tags, 'blocked{Enter}')
+    await userEvent.type(tags, 'Schema,')
+    await expect(page().getByRole('dialog', { name: 'Edit Export to JSON' })).toBeInTheDocument()
+    await expect(within(dialog).getByRole('button', { name: 'Remove Blocked' })).toBeInTheDocument()
+    await expect(within(dialog).getByRole('button', { name: 'Remove Schema' })).toBeInTheDocument()
+
+    await userEvent.type(tags, '{Backspace}')
+    await expect(within(dialog).queryByRole('button', { name: 'Remove Schema' })).toBeNull()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    const backlog = within(canvasElement).getByRole('region', { name: 'Backlog' })
+    await waitFor(() => expect(within(backlog).getByText('Blocked')).toBeInTheDocument())
+  },
+}
+
+/** Leaving with unsaved edits asks first: Keep editing returns, Discard throws the edits away. */
+export const DiscardChanges: Story = {
+  play: async ({ canvasElement, args }) => {
+    await userEvent.click(within(canvasElement).getByText('Hurtbox editor'))
+    const dialog = await page().findByRole('dialog', { name: 'Edit Hurtbox editor' })
+    await userEvent.type(within(dialog).getByLabelText('Title'), ' v2')
+
+    await userEvent.keyboard('{Escape}')
+    await page().findByRole('dialog', { name: 'Discard changes?' })
+    await userEvent.click(page().getByRole('button', { name: 'Keep editing' }))
+    await waitFor(() => expect(page().queryByRole('dialog', { name: 'Discard changes?' })).toBeNull())
+    await expect(within(dialog).getByLabelText('Title')).toHaveValue('Hurtbox editor v2')
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(await page().findByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+
+    await expect(args.onSave).not.toHaveBeenCalled()
+    await expect(within(canvasElement).getByText('Hurtbox editor')).toBeInTheDocument()
+  },
+}
+
+/** "Add" opens an empty editor with the title focused; an empty title is refused; Enter creates. */
+export const CreateCard: Story = {
+  play: async ({ canvasElement }) => {
+    const done = within(canvasElement).getByRole('region', { name: 'Done' })
+    await userEvent.click(within(done).getByRole('button', { name: 'Add' }))
+
+    const dialog = await page().findByRole('dialog', { name: 'New card' })
+    const title = within(dialog).getByLabelText('Title')
+    await expect(title).toHaveFocus()
+    await expect(within(dialog).getByLabelText('Status')).toHaveTextContent('Done')
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
+    await expect(await within(dialog).findByText('A card needs a title.')).toBeInTheDocument()
+
+    await userEvent.type(title, 'Ship it{Enter}')
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+    await expect(within(done).getByText('Ship it')).toBeInTheDocument()
+  },
+}
+
+/** Delete asks for confirmation, then removes the card. */
+export const DeleteCard: Story = {
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByText('Import sprite sheet'))
+    const dialog = await page().findByRole('dialog', { name: 'Edit Import sprite sheet' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+
+    const confirm = await page().findByRole('dialog', { name: 'Delete card?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+    await expect(within(canvasElement).queryByText('Import sprite sheet')).toBeNull()
+  },
+}
+
+/** Slot content is part of the draft: tick and add checklist items, set an estimate, save: all of it lands. */
+export const EditCustomFields: Story = {
+  play: async ({ canvasElement, args }) => {
+    await userEvent.click(within(canvasElement).getByText('Hurtbox editor'))
+    const dialog = await page().findByRole('dialog', { name: 'Edit Hurtbox editor' })
+    await expect(within(dialog).getByText('1 / 3')).toBeInTheDocument()
+
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Shift constrains to the dominant axis' }))
+    await userEvent.type(within(dialog).getByLabelText('New checklist item'), 'Snap to pixel grid{Enter}')
+    await expect(within(dialog).getByText('2 / 4')).toBeInTheDocument()
+
+    // Keyboard on the dropdown: open, type-ahead to "8 points", Enter picks.
+    const estimate = within(dialog).getByLabelText('Estimate')
+    estimate.focus()
+    await userEvent.keyboard('{ArrowDown}8{Enter}')
+    await expect(estimate).toHaveTextContent('8 points')
+
+    // Ctrl+Enter from inside the slot content still saves.
+    within(dialog).getByLabelText('New checklist item').focus()
+    await userEvent.keyboard('{Control>}{Enter}{/Control}')
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+
+    await expect(args.onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        estimate: '8',
+        checklist: expect.arrayContaining([
+          expect.objectContaining({ text: 'Shift constrains to the dominant axis', done: true }),
+          expect.objectContaining({ text: 'Snap to pixel grid', done: false }),
+        ]),
+      }),
+    )
+    const doing = within(canvasElement).getByRole('region', { name: 'In progress' })
+    await expect(within(doing).getByText('2 / 4')).toBeInTheDocument()
+  },
+}
+
+/** Escape with a dropdown open closes the dropdown only; the next Escape closes the editor. */
+export const DropdownEscape: Story = {
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByText('Onion skinning'))
+    const dialog = await page().findByRole('dialog', { name: 'Edit Onion skinning' })
+    await userEvent.click(within(dialog).getByLabelText('Assignee'))
+    await page().findByRole('listbox')
+
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(page().queryByRole('listbox')).toBeNull())
+    await expect(page().getByRole('dialog', { name: 'Edit Onion skinning' })).toBeInTheDocument()
+
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+  },
+}
+
+/** With `canMove` disabling some columns mid-drag, keyboard moves still reach an allowed column. */
+export const KeyboardMoveWithRules: Story = {
+  render: (args) => <RulesBoard {...args} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const card = canvas.getByText('Import sprite sheet').closest('[role="button"]') as HTMLElement
+    card.focus()
+    await userEvent.keyboard(' ')
+    await userEvent.keyboard('{ArrowRight}')
+    await userEvent.keyboard(' ')
+    const doing = canvas.getByRole('region', { name: 'In progress' })
+    await waitFor(() => expect(within(doing).getByText('Import sprite sheet')).toBeInTheDocument())
+  },
+}
+
+function RulesBoard({ onMove }: { onMove: (move: KanbanMove) => void }) {
+  const [columns, setColumns] = useState(initial)
+  return (
+    <KanbanBoard
+      columns={columns}
+      // Backlog may only go to In progress; Review and Done are off limits.
+      canMove={(_item, from, to) => from !== 'backlog' || to === 'doing'}
+      onChange={(cols, move) => {
+        setColumns(cols)
+        onMove(move)
+      }}
+      renderCard={(t) => <KanbanCard code={t.id} title={t.title} />}
+      className="h-[32rem]"
+    />
+  )
+}
+
+/** Ctrl/⌘-click (or Ctrl/⌘+Space) selects instead of opening; plain click still opens. */
+export const MultiSelect: Story = {
+  render: () => <SelectBoard />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const cardEl = (title: string) => canvas.getByText(title).closest('[role="button"]') as HTMLElement
+    // One session, so the held Ctrl carries into the clicks.
+    const user = userEvent.setup()
+    await user.keyboard('{Control>}')
+    await user.click(cardEl('Import sprite sheet'))
+    await user.click(cardEl('Export to JSON'))
+    await user.keyboard('{/Control}')
+    await expect(cardEl('Import sprite sheet')).toHaveAttribute('aria-selected', 'true')
+    await expect(cardEl('Export to JSON')).toHaveAttribute('aria-selected', 'true')
+    await expect(canvas.getByText('2 selected')).toBeInTheDocument()
+
+    // Keyboard: Ctrl+Space toggles the focused card off again.
+    cardEl('Export to JSON').focus()
+    await user.keyboard('{Control>} {/Control}')
+    await expect(cardEl('Export to JSON')).toHaveAttribute('aria-selected', 'false')
+    await expect(canvas.getByText('1 selected')).toBeInTheDocument()
+  },
+}
+
+function SelectBoard() {
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  return (
+    <>
+      <p className="mb-2 text-xs text-fg-muted">{selected.size} selected</p>
+      <KanbanBoard
+        columns={initial}
+        onChange={() => {}}
+        selectedIds={selected}
+        onToggleSelect={(t) =>
+          setSelected((s) => {
+            const next = new Set(s)
+            if (next.has(t.id)) next.delete(t.id)
+            else next.add(t.id)
+            return next
+          })
+        }
+        renderCard={(t) => <KanbanCard code={t.id} title={t.title} />}
+        className="h-[28rem]"
+      />
+    </>
+  )
+}

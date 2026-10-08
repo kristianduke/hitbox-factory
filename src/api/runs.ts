@@ -1,0 +1,213 @@
+import { useEffect } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
+import { commands, events } from '../bindings'
+import type { RateLimit, RunEventRecord, SettingsPatch } from '../bindings'
+import { unwrap } from './client'
+import { keys } from './queries'
+
+export const runKeys = {
+  all: ['runs'] as const,
+  list: (projectId: string | null) => ['runs', 'list', projectId ?? 'all'] as const,
+  events: (runId: string) => ['runs', 'events', runId] as const,
+  cardRuns: (cardId: string) => ['card', cardId, 'runs'] as const,
+  thread: (cardId: string) => ['card', cardId, 'thread'] as const,
+  rateLimit: ['rate-limit'] as const,
+  settings: ['settings'] as const,
+  attention: ['attention'] as const,
+  diff: (cardId: string) => ['card', cardId, 'diff'] as const,
+  usage: (since: number) => ['usage', since] as const,
+  spend: (projectId: string) => ['usage', 'spend', projectId] as const,
+  apiKey: ['settings', 'api-key'] as const,
+  claudePath: ['settings', 'claude-path'] as const,
+}
+
+export function useRuns(projectId: string | null = null, limit = 100) {
+  return useQuery({ queryKey: runKeys.list(projectId), queryFn: () => unwrap(commands.listRuns(projectId, limit)) })
+}
+
+export function useCardRuns(cardId: string | undefined) {
+  return useQuery({
+    queryKey: runKeys.cardRuns(cardId ?? ''),
+    queryFn: () => unwrap(commands.listCardRuns(cardId!)),
+    enabled: !!cardId,
+  })
+}
+
+/** A run's transcript: loaded once, then extended live by `useBackendEvents`. */
+export function useRunEvents(runId: string | undefined) {
+  return useQuery({
+    queryKey: runKeys.events(runId ?? ''),
+    queryFn: () => unwrap(commands.listRunEvents(runId!)),
+    enabled: !!runId,
+    staleTime: Infinity,
+  })
+}
+
+export function useCardThread(cardId: string | undefined) {
+  return useQuery({
+    queryKey: runKeys.thread(cardId ?? ''),
+    queryFn: () => unwrap(commands.listCardThread(cardId!)),
+    enabled: !!cardId,
+  })
+}
+
+export function useRateLimit() {
+  return useQuery({ queryKey: runKeys.rateLimit, queryFn: () => unwrap(commands.getRateLimit()) })
+}
+
+export function useSettings() {
+  return useQuery({ queryKey: runKeys.settings, queryFn: () => unwrap(commands.getSettings()) })
+}
+
+export function useClaudePath() {
+  return useQuery({ queryKey: runKeys.claudePath, queryFn: () => unwrap(commands.locateClaude()), retry: false })
+}
+
+export function useUpdateSettings() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (patch: SettingsPatch) => unwrap(commands.updateSettings(patch)),
+    onSuccess: (s) => {
+      qc.setQueryData(runKeys.settings, s)
+      qc.invalidateQueries({ queryKey: runKeys.claudePath })
+    },
+  })
+}
+
+/** Everything a run action can change: the card, its runs and thread, the lists. */
+function refreshCard(qc: QueryClient, projectId: string, cardId: string) {
+  qc.invalidateQueries({ queryKey: keys.cards(projectId) })
+  qc.invalidateQueries({ queryKey: keys.summaries })
+  qc.invalidateQueries({ queryKey: runKeys.cardRuns(cardId) })
+  qc.invalidateQueries({ queryKey: runKeys.thread(cardId) })
+  qc.invalidateQueries({ queryKey: runKeys.diff(cardId) })
+  qc.invalidateQueries({ queryKey: ['runs', 'list'] })
+  qc.invalidateQueries({ queryKey: runKeys.attention })
+  // A finished run has a cost now.
+  qc.invalidateQueries({ queryKey: ['usage'] })
+}
+
+/** The card actions that start, steer or settle agent work. */
+export function useRunActions(projectId: string) {
+  const qc = useQueryClient()
+  const after = (cardId: string) => () => refreshCard(qc, projectId, cardId)
+  return {
+    start: useMutation({
+      mutationFn: (cardId: string) => unwrap(commands.startCard(cardId)),
+      onSettled: (_r, _e, cardId) => after(cardId)(),
+    }),
+    answer: useMutation({
+      mutationFn: ({ cardId, text }: { cardId: string; text: string }) => unwrap(commands.answerCard(cardId, text)),
+      onSettled: (_r, _e, v) => after(v.cardId)(),
+    }),
+    requestChanges: useMutation({
+      mutationFn: ({ cardId, text }: { cardId: string; text: string }) => unwrap(commands.requestChanges(cardId, text)),
+      onSettled: (_r, _e, v) => after(v.cardId)(),
+    }),
+    approve: useMutation({
+      mutationFn: (cardId: string) => unwrap(commands.approveCard(cardId)),
+      onSettled: (_r, _e, cardId) => after(cardId)(),
+    }),
+  }
+}
+
+export function useStopRun() {
+  return useMutation({ mutationFn: (runId: string) => unwrap(commands.stopRun(runId)) })
+}
+
+export function useSendRunMessage() {
+  return useMutation({
+    mutationFn: ({ runId, text }: { runId: string; text: string }) => unwrap(commands.sendRunMessage(runId, text)),
+  })
+}
+
+/**
+ * The backend's push events, wired into the query cache. Mount once, high in
+ * the tree. Transcript steps are appended in place (keyed by sequence number,
+ * so a refetch racing an event can't duplicate a step); card changes refetch
+ * whatever shows that card.
+ */
+export function useBackendEvents() {
+  const qc = useQueryClient()
+  useEffect(() => {
+    const stops: (() => void)[] = []
+    let cancelled = false
+    const subscribe = async () => {
+      try {
+        const unlisten = await Promise.all([
+          events.runEvent.listen(({ payload }) => {
+            const { record } = payload
+            qc.setQueryData<RunEventRecord[]>(runKeys.events(record.runId), (list) => {
+              if (!list) return list // not loaded: it'll fetch everything when opened
+              if (list.some((r) => r.seq === record.seq)) return list
+              return [...list, record as RunEventRecord].sort((a, b) => a.seq - b.seq)
+            })
+          }),
+          events.cardChanged.listen(({ payload }) => refreshCard(qc, payload.projectId, payload.cardId)),
+          events.rateLimitChanged.listen(({ payload }) => qc.setQueryData<RateLimit | null>(runKeys.rateLimit, payload)),
+        ])
+        if (cancelled) unlisten.forEach((u) => u())
+        else stops.push(...unlisten)
+      } catch {
+        // Outside Tauri (a plain browser) there are no events to hear.
+      }
+    }
+    void subscribe()
+    return () => {
+      cancelled = true
+      stops.forEach((s) => s())
+    }
+  }, [qc])
+}
+
+/** Cards waiting on you, across projects: the Inbox and its badge. */
+export function useAttentionCards() {
+  return useQuery({ queryKey: runKeys.attention, queryFn: () => unwrap(commands.listAttentionCards()) })
+}
+
+/**
+ * What the agent changed on a card. Refreshed with the card (card-changed
+ * events invalidate everything under `['card', id]`), and every few seconds
+ * while an agent is still writing.
+ */
+export function useCardDiff(cardId: string | undefined, live = false) {
+  return useQuery({
+    queryKey: runKeys.diff(cardId ?? ''),
+    queryFn: () => unwrap(commands.cardDiff(cardId!)),
+    enabled: !!cardId,
+    refetchInterval: live ? 5000 : false,
+  })
+}
+
+export function useUsageRecords(since: number) {
+  return useQuery({
+    queryKey: runKeys.usage(since),
+    queryFn: () => unwrap(commands.usageRecords(since)),
+    placeholderData: (previous) => previous,
+  })
+}
+
+export function useProjectSpend(projectId: string) {
+  return useQuery({ queryKey: runKeys.spend(projectId), queryFn: () => unwrap(commands.projectSpend(projectId)) })
+}
+
+export function useApiKeyStatus() {
+  return useQuery({ queryKey: runKeys.apiKey, queryFn: () => unwrap(commands.apiKeyStatus()) })
+}
+
+export function useSetApiKey() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (key: string) => unwrap(commands.setApiKey(key)),
+    onSuccess: (status) => qc.setQueryData(runKeys.apiKey, status),
+  })
+}
+
+export function useClearApiKey() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => unwrap(commands.clearApiKey()),
+    onSuccess: () => qc.setQueryData(runKeys.apiKey, { set: false, hint: null }),
+  })
+}

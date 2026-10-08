@@ -1,0 +1,272 @@
+@import "tailwindcss";
+
+/* The document's own ground colour, so a window resize or a pre-mount frame
+   flashes the theme's canvas rather than the webview's default white. */
+html,
+body {
+  background-color: var(--color-canvas);
+  color: var(--color-fg);
+}
+html {
+  color-scheme: dark;
+}
+html[data-theme='light'] {
+  color-scheme: light;
+}
+
+/* Buttons point again: Tailwind v4's preflight leaves `<button>` at
+   `cursor: default`. In the base layer so explicit `cursor-*` utilities win. */
+@layer base {
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+/* Scrollbars in the house idiom: square, thin, near-invisible. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-scroll-thumb) transparent;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: var(--color-scroll-thumb);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-scroll-thumb-hover);
+}
+*::-webkit-scrollbar-thumb:active {
+  background-color: var(--color-scroll-thumb-active);
+}
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+@font-face {
+  font-family: "Alliance No.2";
+  src: url("./assets/fonts/AllianceNo.2-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Alliance No.2";
+  src: url("./assets/fonts/AllianceNo.2-Light.ttf") format("truetype");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* The token layer, shared vocabulary with hitbox-apps and hitbox-docs.
+   Colour is named by role; each role resolves per theme below.
+
+   Must stay `@theme`, never `@theme inline`: plain `@theme` makes utilities
+   emit `var(--color-…)`, which is what lets the light override retheme at
+   runtime. */
+@theme {
+  --font-display: "Alliance No.2", ui-sans-serif, system-ui, sans-serif;
+
+  --color-canvas: #0a0a0a;
+  --color-raised: #171717;
+  --color-raised-hover: #262626;
+  --color-fill: rgb(255 255 255 / 0.05);
+  --color-fill-hover: rgb(255 255 255 / 0.1);
+  --color-line: rgb(255 255 255 / 0.1);
+  --color-line-strong: rgb(255 255 255 / 0.15);
+
+  --color-fg: #ffffff;
+  --color-fg-secondary: #d4d4d4;
+  --color-fg-muted: #a3a3a3;
+  --color-fg-faint: #737373;
+  --color-fg-dim: #525252;
+
+  --color-inverse: #ffffff;
+  --color-inverse-fg: #0a0a0a;
+  --color-inverse-hover: #e5e5e5;
+
+  --color-accent: #34d399;
+  --color-warn: #fbbf24;
+  --color-danger: #f87171;
+
+  --color-accent-fill: rgb(52 211 153 / 0.1);
+  --color-accent-line: rgb(52 211 153 / 0.4);
+  --color-warn-fill: rgb(251 191 36 / 0.1);
+  --color-warn-line: rgb(251 191 36 / 0.4);
+  --color-danger-fill: rgb(248 113 113 / 0.1);
+  --color-danger-line: rgb(248 113 113 / 0.4);
+
+  /* Chart series, the dataviz reference palette's first four categorical
+     slots, in its validated order (light/dark steps differ; both validated
+     against this app's own surfaces). Models map to slots by identity:
+     fable 1, opus 2, sonnet 3, haiku 4. Anything else is "other" gray. */
+  --color-series-1: #3987e5;
+  --color-series-2: #d95926;
+  --color-series-3: #199e70;
+  --color-series-4: #c98500;
+  --color-series-other: #737373;
+
+  --color-scroll-thumb: rgb(255 255 255 / 0.14);
+  --color-scroll-thumb-hover: rgb(255 255 255 / 0.28);
+  --color-scroll-thumb-active: rgb(255 255 255 / 0.4);
+  --color-grid-line: #ffffff;
+  --opacity-grid: 0.05;
+}
+
+/* Light is a faithful inversion: same corners, same hairlines, same accent;
+   darkened, because emerald-400 on white fails contrast. Tints are weaker on
+   purpose; a 10% wash shouts against white. */
+:root[data-theme='light'] {
+  --color-canvas: #ffffff;
+  --color-raised: #f5f5f5;
+  --color-raised-hover: #e5e5e5;
+  --color-fill: rgb(0 0 0 / 0.04);
+  --color-fill-hover: rgb(0 0 0 / 0.08);
+  --color-line: rgb(0 0 0 / 0.12);
+  --color-line-strong: rgb(0 0 0 / 0.18);
+
+  --color-fg: #0a0a0a;
+  --color-fg-secondary: #404040;
+  --color-fg-muted: #525252;
+  --color-fg-faint: #737373;
+  --color-fg-dim: #a3a3a3;
+
+  --color-inverse: #0a0a0a;
+  --color-inverse-fg: #ffffff;
+  --color-inverse-hover: #404040;
+
+  --color-accent: #059669;
+  --color-warn: #b45309;
+  --color-danger: #dc2626;
+
+  --color-accent-fill: rgb(5 150 105 / 0.08);
+  --color-accent-line: rgb(5 150 105 / 0.35);
+  --color-warn-fill: rgb(180 83 9 / 0.08);
+  --color-warn-line: rgb(180 83 9 / 0.35);
+  --color-danger-fill: rgb(220 38 38 / 0.08);
+  --color-danger-line: rgb(220 38 38 / 0.35);
+
+  --color-series-1: #2a78d6;
+  --color-series-2: #eb6834;
+  --color-series-3: #1baf7a;
+  --color-series-4: #eda100;
+  --color-series-other: #a3a3a3;
+
+  --color-scroll-thumb: rgb(0 0 0 / 0.18);
+  --color-scroll-thumb-hover: rgb(0 0 0 / 0.32);
+  --color-scroll-thumb-active: rgb(0 0 0 / 0.45);
+  --color-grid-line: #000000;
+  --opacity-grid: 0.04;
+}
+
+/* Header treatment: Alliance Light, uppercase, with the sharp-apex alternates
+   (ss04) and case-sensitive punctuation. */
+@utility heading {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  font-weight: 300;
+  font-feature-settings: "ss04" 1, "case" 1;
+}
+
+/* Content arriving: a short rise into place instead of a hard cut. `both`
+   holds the from-state through any stagger delay. */
+@keyframes hb-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@utility fade-in {
+  animation: hb-fade-in 240ms ease-out both;
+}
+
+/* A panel opening in place (overlays). Scale is small on purpose: enough to
+   read as "arriving", not enough to read as zooming. */
+@keyframes hb-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@utility pop-in {
+  animation: hb-pop-in 200ms ease-out both;
+}
+
+@keyframes hb-slide-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@utility slide-in-left {
+  animation: hb-slide-in-left 200ms ease-out both;
+}
+
+/* The chipped corner: the bottom-right corner cut off at 45°.
+
+   `clip-path` removes the corner's fill, but it removes the border with it, so
+   the cut edge would be bare. The ::after draws the missing hairline back in:
+   a 1px stripe along the cut, on the inside of it, in `--notch-line` (set per
+   variant to match the element's border colour).
+
+   - `--notch` is the leg length of the cut (default 7px).
+   - Assumes a 1px border (`--notch-border` to override); the stripe sits in
+     the border-box corner, which is 1px outside the padding box `absolute`
+     measures from. */
+@utility notch {
+  position: relative;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--notch, 7px)),
+    calc(100% - var(--notch, 7px)) 100%,
+    0 100%
+  );
+
+  &::after {
+    content: '';
+    position: absolute;
+    right: calc(-1 * var(--notch-border, 1px));
+    bottom: calc(-1 * var(--notch-border, 1px));
+    width: var(--notch, 7px);
+    height: var(--notch, 7px);
+    pointer-events: none;
+    /* `to top left` runs perpendicular to the cut, so 1px along it is a 1px
+       line. Below 50% is the part clipped away; the stripe starts at the cut. */
+    background: linear-gradient(
+      to top left,
+      transparent 50%,
+      var(--notch-line, var(--color-line)) 50%,
+      var(--notch-line, var(--color-line)) calc(50% + 1px),
+      transparent calc(50% + 1px)
+    );
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fade-in,
+  .pop-in,
+  .slide-in-left {
+    animation: none;
+  }
+}

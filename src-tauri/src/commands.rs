@@ -1,0 +1,585 @@
+//! The Tauri commands: thin wrappers that lock the database and call `store`.
+//! Every one is `#[specta::specta]`, so `src/bindings.ts` stays in step.
+//!
+//! Every one is also `async`. A plain `#[tauri::command]` runs on the main
+//! thread, the one that pumps the window, so a git merge or an agent start
+//! froze the whole window (dragging, closing, every other command) until it
+//! finished. `(async)` runs them on Tauri's thread pool instead; the database
+//! mutex still serialises what needs it.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use rusqlite::Connection;
+use tauri::{AppHandle, State};
+
+use crate::error::{AppError, AppResult};
+use crate::models::*;
+use crate::runner::{self, Instruction, Runner};
+use crate::{git, prompt, run_store, store};
+
+pub struct AppState {
+    pub db: Mutex<Connection>,
+    /// The app data dir: the database, `attachments/<card id>/`, `worktrees/`.
+    pub data_dir: PathBuf,
+    pub runner: Runner,
+}
+
+impl AppState {
+    pub fn db(&self) -> AppResult<std::sync::MutexGuard<'_, Connection>> {
+        self.db.lock().map_err(|_| AppError::Other("The database lock was poisoned.".into()))
+    }
+}
+
+// ---------------------------------------------------------------- projects
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_projects(state: State<AppState>) -> AppResult<Vec<Project>> {
+    store::list_projects(&*state.db()?)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn project_summaries(state: State<AppState>) -> AppResult<Vec<ProjectSummary>> {
+    store::project_summaries(&*state.db()?)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn get_project(state: State<AppState>, id: String) -> AppResult<Project> {
+    store::get_project(&*state.db()?, &id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn create_project(state: State<AppState>, input: NewProject) -> AppResult<Project> {
+    let repo = git::inspect_repo(&input.repo_path)?;
+    let input = NewProject { repo_path: repo.path, ..input };
+    store::create_project(&*state.db()?, input, repo.is_unity)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn update_project(state: State<AppState>, id: String, patch: ProjectPatch) -> AppResult<Project> {
+    let result = store::update_project(&*state.db()?, &id, patch);
+    crate::scheduler::kick();
+    result
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn delete_project(app: AppHandle, state: State<AppState>, id: String) -> AppResult<()> {
+    let cards = store::list_cards(&*state.db()?, &id)?;
+    // Agents working on its cards go first; nothing should outlive its project.
+    let project = store::get_project(&*state.db()?, &id)?;
+    for card in &cards {
+        runner::stop_card(&app, &card.id);
+        remove_card_worktree(&project, card);
+    }
+    store::delete_project(&*state.db()?, &id)?;
+    for card in cards {
+        remove_card_files(&state.data_dir, &card.id);
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn inspect_repo(path: String) -> AppResult<RepoInfo> {
+    git::inspect_repo(&path)
+}
+
+/// `git init` a folder for a new project, with a first commit.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn init_repo(path: String) -> AppResult<RepoInfo> {
+    git::init_repo(&path)
+}
+
+// ------------------------------------------------------------- checkpoints
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_checkpoints(state: State<AppState>, project_id: String) -> AppResult<Vec<Checkpoint>> {
+    store::list_checkpoints(&*state.db()?, &project_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn create_checkpoint(state: State<AppState>, project_id: String, input: NewCheckpoint) -> AppResult<Checkpoint> {
+    let result = store::create_checkpoint(&*state.db()?, &project_id, input);
+    crate::scheduler::kick();
+    result
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn update_checkpoint(state: State<AppState>, id: String, patch: CheckpointPatch) -> AppResult<Checkpoint> {
+    let result = store::update_checkpoint(&*state.db()?, &id, patch);
+    crate::scheduler::kick();
+    result
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn delete_checkpoint(state: State<AppState>, id: String) -> AppResult<()> {
+    let result = store::delete_checkpoint(&*state.db()?, &id);
+    crate::scheduler::kick();
+    result
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn reorder_checkpoints(state: State<AppState>, project_id: String, ids: Vec<String>) -> AppResult<Vec<Checkpoint>> {
+    let result = store::reorder_checkpoints(&*state.db()?, &project_id, &ids);
+    crate::scheduler::kick();
+    result
+}
+
+// ------------------------------------------------------------------- cards
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_cards(state: State<AppState>, project_id: String) -> AppResult<Vec<Card>> {
+    store::list_cards(&*state.db()?, &project_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn create_card(state: State<AppState>, project_id: String, input: NewCard) -> AppResult<Card> {
+    store::create_card(&*state.db()?, &project_id, input)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn update_card(state: State<AppState>, id: String, patch: CardPatch) -> AppResult<Card> {
+    store::update_card(&*state.db()?, &id, patch)
+}
+
+/// Returns the project's cards after the move, so the board can settle in one round trip.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn move_card(state: State<AppState>, id: String, status: CardStatus, index: i32) -> AppResult<Vec<Card>> {
+    let result = store::move_card(&*state.db()?, &id, status, index);
+    crate::scheduler::kick();
+    result
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn delete_card(app: AppHandle, state: State<AppState>, id: String) -> AppResult<()> {
+    runner::stop_card(&app, &id);
+    {
+        let db = state.db()?;
+        let card = store::get_card(&db, &id)?;
+        let project = store::get_project(&db, &card.project_id)?;
+        drop(db);
+        remove_card_worktree(&project, &card);
+    }
+    store::delete_card(&*state.db()?, &id)?;
+    remove_card_files(&state.data_dir, &id);
+    // A deleted card can complete its checkpoint (all the rest were done).
+    crate::scheduler::kick();
+    Ok(())
+}
+
+// ------------------------------------------------------------- attachments
+
+/// Copy files into the card's attachment folder. Ours are copies on purpose:
+/// the agent gets a stable path, and the user can move or delete the original.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn add_attachments(state: State<AppState>, card_id: String, paths: Vec<String>) -> AppResult<Vec<Attachment>> {
+    store::get_card(&*state.db()?, &card_id)?;
+    let dir = card_dir(&state.data_dir, &card_id);
+    std::fs::create_dir_all(&dir)?;
+
+    let mut added = Vec::new();
+    for src in paths {
+        let src = Path::new(&src);
+        if !src.is_file() {
+            return Err(AppError::Invalid(format!("{} isn't a file.", src.display())));
+        }
+        let file_name = src.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
+        let dest = unique_path(&dir, &file_name);
+        let size = std::fs::copy(src, &dest)? as f64;
+        let attachment = Attachment {
+            id: store::new_id(),
+            card_id: card_id.clone(),
+            kind: store::attachment_kind(&file_name),
+            file_name: dest.file_name().unwrap().to_string_lossy().to_string(),
+            stored_path: dest.to_string_lossy().to_string(),
+            size_bytes: size,
+            created_at: store::now(),
+        };
+        store::insert_attachment(&*state.db()?, &attachment)?;
+        added.push(attachment);
+    }
+    Ok(added)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn delete_attachment(state: State<AppState>, id: String) -> AppResult<()> {
+    let path = store::delete_attachment(&*state.db()?, &id)?;
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+/// A deleted card's worktree goes with it. Its branch goes only if it's fully
+/// merged (`git branch -d`); unmerged work stays in the repo, never discarded.
+fn remove_card_worktree(project: &Project, card: &Card) {
+    if let (Some(wt), Some(branch)) = (&card.worktree_path, &card.branch) {
+        // A run that was just stopped may still hold files open for a moment.
+        for _ in 0..5 {
+            if git::remove_worktree(Path::new(&project.repo_path), Path::new(wt), branch).is_ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+    }
+}
+
+fn card_dir(data_dir: &Path, card_id: &str) -> PathBuf {
+    data_dir.join("attachments").join(card_id)
+}
+
+fn remove_card_files(data_dir: &Path, card_id: &str) {
+    let _ = std::fs::remove_dir_all(card_dir(data_dir, card_id));
+}
+
+/// `name.png`, or `name (2).png` if that's taken.
+fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
+    let candidate = dir.join(file_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let (stem, ext) = match file_name.rfind('.') {
+        Some(i) if i > 0 => (&file_name[..i], &file_name[i..]),
+        _ => (file_name, ""),
+    };
+    (2..)
+        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
+        .find(|p| !p.exists())
+        .unwrap()
+}
+
+// -------------------------------------------------------------------- runs
+
+/// Hand a card to an agent now. A card with a session (shelved mid-way)
+/// picks up where it left off; otherwise it starts fresh from its prompt.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn start_card(app: AppHandle, state: State<AppState>, card_id: String) -> AppResult<Run> {
+    let card = store::get_card(&*state.db()?, &card_id)?;
+    if !matches!(card.status, CardStatus::Backlog | CardStatus::Queued | CardStatus::NeedsInput) {
+        return Err(AppError::Invalid("Only cards in Backlog, Queued or Needs input can be started.".into()));
+    }
+    let resumable = card.session_id.is_some() && card.worktree_path.as_deref().is_some_and(|p| Path::new(p).exists());
+    let instruction = if resumable {
+        Instruction::Resume { kind: RunKind::Answer, message: "Continue the card from where you left off, then report.".into() }
+    } else {
+        Instruction::Initial
+    };
+    runner::start(&app, &card_id, instruction)
+}
+
+/// Answer the agent's questions and resume its session.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn answer_card(app: AppHandle, state: State<AppState>, card_id: String, answers: String) -> AppResult<Run> {
+    if answers.trim().is_empty() {
+        return Err(AppError::Invalid("Write an answer first.".into()));
+    }
+    let (questions, has_session) = {
+        let db = state.db()?;
+        let card = store::get_card(&db, &card_id)?;
+        if card.status != CardStatus::NeedsInput {
+            return Err(AppError::Invalid("This card isn't waiting for input.".into()));
+        }
+        let questions = run_store::list_card_runs(&db, &card_id)?
+            .into_iter()
+            .find_map(|r| r.report)
+            .map(|r| r.questions)
+            .unwrap_or_default();
+        run_store::add_thread(&db, &card_id, None, ThreadKind::Answer, answers.trim(), None)?;
+        (questions, card.session_id.is_some())
+    };
+    if !has_session {
+        // The run failed before its session began: start over.
+        return runner::start(&app, &card_id, Instruction::Initial);
+    }
+    runner::start(
+        &app,
+        &card_id,
+        Instruction::Resume { kind: RunKind::Answer, message: prompt::answer_prompt(&questions, &answers) },
+    )
+}
+
+/// Send work back from Review with the issues found in testing.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn request_changes(app: AppHandle, state: State<AppState>, card_id: String, issues: String) -> AppResult<Run> {
+    if issues.trim().is_empty() {
+        return Err(AppError::Invalid("Describe what needs fixing first.".into()));
+    }
+    {
+        let db = state.db()?;
+        let card = store::get_card(&db, &card_id)?;
+        if card.status != CardStatus::Review {
+            return Err(AppError::Invalid("Only cards in Review can be sent back.".into()));
+        }
+        run_store::add_thread(&db, &card_id, None, ThreadKind::Review, issues.trim(), None)?;
+    }
+    runner::start(&app, &card_id, Instruction::Resume { kind: RunKind::Fix, message: prompt::fix_prompt(&issues) })
+}
+
+/// Accept a card in Review: merge its branch into the base branch, then Done.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn approve_card(app: AppHandle, card_id: String) -> AppResult<()> {
+    runner::approve(&app, &card_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn stop_run(app: AppHandle, run_id: String) -> AppResult<()> {
+    runner::stop(&app, &run_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn send_run_message(app: AppHandle, run_id: String, text: String) -> AppResult<()> {
+    runner::send_message(&app, &run_id, &text)
+}
+
+/// Recent runs, newest first; all projects unless one is given.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_runs(state: State<AppState>, project_id: Option<String>, limit: i32) -> AppResult<Vec<Run>> {
+    run_store::list_runs(&*state.db()?, project_id.as_deref(), limit.clamp(1, 500))
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_card_runs(state: State<AppState>, card_id: String) -> AppResult<Vec<Run>> {
+    run_store::list_card_runs(&*state.db()?, &card_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_run_events(state: State<AppState>, run_id: String) -> AppResult<Vec<RunEventRecord>> {
+    run_store::list_events(&*state.db()?, &run_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_card_thread(state: State<AppState>, card_id: String) -> AppResult<Vec<ThreadEntry>> {
+    run_store::list_thread(&*state.db()?, &card_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn get_rate_limit(state: State<AppState>) -> AppResult<Option<RateLimit>> {
+    Ok(state.runner.rate_limit.lock().ok().and_then(|r| r.clone()))
+}
+
+// ---------------------------------------------------------------- settings
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn get_settings(state: State<AppState>) -> AppResult<Settings> {
+    run_store::get_settings(&*state.db()?)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn update_settings(state: State<AppState>, patch: SettingsPatch) -> AppResult<Settings> {
+    let result = run_store::update_settings(&*state.db()?, patch);
+    crate::scheduler::kick();
+    result
+}
+
+/// Where Claude Code was found (or why it wasn't), for the settings screen.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn locate_claude(state: State<AppState>) -> AppResult<String> {
+    let settings = run_store::get_settings(&*state.db()?)?;
+    runner::resolve_claude(&settings).map(|p| p.to_string_lossy().to_string())
+}
+
+/// Move several cards to one status (multi-select). Cards that can't make
+/// that move by hand are left where they are and counted.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn move_cards(state: State<AppState>, ids: Vec<String>, status: CardStatus) -> AppResult<BulkMoveResult> {
+    let result = store::move_cards(&*state.db()?, &ids, status)?;
+    crate::scheduler::kick();
+    Ok(result)
+}
+
+/// Cards waiting on a person: questions or a testing pass, across projects.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_attention_cards(state: State<AppState>) -> AppResult<Vec<Card>> {
+    store::list_attention_cards(&*state.db()?)
+}
+
+/// Everything the agent changed on a card: its worktree while in flight, its
+/// merge commit once approved.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn card_diff(state: State<AppState>, card_id: String) -> AppResult<CardDiff> {
+    let (card, project, merged) = {
+        let db = state.db()?;
+        let card = store::get_card(&db, &card_id)?;
+        let project = store::get_project(&db, &card.project_id)?;
+        let merged = run_store::merged_commit(&db, &card_id)?;
+        (card, project, merged)
+    };
+    let repo = Path::new(&project.repo_path);
+    if let (Some(wt), Some(branch)) = (&card.worktree_path, &card.branch) {
+        if Path::new(wt).exists() {
+            return crate::diff::worktree_diff(repo, Path::new(wt), &project.base_branch, branch);
+        }
+    }
+    if let Some(sha) = merged {
+        return crate::diff::merged_diff(repo, &project.base_branch, &sha);
+    }
+    Ok(CardDiff {
+        source: DiffSource::None,
+        base: project.base_branch,
+        branch: card.branch,
+        commits: vec![],
+        files: vec![],
+        additions: 0,
+        deletions: 0,
+        uncommitted: false,
+    })
+}
+
+// ------------------------------------------------------------------- usage
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn usage_records(state: State<AppState>, since: f64) -> AppResult<Vec<UsageRecord>> {
+    run_store::usage_records(&*state.db()?, since)
+}
+
+/// All-time spend per project, for budgets.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn project_spend(state: State<AppState>, project_id: String) -> AppResult<f64> {
+    run_store::project_spend(&*state.db()?, &project_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn api_key_status() -> AppResult<crate::secrets::ApiKeyStatus> {
+    crate::secrets::KeyStore::app().status()
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn set_api_key(key: String) -> AppResult<crate::secrets::ApiKeyStatus> {
+    let status = crate::secrets::KeyStore::app().set(&key)?;
+    // Cards parked because no key was set can be retried by the person; the
+    // scheduler may also have queued work that can now start.
+    crate::scheduler::kick();
+    Ok(status)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn clear_api_key() -> AppResult<()> {
+    crate::secrets::KeyStore::app().clear()
+}
+
+// ------------------------------------------------------------------ github
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn github_status() -> AppResult<crate::github::GithubStatus> {
+    crate::github::status()
+}
+
+/// Start signing in to GitHub; returns the code to enter at github.com.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn github_login_start(app: AppHandle) -> AppResult<crate::github::GithubLogin> {
+    crate::github::login_start(&app)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn github_login_cancel() -> AppResult<()> {
+    crate::github::cancel_login();
+    Ok(())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn github_logout() -> AppResult<()> {
+    crate::github::logout()
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn github_repos() -> AppResult<Vec<crate::github::GithubRepo>> {
+    crate::github::list_repos()
+}
+
+/// Clone a GitHub repository into a new folder under `parent`; returns its path.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn github_clone(repo: String, parent: String) -> AppResult<String> {
+    crate::github::clone(&repo, &parent)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn project_remote(state: State<AppState>, project_id: String) -> AppResult<crate::github::RemoteInfo> {
+    let project = store::get_project(&*state.db()?, &project_id)?;
+    Ok(crate::github::remote_info(Path::new(&project.repo_path), &project.base_branch))
+}
+
+/// Put a local-only project on GitHub as a new repository.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn publish_project(state: State<AppState>, project_id: String, name: String, is_private: bool) -> AppResult<crate::github::RemoteInfo> {
+    let project = store::get_project(&*state.db()?, &project_id)?;
+    crate::github::publish(Path::new(&project.repo_path), &project.base_branch, &name, is_private)
+}
+
+/// Push the project's base branch to `origin`.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn push_project(state: State<AppState>, project_id: String) -> AppResult<crate::github::RemoteInfo> {
+    let project = store::get_project(&*state.db()?, &project_id)?;
+    let repo = Path::new(&project.repo_path);
+    crate::github::push(repo, &project.base_branch)?;
+    Ok(crate::github::remote_info(repo, &project.base_branch))
+}
+
+// ----------------------------------------------------------------- updates
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn app_version(app: AppHandle) -> AppResult<crate::updates::AppVersion> {
+    Ok(crate::updates::version(&app))
+}
+
+/// A newer version, if the update feed has one.
+#[tauri::command]
+#[specta::specta]
+pub async fn update_check(app: AppHandle) -> AppResult<Option<crate::updates::UpdateInfo>> {
+    crate::updates::check(&app).await
+}
+
+/// Download and install the newer version, then restart.
+#[tauri::command]
+#[specta::specta]
+pub async fn update_install(app: AppHandle) -> AppResult<()> {
+    crate::updates::install(&app).await
+}
