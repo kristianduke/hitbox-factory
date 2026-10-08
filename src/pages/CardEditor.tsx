@@ -3,7 +3,7 @@ import { CheckCheck, Eye, FileDiff, Play, Square } from 'lucide-react'
 import { errorMessage } from '../api/client'
 import { useCheckpoints, useCreateCard, useDeleteCard, useProject, useUpdateCard } from '../api/queries'
 import { useCardDiff, useCardRuns, useCardThread, useRunActions, useStopRun } from '../api/runs'
-import type { Card, CardKind, ChecklistItem } from '../bindings'
+import type { Card, CardKind, CardPriority, ChecklistItem } from '../bindings'
 import { Conversation } from '../components/agent/Conversation'
 import { DiffView } from '../components/agent/DiffView'
 import type { ComposerMode } from '../components/agent/Conversation'
@@ -19,7 +19,7 @@ import { SelectField } from '../components/ui/SelectField'
 import { TextAreaField } from '../components/ui/TextAreaField'
 import { TextField } from '../components/ui/TextField'
 import { useToast } from '../components/ui/Toast'
-import { EFFORTS, KINDS, MODELS, effortLabel, modelLabel, statusTitle, trackColour, tracksOf } from '../domain'
+import { EFFORTS, KINDS, MODELS, PRIORITIES, effortLabel, modelLabel, statusTitle, trackColour, tracksOf } from '../domain'
 import { AttachmentsSection } from './AttachmentsSection'
 
 /**
@@ -28,6 +28,7 @@ import { AttachmentsSection } from './AttachmentsSection'
  */
 interface CardDraft extends KanbanCardDraft {
   kind: CardKind
+  priority: CardPriority
   details: string
   acceptance: ChecklistItem[]
   checkpointId: string
@@ -81,6 +82,7 @@ export function CardEditor({
         assigneeId: null,
         tags: [],
         kind: 'feature',
+        priority: 'normal',
         details: '',
         acceptance: [],
         checkpointId: defaultCheckpointId ?? '',
@@ -96,6 +98,7 @@ export function CardEditor({
           assigneeId: null,
           tags: card.tags.map((t) => ({ label: t.label, tone: t.tone ?? undefined })),
           kind: card.kind,
+          priority: card.priority,
           details: card.details,
           acceptance: card.acceptance,
           checkpointId: card.checkpointId ?? '',
@@ -110,6 +113,7 @@ export function CardEditor({
     const fields = {
       title: d.title,
       kind: d.kind,
+      priority: d.priority,
       prompt: d.description,
       details: d.details,
       acceptance: d.acceptance,
@@ -280,6 +284,16 @@ export function CardEditor({
               value={draft.kind}
               onChange={(v) => update({ kind: v as CardKind })}
               options={KINDS.map((k) => ({ value: k.value, label: k.label }))}
+            />
+            <SelectField
+              label="Priority"
+              value={draft.priority}
+              onChange={(v) => update({ priority: v as CardPriority })}
+              options={PRIORITIES.map((p) => ({
+                value: p.value,
+                label: p.label,
+                leading: <p.icon size={13} strokeWidth={2} aria-hidden="true" className={p.colour} />,
+              }))}
             />
             <SelectField
               label="Checkpoint"

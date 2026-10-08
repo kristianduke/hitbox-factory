@@ -22,6 +22,7 @@ fn card(db: &Connection, p: &Project, title: &str) -> Card {
         NewCard {
             title: title.into(),
             kind: None,
+            priority: None,
             prompt: None,
             details: None,
             acceptance: None,
@@ -68,6 +69,19 @@ fn cards_number_sequentially_and_keep_codes() {
     // Deleting doesn't reuse a number.
     delete_card(&db, &b.id).unwrap();
     assert_eq!(card(&db, &p, "Three").code, "HB-3");
+}
+
+#[test]
+fn priority_defaults_to_normal_and_updates() {
+    let db = open_in_memory().unwrap();
+    let p = project(&db);
+    let a = card(&db, &p, "One");
+    assert_eq!(a.priority, CardPriority::Normal);
+    let a = update_card(&db, &a.id, CardPatch { priority: Some(CardPriority::Urgent), ..Default::default() }).unwrap();
+    assert_eq!(a.priority, CardPriority::Urgent);
+    // Other edits leave it alone.
+    let a = update_card(&db, &a.id, CardPatch { title: Some("Renamed".into()), ..Default::default() }).unwrap();
+    assert_eq!(a.priority, CardPriority::Urgent);
 }
 
 #[test]

@@ -41,6 +41,16 @@ pub enum CardKind {
     Research,
 }
 
+/// How soon a card should run, relative to the others it waits with.
+#[derive(Serialize, Deserialize, Type, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum CardPriority {
+    Low,
+    Normal,
+    High,
+    Urgent,
+}
+
 /// Where a card is in its life. Also its board column.
 #[derive(Serialize, Deserialize, Type, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -202,6 +212,7 @@ pub struct Card {
     pub code: String,
     pub title: String,
     pub kind: CardKind,
+    pub priority: CardPriority,
     pub prompt: String,
     pub details: String,
     pub acceptance: Vec<ChecklistItem>,
@@ -228,6 +239,9 @@ pub struct NewCard {
     pub title: String,
     #[serde(default)]
     pub kind: Option<CardKind>,
+    /// Defaults to Normal.
+    #[serde(default)]
+    pub priority: Option<CardPriority>,
     #[serde(default)]
     pub prompt: Option<String>,
     #[serde(default)]
@@ -256,6 +270,8 @@ pub struct CardPatch {
     pub title: Option<String>,
     #[serde(default)]
     pub kind: Option<CardKind>,
+    #[serde(default)]
+    pub priority: Option<CardPriority>,
     #[serde(default)]
     pub prompt: Option<String>,
     #[serde(default)]

@@ -18,10 +18,12 @@ import {
   gateFor,
   kindOf,
   modelLabel,
+  priorityOf,
   statusTitle,
   trackColour,
   tracksOf,
 } from '../domain'
+import { cx } from '../lib/cx'
 import { CardEditor } from './CardEditor'
 
 type Editing = { kind: 'edit'; id: string } | { kind: 'new' } | null
@@ -174,6 +176,7 @@ export function BoardPage() {
           const track = card.checkpointId ? tracks.get(card.checkpointId) : undefined
           const gate = card.status === 'queued' ? gateFor(card.checkpointId, cps, all) : { open: true as const }
           const kind = kindOf(card.kind)
+          const priority = priorityOf(card.priority)
           return (
             <KanbanCard
               code={card.code}
@@ -182,6 +185,10 @@ export function BoardPage() {
               tags={[{ label: kind.label, tone: kind.tone }, ...card.tags.map((t) => ({ label: t.label, tone: t.tone ?? undefined }))]}
               footer={
                 <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-faint">
+                  <span className={cx('flex items-center gap-0.5', priority.colour)} title={`Priority: ${priority.label}`}>
+                    <priority.icon size={11} strokeWidth={2} aria-hidden="true" />
+                    {priority.label}
+                  </span>
                   {cp && track && (
                     <span className="flex items-center gap-1" title={`Checkpoint: ${cp.name}`}>
                       <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full" style={{ background: trackColour(track.index) }} />
