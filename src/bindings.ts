@@ -469,11 +469,11 @@ export type OutputLine = {
 	text: string,
 };
 
-export type OutputStream = "stdout" | "stderr" |
+export type OutputStream = "stdout" | "stderr" | 
 /**  The app itself: files copied, setup starting, the exit code. */
 "system";
 
-export type PermissionMode =
+export type PermissionMode = 
 /**  Edits are automatic; shell commands only from `allowed_tools`. */
 "acceptEdits" | 
 /**  Claude Code's classifier decides. */
@@ -516,13 +516,13 @@ export type ProfileRun = {
 /**  A profile run started, came up, or ended. */
 export type ProfileRunChanged = ProfileRun;
 
-export type ProfileRunStatus =
+export type ProfileRunStatus = 
 /**  Running the setup command first. */
-"setting_up" | "running" |
+"setting_up" | "running" | 
 /**  Ended on its own. */
-"exited" |
+"exited" | 
 /**  Stopped by a person, or the app closing. */
-"stopped" |
+"stopped" | 
 /**  Couldn't start, or its setup failed. */
 "failed";
 
@@ -674,16 +674,6 @@ export type RunKind =
 /**  Resumed to rebase onto the base branch after a merge conflict. */
 "rebase";
 
-export type RunStatus = "running" | 
-/**  The agent reported its work done. */
-"complete" | 
-/**  The agent stopped with questions. */
-"needs_input" | 
-/**  The CLI reported an error (budget, API, max turns) or crashed. */
-"failed" | 
-/**  Stopped by a person. */
-"stopped";
-
 /**
  *  A way to run a card's work from its worktree: a dev server, the game, a
  *  test watcher. Each run gets a free port as `$PORT`.
@@ -717,6 +707,16 @@ export type RunProfileInput = {
 	setupCommand?: string | null,
 	copyFiles?: string[],
 };
+
+export type RunStatus = "running" | 
+/**  The agent reported its work done. */
+"complete" | 
+/**  The agent stopped with questions. */
+"needs_input" | 
+/**  The CLI reported an error (budget, API, max turns) or crashed. */
+"failed" | 
+/**  Stopped by a person. */
+"stopped";
 
 /**  What a run cost and used, from the CLI's final `result`. */
 export type RunUsage = {

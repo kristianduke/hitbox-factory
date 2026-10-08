@@ -521,8 +521,8 @@ export const ProjectSettingsRunProfiles: Story = {
     await userEvent.type(within(editor).getByLabelText('Local files to copy'), '.env.local')
     await userEvent.click(within(editor).getByRole('button', { name: 'Add profile' }))
     await expect(await page().findByText('Storybook added.')).toBeInTheDocument()
-    await expect(await within(list).findByText('npm run storybook -- -p $PORT')).toBeInTheDocument()
-    await expect(within(list).getByText('copies 1 file')).toBeInTheDocument()
+    const row = (await within(list).findByText('npm run storybook -- -p $PORT')).closest('li')!
+    await expect(within(row).getByText('copies 1 file')).toBeInTheDocument()
 
     await userEvent.click(within(list).getByRole('button', { name: 'Edit Storybook' }))
     const edit = await page().findByRole('dialog', { name: 'Edit Storybook' })
