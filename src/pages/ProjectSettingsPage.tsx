@@ -23,6 +23,7 @@ import { useToast } from '../components/ui/Toast'
 import { EFFORTS, MODELS, PERMISSION_MODES } from '../domain'
 import { GithubAccount } from './GithubAccount'
 import { Page, PageHeader } from './Page'
+import { RunProfilesCard } from './RunProfilesCard'
 
 export function ProjectSettingsPage() {
   const { projectId = '' } = useParams()
@@ -187,6 +188,8 @@ function Form({ project }: { project: Project }) {
             />
           </div>
         </Card>
+
+        <RunProfilesCard projectId={project.id} />
 
         <Card title="Billing">
           <div className="flex flex-col gap-5">

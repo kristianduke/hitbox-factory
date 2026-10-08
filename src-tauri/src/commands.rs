@@ -15,14 +15,17 @@ use tauri::{AppHandle, State};
 
 use crate::error::{AppError, AppResult};
 use crate::models::*;
+use crate::profile_runner::{self, ProfileRunner};
 use crate::runner::{self, Instruction, Runner};
-use crate::{git, prompt, run_store, store};
+use crate::{git, profile_store, prompt, run_store, store};
 
 pub struct AppState {
     pub db: Mutex<Connection>,
     /// The app data dir: the database, `attachments/<card id>/`, `worktrees/`.
     pub data_dir: PathBuf,
     pub runner: Runner,
+    /// Run profiles running in cards' worktrees.
+    pub profiles: ProfileRunner,
 }
 
 impl AppState {
@@ -75,6 +78,7 @@ pub fn delete_project(app: AppHandle, state: State<AppState>, id: String) -> App
     let project = store::get_project(&*state.db()?, &id)?;
     for card in &cards {
         runner::stop_card(&app, &card.id);
+        profile_runner::stop_card(&app, &card.id);
         remove_card_worktree(&project, card);
     }
     store::delete_project(&*state.db()?, &id)?;
@@ -170,6 +174,7 @@ pub fn move_card(state: State<AppState>, id: String, status: CardStatus, index: 
 #[specta::specta]
 pub fn delete_card(app: AppHandle, state: State<AppState>, id: String) -> AppResult<()> {
     runner::stop_card(&app, &id);
+    profile_runner::stop_card(&app, &id);
     {
         let db = state.db()?;
         let card = store::get_card(&db, &id)?;
@@ -404,6 +409,74 @@ pub fn list_card_thread(state: State<AppState>, card_id: String) -> AppResult<Ve
 #[specta::specta]
 pub fn get_rate_limit(state: State<AppState>) -> AppResult<Option<RateLimit>> {
     Ok(state.runner.rate_limit.lock().ok().and_then(|r| r.clone()))
+}
+
+// ------------------------------------------------------------ run profiles
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_run_profiles(state: State<AppState>, project_id: String) -> AppResult<Vec<RunProfile>> {
+    profile_store::list_run_profiles(&*state.db()?, &project_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn create_run_profile(state: State<AppState>, project_id: String, input: RunProfileInput) -> AppResult<RunProfile> {
+    profile_store::create_run_profile(&*state.db()?, &project_id, input)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn update_run_profile(state: State<AppState>, id: String, input: RunProfileInput) -> AppResult<RunProfile> {
+    profile_store::update_run_profile(&*state.db()?, &id, input)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn delete_run_profile(app: AppHandle, state: State<AppState>, id: String) -> AppResult<()> {
+    profile_runner::stop_profile(&app, &id);
+    profile_store::delete_run_profile(&*state.db()?, &id)
+}
+
+/// Run a profile in a card's worktree. `rerun_setup` runs its setup command
+/// (and copies its local files) again first.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn start_profile_run(app: AppHandle, card_id: String, profile_id: String, rerun_setup: bool) -> AppResult<ProfileRun> {
+    profile_runner::start(&app, &card_id, &profile_id, rerun_setup)
+}
+
+/// Stop a profile run and everything it started.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn stop_profile_run(app: AppHandle, run_id: String) -> AppResult<()> {
+    profile_runner::stop(&app, &run_id)
+}
+
+/// This session's profile runs, newest first: one card's, or all of them.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_profile_runs(state: State<AppState>, card_id: Option<String>) -> AppResult<Vec<ProfileRun>> {
+    Ok(state.profiles.list(card_id.as_deref()))
+}
+
+/// A profile run's output so far; the rest arrives as `ProfileOutput` events.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn profile_run_output(state: State<AppState>, run_id: String) -> AppResult<Vec<OutputLine>> {
+    state.profiles.output(&run_id)
+}
+
+/// The profiles whose setup has run in the card's current worktree.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn card_profile_setups(state: State<AppState>, card_id: String) -> AppResult<Vec<String>> {
+    let db = state.db()?;
+    let card = store::get_card(&db, &card_id)?;
+    match card.worktree_path {
+        Some(wt) => profile_store::card_setups(&db, &card_id, &wt),
+        None => Ok(vec![]),
+    }
 }
 
 // ---------------------------------------------------------------- settings

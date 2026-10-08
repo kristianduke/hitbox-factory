@@ -19,8 +19,12 @@ import type {
   ErrorPayload,
   GithubRepo,
   GithubStatus,
+  OutputLine,
+  ProfileRun,
   Project,
   RemoteInfo,
+  RunProfile,
+  RunProfileInput,
   UpdateInfo,
   RateLimit,
   Run,
@@ -61,6 +65,14 @@ export class MockBackend {
   initialised = new Set<string>()
   /** How long the Card Maker takes to answer, in ms. */
   draftDelay = 600
+  runProfiles: RunProfile[] = []
+  profileRuns: ProfileRun[] = []
+  profileOutput = new Map<string, OutputLine[]>()
+  /** `cardId:profileId` for every setup that has run. */
+  setups = new Set<string>()
+  /** Scripted output still to come, per run, so Stop can cancel it. */
+  private profileTimers = new Map<string, ReturnType<typeof setTimeout>[]>()
+  private nextPort = 5173
   private seq = 0
 
   constructor(seed: (b: MockBackend) => void = seedDemo) {
@@ -297,6 +309,147 @@ export class MockBackend {
       this.appendEvent(runId as string, { type: 'user_message', text: text as string })
       return null
     },
+    list_run_profiles: ({ projectId }: Args) =>
+      this.runProfiles.filter((p) => p.projectId === projectId).sort((a, b) => a.sortOrder - b.sortOrder),
+    create_run_profile: ({ projectId, input }: Args) => {
+      const profile = makeProfile({ ...this.checkProfile(input as RunProfileInput), id: this.id('profile'), projectId: projectId as string })
+      profile.sortOrder = this.runProfiles.filter((p) => p.projectId === projectId).length
+      this.runProfiles.push(profile)
+      return profile
+    },
+    update_run_profile: ({ id, input }: Args) => {
+      const p = this.runProfiles.find((x) => x.id === id) ?? this.fail('That run profile no longer exists.', 'not_found')
+      Object.assign(p, this.checkProfile(input as RunProfileInput), { updatedAt: Date.now() })
+      return p
+    },
+    delete_run_profile: ({ id }: Args) => {
+      for (const r of this.profileRuns.filter((r) => r.profileId === id && r.endedAt === null)) this.endProfileRun(r, 'stopped')
+      this.runProfiles = this.runProfiles.filter((p) => p.id !== id)
+      return null
+    },
+    start_profile_run: ({ cardId, profileId, rerunSetup }: Args) =>
+      this.startProfileRun(this.card(cardId), profileId as string, rerunSetup as boolean),
+    stop_profile_run: ({ runId }: Args) => {
+      const r = this.profileRuns.find((x) => x.id === runId) ?? this.fail("That run isn't running.")
+      if (r.endedAt === null) this.endProfileRun(r, 'stopped')
+      return null
+    },
+    list_profile_runs: ({ cardId }: Args) =>
+      this.profileRuns.filter((r) => !cardId || r.cardId === cardId).sort((a, b) => b.startedAt - a.startedAt),
+    profile_run_output: ({ runId }: Args) => this.profileOutput.get(runId as string) ?? [],
+    card_profile_setups: ({ cardId }: Args) =>
+      [...this.setups].filter((k) => k.startsWith(`${cardId}:`)).map((k) => k.slice(String(cardId).length + 1)),
+  }
+
+  private checkProfile(i: RunProfileInput) {
+    if (!i.name.trim()) this.fail("The name can't be empty.")
+    if (!i.command.trim()) this.fail("The command can't be empty.")
+    return {
+      name: i.name.trim(),
+      command: i.command.trim(),
+      workingDir: (i.workingDir ?? '').trim(),
+      env: (i.env ?? []).filter((v) => v.key.trim()),
+      url: i.url?.trim() || null,
+      setupCommand: i.setupCommand?.trim() || null,
+      copyFiles: i.copyFiles ?? [],
+    }
+  }
+
+  /**
+   * A profile run: setup on a worktree's first run, then a dev server that
+   * comes up a moment later. Output arrives as `profile-output` events, the
+   * way the real runner streams it.
+   */
+  startProfileRun(card: Card, profileId: string, rerunSetup = false): ProfileRun {
+    const profile = this.runProfiles.find((p) => p.id === profileId) ?? this.fail('That run profile no longer exists.', 'not_found')
+    if (!card.worktreePath) this.fail(`${card.code} has no worktree yet. Start an agent on it first.`)
+    if (this.profileRuns.some((r) => r.cardId === card.id && r.profileId === profileId && r.endedAt === null)) {
+      this.fail(`${profile.name} is already running on ${card.code}.`)
+    }
+    this.profileRuns = this.profileRuns.filter((r) => !(r.cardId === card.id && r.profileId === profileId))
+    const port = ++this.nextPort
+    const fill = (s: string) => s.replace(/\$\{?PORT\}?/g, String(port))
+    const setup = rerunSetup || !this.setups.has(`${card.id}:${profileId}`)
+    const run: ProfileRun = {
+      id: this.id('prun'),
+      profileId,
+      profileName: profile.name,
+      projectId: card.projectId,
+      cardId: card.id,
+      cardCode: card.code,
+      port,
+      url: profile.url ? fill(profile.url) : null,
+      ready: false,
+      status: setup && profile.setupCommand ? 'setting_up' : 'running',
+      exitCode: null,
+      error: null,
+      startedAt: Date.now(),
+      endedAt: null,
+    }
+    this.profileRuns.push(run)
+    this.profileOutput.set(run.id, [])
+    this.emitRun(run)
+
+    const script: (() => void)[] = []
+    const say = (text: string, stream: OutputLine['stream'] = 'stdout') => script.push(() => this.profileLine(run, stream, text))
+    if (setup) {
+      for (const f of profile.copyFiles) say(`Copied ${f} from the main folder.`, 'system')
+      if (profile.setupCommand) {
+        say(`Setup: ${profile.setupCommand}`, 'system')
+        say('npm warn deprecated inflight@1.0.6: This module is not supported', 'stderr')
+        say('added 312 packages, and audited 313 packages in 4s')
+      }
+      script.push(() => {
+        this.setups.add(`${card.id}:${profileId}`)
+        Object.assign(run, { status: 'running' })
+        this.emitRun(run)
+      })
+    }
+    say(`${fill(profile.command)}  (port ${port})`, 'system')
+    if (run.url) {
+      // A dev server: comes up, then runs until stopped.
+      say('> fighter-web@0.1.0 dev')
+      say(`> vite --port ${port}`)
+      say('VITE v6.2.0  ready in 312 ms')
+      say(`➜  Local:   http://localhost:${port}/`)
+      script.push(() => {
+        Object.assign(run, { ready: true })
+        this.emitRun(run)
+      })
+    } else {
+      // Anything else: does its thing and exits.
+      say('Starting test execution, please wait...')
+      say('Passed!  - Failed: 0, Passed: 24, Skipped: 0, Total: 24')
+      script.push(() => this.endProfileRun(run, 'exited'))
+    }
+    this.profileTimers.set(
+      run.id,
+      script.map((step, i) => setTimeout(step, 150 * (i + 1))),
+    )
+    return run
+  }
+
+  private endProfileRun(run: ProfileRun, status: ProfileRun['status']) {
+    this.profileTimers.get(run.id)?.forEach(clearTimeout)
+    this.profileTimers.delete(run.id)
+    this.profileLine(run, 'system', status === 'stopped' ? 'Stopped.' : 'Exited with code 0.')
+    Object.assign(run, { status, ready: false, endedAt: Date.now(), exitCode: status === 'exited' ? 0 : null })
+    this.emitRun(run)
+  }
+
+  profileLine(run: ProfileRun, stream: OutputLine['stream'], text: string) {
+    const list = this.profileOutput.get(run.id) ?? []
+    const line: OutputLine = { seq: list.length, stream, text }
+    list.push(line)
+    this.profileOutput.set(run.id, list)
+    const payload = { runId: run.id, cardId: run.cardId, line: structuredClone(line) }
+    // Deferred, as in setStatus: a run started while seeding has no IPC yet.
+    setTimeout(() => void emit('profile-output', payload), 0)
+  }
+
+  private emitRun(run: ProfileRun) {
+    const payload = structuredClone(run)
+    setTimeout(() => void emit('profile-run-changed', payload), 0)
   }
 
   /** A new run on a card: Running, with the prompt as its first step. */
@@ -372,6 +525,20 @@ export function makeCard(c: Partial<Card> & Pick<Card, 'id' | 'projectId' | 'num
   }
 }
 
+export function makeProfile(p: Partial<RunProfile> & Pick<RunProfile, 'id' | 'projectId' | 'name' | 'command'>): RunProfile {
+  return {
+    workingDir: '',
+    env: [],
+    url: null,
+    setupCommand: null,
+    copyFiles: [],
+    sortOrder: 0,
+    createdAt: Date.now() - 86_400_000,
+    updatedAt: Date.now() - 86_400_000,
+    ...p,
+  }
+}
+
 function makeRun(r: Partial<Run> & { id: string; card: Card; kind: Run['kind']; status: Run['status'] }): Run {
   const { card, ...rest } = r
   return {
@@ -443,6 +610,22 @@ export function seedDemo(b: MockBackend) {
     completedOverride: false,
     createdAt: now,
   })
+  b.runProfiles.push(
+    makeProfile({
+      id: 'web',
+      projectId: project.id,
+      name: 'Web preview',
+      command: 'npm run dev -- --port $PORT',
+      workingDir: 'web',
+      env: [{ key: 'NODE_ENV', value: 'development' }],
+      url: 'http://localhost:$PORT',
+      setupCommand: 'npm install',
+      copyFiles: ['web/.env.local'],
+      sortOrder: 0,
+    }),
+    makeProfile({ id: 'tests', projectId: project.id, name: 'Edit mode tests', command: 'dotnet test', sortOrder: 1 }),
+  )
+
   b.checkpoints.push(
     cp('movement', 'Movement', 0, null, 'The player walks, runs and jumps.'),
     cp('combat', 'Combat', 1, 'movement', 'Attacks, hitboxes and damage.'),
