@@ -8,6 +8,8 @@ pub mod git;
 pub mod github;
 pub mod models;
 pub mod plan_usage;
+pub mod profile_runner;
+pub mod profile_store;
 pub mod prompt;
 pub mod run_store;
 mod runner;
@@ -84,11 +86,22 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::app_version,
         commands::update_check,
         commands::update_install,
+        commands::list_run_profiles,
+        commands::create_run_profile,
+        commands::update_run_profile,
+        commands::delete_run_profile,
+        commands::start_profile_run,
+        commands::stop_profile_run,
+        commands::list_profile_runs,
+        commands::profile_run_output,
+        commands::card_profile_setups,
     ])
     .events(collect_events![
         models::RunEvent,
         models::CardChanged,
         models::RateLimitChanged,
+        models::ProfileOutput,
+        models::ProfileRunChanged,
         github::GithubChanged,
         updates::UpdateProgress
     ])
@@ -148,7 +161,12 @@ pub fn run() {
             let conn = db::open(&data_dir.join("factory.db"))?;
             // Runs from a previous session can't be reattached; settle them.
             run_store::sweep_orphaned_runs(&conn)?;
-            app.manage(AppState { db: Mutex::new(conn), data_dir, runner: Default::default() });
+            app.manage(AppState {
+                db: Mutex::new(conn),
+                data_dir,
+                runner: Default::default(),
+                profiles: Default::default(),
+            });
             // Queued cards start on their own from here on.
             scheduler::spawn(app.handle().clone());
             scheduler::kick();
@@ -156,6 +174,14 @@ pub fn run() {
             plan_usage::spawn(app.handle().clone());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Dev servers and games started from run profiles stop with the
+            // app. The job object would end them too, but only once the
+            // process is gone; this is the orderly way.
+            if let tauri::RunEvent::Exit = event {
+                profile_runner::stop_all(app);
+            }
+        });
 }

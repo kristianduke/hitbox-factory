@@ -1,5 +1,6 @@
 import { Activity, BarChart3, Bell, FolderKanban, Settings } from 'lucide-react'
 import { Outlet, useLocation, useMatch } from 'react-router'
+import { useProfileEvents } from '../api/profiles'
 import { useProject } from '../api/queries'
 import { useAttentionCards, useBackendEvents } from '../api/runs'
 import { GridBackground } from '../components/brand/GridBackground'
@@ -11,6 +12,8 @@ import { UpdateWatcher } from './Updates'
 export function Shell() {
   // Live transcripts, card moves and plan usage from the backend.
   useBackendEvents()
+  // Run profiles' output and state.
+  useProfileEvents()
   const { pathname } = useLocation()
   const projectMatch = useMatch('/projects/:projectId/*')
   const attention = useAttentionCards().data?.length ?? 0

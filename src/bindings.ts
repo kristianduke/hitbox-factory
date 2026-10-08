@@ -107,12 +107,31 @@ export const commands = {
 } | null, ErrorPayload>(__TAURI_INVOKE("update_check")),
 	/**  Download and install the newer version, then restart. */
 	updateInstall: () => typedError<null, ErrorPayload>(__TAURI_INVOKE("update_install")),
+	listRunProfiles: (projectId: string) => typedError<RunProfile[], ErrorPayload>(__TAURI_INVOKE("list_run_profiles", { projectId })),
+	createRunProfile: (projectId: string, input: RunProfileInput) => typedError<RunProfile, ErrorPayload>(__TAURI_INVOKE("create_run_profile", { projectId, input })),
+	updateRunProfile: (id: string, input: RunProfileInput) => typedError<RunProfile, ErrorPayload>(__TAURI_INVOKE("update_run_profile", { id, input })),
+	deleteRunProfile: (id: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("delete_run_profile", { id })),
+	/**
+	 *  Run a profile in a card's worktree. `rerun_setup` runs its setup command
+	 *  (and copies its local files) again first.
+	 */
+	startProfileRun: (cardId: string, profileId: string, rerunSetup: boolean) => typedError<ProfileRun, ErrorPayload>(__TAURI_INVOKE("start_profile_run", { cardId, profileId, rerunSetup })),
+	/**  Stop a profile run and everything it started. */
+	stopProfileRun: (runId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("stop_profile_run", { runId })),
+	/**  This session's profile runs, newest first: one card's, or all of them. */
+	listProfileRuns: (cardId: string | null) => typedError<ProfileRun[], ErrorPayload>(__TAURI_INVOKE("list_profile_runs", { cardId })),
+	/**  A profile run's output so far; the rest arrives as `ProfileOutput` events. */
+	profileRunOutput: (runId: string) => typedError<OutputLine[], ErrorPayload>(__TAURI_INVOKE("profile_run_output", { runId })),
+	/**  The profiles whose setup has run in the card's current worktree. */
+	cardProfileSetups: (cardId: string) => typedError<string[], ErrorPayload>(__TAURI_INVOKE("card_profile_setups", { cardId })),
 };
 
 /** Events */
 export const events = {
 	cardChanged: makeEvent<CardChanged>("card-changed"),
 	githubChanged: makeEvent<GithubChanged>("github-changed"),
+	profileOutput: makeEvent<ProfileOutput>("profile-output"),
+	profileRunChanged: makeEvent<ProfileRunChanged>("profile-run-changed"),
 	rateLimitChanged: makeEvent<RateLimitChanged>("rate-limit-changed"),
 	runEvent: makeEvent<RunEvent>("run-event"),
 	updateProgress: makeEvent<UpdateProgress>("update-progress"),
@@ -355,6 +374,11 @@ export type DraftCard = {
 	tags: string[],
 };
 
+export type EnvVar = {
+	key: string,
+	value: string,
+};
+
 export type ErrorKind = "not_found" | "invalid" | "not_a_repo" | "internal";
 
 export type ErrorPayload = {
@@ -439,6 +463,16 @@ export type NewProject = {
 	baseBranch: string,
 };
 
+export type OutputLine = {
+	seq: number,
+	stream: OutputStream,
+	text: string,
+};
+
+export type OutputStream = "stdout" | "stderr" | 
+/**  The app itself: files copied, setup starting, the exit code. */
+"system";
+
 export type PermissionMode = 
 /**  Edits are automatic; shell commands only from `allowed_tools`. */
 "acceptEdits" | 
@@ -446,6 +480,51 @@ export type PermissionMode =
 "auto" | 
 /**  No checks at all. Only sensible inside a worktree. */
 "bypassPermissions";
+
+/**  A line of a profile run's output, live. */
+export type ProfileOutput = {
+	runId: string,
+	cardId: string,
+	line: OutputLine,
+};
+
+/**
+ *  A profile running (or recently run) in a card's worktree. Lives in memory
+ *  only: processes don't outlive the app, so neither does this.
+ */
+export type ProfileRun = {
+	id: string,
+	profileId: string,
+	profileName: string,
+	projectId: string,
+	cardId: string,
+	cardCode: string,
+	/**  `$PORT` in its command, environment and URL. */
+	port: number,
+	/**  The profile's URL with the port filled in. */
+	url: string | null,
+	/**  Something answers on the URL. */
+	ready: boolean,
+	status: ProfileRunStatus,
+	exitCode: number | null,
+	/**  Why it failed, in words. */
+	error: string | null,
+	startedAt: number,
+	endedAt: number | null,
+};
+
+/**  A profile run started, came up, or ended. */
+export type ProfileRunChanged = ProfileRun;
+
+export type ProfileRunStatus = 
+/**  Running the setup command first. */
+"setting_up" | "running" | 
+/**  Ended on its own. */
+"exited" | 
+/**  Stopped by a person, or the app closing. */
+"stopped" | 
+/**  Couldn't start, or its setup failed. */
+"failed";
 
 export type Project = {
 	id: string,
@@ -594,6 +673,40 @@ export type RunKind =
 "fix" | 
 /**  Resumed to rebase onto the base branch after a merge conflict. */
 "rebase";
+
+/**
+ *  A way to run a card's work from its worktree: a dev server, the game, a
+ *  test watcher. Each run gets a free port as `$PORT`.
+ */
+export type RunProfile = {
+	id: string,
+	projectId: string,
+	name: string,
+	command: string,
+	/**  Relative to the repo root; empty = the root. */
+	workingDir: string,
+	env: EnvVar[],
+	/**  Opened once something answers on it. `$PORT` is filled in. */
+	url: string | null,
+	/**  Run once per worktree, before its first run (`npm install`, say). */
+	setupCommand: string | null,
+	/**  Local files (relative paths) copied in from the main folder: `.env.local`. */
+	copyFiles: string[],
+	sortOrder: number,
+	createdAt: number,
+	updatedAt: number,
+};
+
+/**  A whole profile, as the editor sends it: create and update both replace every field. */
+export type RunProfileInput = {
+	name: string,
+	command: string,
+	workingDir?: string,
+	env?: EnvVar[],
+	url?: string | null,
+	setupCommand?: string | null,
+	copyFiles?: string[],
+};
 
 export type RunStatus = "running" | 
 /**  The agent reported its work done. */

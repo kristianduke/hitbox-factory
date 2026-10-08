@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { CheckCheck, Eye, FileDiff, Play, Square } from 'lucide-react'
 import { errorMessage } from '../api/client'
 import { useCheckpoints, useCreateCard, useDeleteCard, useProject, useUpdateCard } from '../api/queries'
+import { useCardProfileSetups, useProfileRuns, useRunProfiles, useStartProfileRun } from '../api/profiles'
 import { useCardDiff, useCardRuns, useCardThread, useRunActions, useStopRun } from '../api/runs'
 import type { Card, CardKind, CardPriority, ChecklistItem } from '../bindings'
 import { Conversation } from '../components/agent/Conversation'
@@ -10,6 +11,7 @@ import type { ComposerMode } from '../components/agent/Conversation'
 import { formatAgo, formatCost } from '../components/agent/format'
 import { RunStatusBadge } from '../components/agent/RunStatus'
 import { KanbanCardEditor } from '../components/kanban/KanbanCardEditor'
+import { RunButton } from '../components/run/RunButton'
 import type { KanbanCardDraft } from '../components/kanban/KanbanCardEditor'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
@@ -21,6 +23,7 @@ import { TextField } from '../components/ui/TextField'
 import { useToast } from '../components/ui/Toast'
 import { EFFORTS, KINDS, MODELS, PRIORITIES, effortLabel, modelLabel, statusTitle, trackColour, tracksOf } from '../domain'
 import { AttachmentsSection } from './AttachmentsSection'
+import { ProfileRunPanel } from './ProfileRunPanel'
 
 /**
  * The editor's draft for a card. Empty strings mean "not set": no checkpoint,
@@ -67,6 +70,10 @@ export function CardEditor({
   const hasWork = !!card && (!!card.branch || card.status === 'done')
   const diff = useCardDiff(hasWork ? card?.id : undefined, card?.status === 'running')
   const [showDiff, setShowDiff] = useState(false)
+  const profiles = useRunProfiles(projectId)
+  const profileRuns = useProfileRuns(card?.id)
+  const setups = useCardProfileSetups(card?.worktreePath ? card.id : undefined)
+  const startProfile = useStartProfileRun()
   // The in-flight save, so a run action can wait for edits to land first.
   const pendingSave = useRef<Promise<unknown> | null>(null)
 
@@ -142,6 +149,35 @@ export function CardEditor({
 
   const fail = (what: string) => (e: unknown) => toast.error(`${what}: ${errorMessage(e)}`)
 
+  // Run profiles: the card's work, running from its worktree.
+  const runOptions =
+    card?.worktreePath && profiles.data?.length ? (
+      <RunButton
+        profiles={profiles.data}
+        setupRan={setups.data}
+        running={(profileRuns.data ?? []).filter((r) => r.endedAt === null).map((r) => r.profileId)}
+        agentWorking={card.status === 'running'}
+        cardCode={card.code}
+        pending={startProfile.isPending}
+        onRun={(profileId, rerunSetup) => runProfile(card.id, profileId, rerunSetup)}
+      />
+    ) : null
+  function runProfile(cardId: string, profileId: string, rerunSetup: boolean) {
+    startProfile.mutate({ cardId, profileId, rerunSetup }, { onError: fail('Couldn’t run') })
+  }
+  const runSection =
+    card && profileRuns.data?.length ? (
+      <OverlaySection title="Run">
+        {profileRuns.data.map((r) => (
+          <ProfileRunPanel
+            key={r.id}
+            run={r}
+            onRunAgain={card.worktreePath ? () => runProfile(card.id, r.profileId, false) : undefined}
+          />
+        ))}
+      </OverlaySection>
+    ) : null
+
   const composerMode: ComposerMode | null =
     card?.status === 'needs_input' ? 'answer' : card?.status === 'review' ? 'review' : null
   const runningRun = runs.data?.find((r) => r.status === 'running')
@@ -188,6 +224,75 @@ export function CardEditor({
     }),
   ]
 
+  /** What the card's state lets you do next: start it, stop it, approve it. */
+  function statusActions(ctx: { dirty: boolean; save: () => boolean }) {
+    if (!card) return null
+    switch (card.status) {
+      case 'backlog':
+      case 'queued':
+        return (
+          <Button
+            variant="accent"
+            icon={Play}
+            loading={actions.start.isPending}
+            onClick={() =>
+              void afterSaving(ctx, () =>
+                actions.start.mutate(card.id, {
+                  onSuccess: () => toast.success(`${card.code} handed to an agent.`),
+                  onError: fail('Couldn’t start'),
+                }),
+              )
+            }
+          >
+            {ctx.dirty ? 'Save & start' : 'Start now'}
+          </Button>
+        )
+      case 'running':
+        return (
+          <>
+            {runningRun && (
+              <Button
+                variant="ghost"
+                icon={Eye}
+                onClick={() => (window.location.hash = `#/agents?run=${runningRun.id}`)}
+              >
+                Watch live
+              </Button>
+            )}
+            <Button
+              variant="danger"
+              icon={Square}
+              loading={stop.isPending}
+              disabled={!runningRun}
+              onClick={() => runningRun && stop.mutate(runningRun.id, { onError: fail('Couldn’t stop') })}
+            >
+              Stop
+            </Button>
+          </>
+        )
+      case 'review':
+        return (
+          <Button
+            variant="primary"
+            icon={CheckCheck}
+            loading={actions.approve.isPending}
+            onClick={() =>
+              void afterSaving(ctx, () =>
+                actions.approve.mutate(card.id, {
+                  onSuccess: () => toast.success(`${card.code} approved and merged.`),
+                  onError: fail('Couldn’t merge'),
+                }),
+              )
+            }
+          >
+            Approve & merge
+          </Button>
+        )
+      default:
+        return null
+    }
+  }
+
   return (
     <>
       <KanbanCardEditor<CardDraft>
@@ -202,74 +307,22 @@ export function CardEditor({
         descriptionPlaceholder="What should the agent build? Be specific about behaviour, scope, and where it lives in the codebase."
         onSave={save}
         onDelete={card ? () => remove.mutate(card.id, { onError: (e) => toast.error(errorMessage(e)) }) : undefined}
-        before={conversationFirst ? agentSection : undefined}
-        footerActions={(ctx) => {
-          if (!card) return null
-          switch (card.status) {
-            case 'backlog':
-            case 'queued':
-              return (
-                <Button
-                  variant="accent"
-                  icon={Play}
-                  loading={actions.start.isPending}
-                  onClick={() =>
-                    void afterSaving(ctx, () =>
-                      actions.start.mutate(card.id, {
-                        onSuccess: () => toast.success(`${card.code} handed to an agent.`),
-                        onError: fail('Couldn’t start'),
-                      }),
-                    )
-                  }
-                >
-                  {ctx.dirty ? 'Save & start' : 'Start now'}
-                </Button>
-              )
-            case 'running':
-              return (
-                <>
-                  {runningRun && (
-                    <Button
-                      variant="ghost"
-                      icon={Eye}
-                      onClick={() => (window.location.hash = `#/agents?run=${runningRun.id}`)}
-                    >
-                      Watch live
-                    </Button>
-                  )}
-                  <Button
-                    variant="danger"
-                    icon={Square}
-                    loading={stop.isPending}
-                    disabled={!runningRun}
-                    onClick={() => runningRun && stop.mutate(runningRun.id, { onError: fail('Couldn’t stop') })}
-                  >
-                    Stop
-                  </Button>
-                </>
-              )
-            case 'review':
-              return (
-                <Button
-                  variant="primary"
-                  icon={CheckCheck}
-                  loading={actions.approve.isPending}
-                  onClick={() =>
-                    void afterSaving(ctx, () =>
-                      actions.approve.mutate(card.id, {
-                        onSuccess: () => toast.success(`${card.code} approved and merged.`),
-                        onError: fail('Couldn’t merge'),
-                      }),
-                    )
-                  }
-                >
-                  Approve & merge
-                </Button>
-              )
-            default:
-              return null
-          }
-        }}
+        before={
+          conversationFirst || runSection ? (
+            <>
+              {conversationFirst && agentSection}
+              {runSection}
+            </>
+          ) : undefined
+        }
+        footerActions={(ctx) =>
+          card && (
+            <>
+              {runOptions}
+              {statusActions(ctx)}
+            </>
+          )
+        }
         aside={({ draft, update }) => (
           <>
             {card && (

@@ -507,6 +507,95 @@ export const AppSettingsNoUpdates: Story = {
   },
 }
 
+/** Run profiles in Project settings: add one, edit it, delete it. */
+export const ProjectSettingsRunProfiles: Story = {
+  args: { path: '/projects/fighter/settings' },
+  play: async () => {
+    const list = await page().findByRole('list', { name: 'Run profiles' })
+    await expect(within(list).getByText('Web preview')).toBeInTheDocument()
+
+    await userEvent.click(page().getByRole('button', { name: 'Add profile' }))
+    const editor = await page().findByRole('dialog', { name: 'New run profile' })
+    await userEvent.type(within(editor).getByLabelText('Name'), 'Storybook')
+    await userEvent.type(within(editor).getByLabelText('Command'), 'npm run storybook -- -p $PORT')
+    await userEvent.type(within(editor).getByLabelText('Local files to copy'), '.env.local')
+    await userEvent.click(within(editor).getByRole('button', { name: 'Add profile' }))
+    await expect(await page().findByText('Storybook added.')).toBeInTheDocument()
+    const row = (await within(list).findByText('npm run storybook -- -p $PORT')).closest('li')!
+    await expect(within(row).getByText('copies 1 file')).toBeInTheDocument()
+
+    await userEvent.click(within(list).getByRole('button', { name: 'Edit Storybook' }))
+    const edit = await page().findByRole('dialog', { name: 'Edit Storybook' })
+    await userEvent.clear(within(edit).getByLabelText('Name'))
+    await userEvent.type(within(edit).getByLabelText('Name'), 'Docs')
+    await userEvent.click(within(edit).getByRole('button', { name: 'Save profile' }))
+    await expect(await page().findByText('Docs saved.')).toBeInTheDocument()
+
+    await userEvent.click(await within(list).findByRole('button', { name: 'Delete Docs' }))
+    const confirm = await page().findByRole('dialog', { name: 'Delete Docs?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete profile' }))
+    await waitFor(() => expect(within(list).queryByText('Docs')).toBeNull())
+    await expect(within(list).getByText('Web preview')).toBeInTheDocument()
+  },
+}
+
+/**
+ * Run a card's work from its worktree: setup and local files on the first
+ * run, output streaming in, Stop; after that, setup is offered again.
+ */
+export const CardRunProfile: Story = {
+  args: { path: '/projects/fighter?card=c6' },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Hello file/ })
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Run' }))
+    await userEvent.click(within(dialog).getByRole('menuitem', { name: /Web preview/ }))
+    const panel = await within(dialog).findByRole('region', { name: 'Web preview output' })
+    await expect(await within(panel).findByText('› Copied web/.env.local from the main folder.')).toBeInTheDocument()
+    await expect(await within(panel).findByText('› Setup: npm install')).toBeInTheDocument()
+    await expect(await within(panel).findByText(/ready in 312 ms/, {}, { timeout: 5000 })).toBeInTheDocument()
+    await waitFor(() => expect(within(panel).getByText('Running')).toBeInTheDocument())
+    await userEvent.click(within(panel).getByRole('button', { name: 'Stop' }))
+    await expect(await within(panel).findByText('Stopped')).toBeInTheDocument()
+    await expect(within(panel).getByRole('button', { name: 'Run again' })).toBeInTheDocument()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Run' }))
+    await expect(within(dialog).getByRole('menuitem', { name: /Web preview: run setup again/ })).toBeInTheDocument()
+  },
+}
+
+/** The agent is still working on the card: running asks first. */
+export const CardRunWhileAgentWorks: Story = {
+  args: { path: '/projects/fighter?card=c4' },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Pause menu/ })
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Run' }))
+    await userEvent.click(within(dialog).getByRole('menuitem', { name: /Edit mode tests/ }))
+    const warn = await page().findByRole('dialog', { name: 'An agent is working here' })
+    await userEvent.click(within(warn).getByRole('button', { name: 'Run anyway' }))
+    const panel = await within(dialog).findByRole('region', { name: 'Edit mode tests output' })
+    await expect(await within(panel).findByText('Exited with code 0', {}, { timeout: 5000 })).toBeInTheDocument()
+  },
+}
+
+/** Two cards running the same profile at once, each on its own port. */
+export const CardRunSideBySide: Story = {
+  args: {
+    path: '/projects/fighter?card=c6',
+    seed: (b) => {
+      seedDemo(b)
+      b.startProfileRun(b.cards.find((c) => c.id === 'c5')!, 'web')
+    },
+  },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Hello file/ })
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Run' }))
+    await userEvent.click(within(dialog).getByRole('menuitem', { name: /Web preview/ }))
+    const panel = await within(dialog).findByRole('region', { name: 'Web preview output' })
+    // FGT-5 has 5174.
+    await expect(within(panel).getByText('port 5175')).toBeInTheDocument()
+  },
+}
+
 /** A folder with no repository: asked first, then `git init` and on with the form. */
 export const NewProjectInitRepo: Story = {
   args: { path: '/' },

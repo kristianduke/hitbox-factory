@@ -718,6 +718,127 @@ pub struct CardDiff {
     pub uncommitted: bool,
 }
 
+// ------------------------------------------------------------ run profiles
+
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq, Default)]
+pub struct EnvVar {
+    pub key: String,
+    pub value: String,
+}
+
+/// A way to run a card's work from its worktree: a dev server, the game, a
+/// test watcher. Each run gets a free port as `$PORT`.
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunProfile {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub command: String,
+    /// Relative to the repo root; empty = the root.
+    pub working_dir: String,
+    pub env: Vec<EnvVar>,
+    /// Opened once something answers on it. `$PORT` is filled in.
+    pub url: Option<String>,
+    /// Run once per worktree, before its first run (`npm install`, say).
+    pub setup_command: Option<String>,
+    /// Local files (relative paths) copied in from the main folder: `.env.local`.
+    pub copy_files: Vec<String>,
+    pub sort_order: i32,
+    #[specta(type = specta_typescript::Number)]
+    pub created_at: f64,
+    #[specta(type = specta_typescript::Number)]
+    pub updated_at: f64,
+}
+
+/// A whole profile, as the editor sends it: create and update both replace every field.
+#[derive(Deserialize, Type, Debug, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RunProfileInput {
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub working_dir: String,
+    #[serde(default)]
+    pub env: Vec<EnvVar>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub setup_command: Option<String>,
+    #[serde(default)]
+    pub copy_files: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Type, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileRunStatus {
+    /// Running the setup command first.
+    SettingUp,
+    Running,
+    /// Ended on its own.
+    Exited,
+    /// Stopped by a person, or the app closing.
+    Stopped,
+    /// Couldn't start, or its setup failed.
+    Failed,
+}
+
+/// A profile running (or recently run) in a card's worktree. Lives in memory
+/// only: processes don't outlive the app, so neither does this.
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileRun {
+    pub id: String,
+    pub profile_id: String,
+    pub profile_name: String,
+    pub project_id: String,
+    pub card_id: String,
+    pub card_code: String,
+    /// `$PORT` in its command, environment and URL.
+    pub port: i32,
+    /// The profile's URL with the port filled in.
+    pub url: Option<String>,
+    /// Something answers on the URL.
+    pub ready: bool,
+    pub status: ProfileRunStatus,
+    pub exit_code: Option<i32>,
+    /// Why it failed, in words.
+    pub error: Option<String>,
+    #[specta(type = specta_typescript::Number)]
+    pub started_at: f64,
+    pub ended_at: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, Type, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputStream {
+    Stdout,
+    Stderr,
+    /// The app itself: files copied, setup starting, the exit code.
+    System,
+}
+
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputLine {
+    pub seq: i32,
+    pub stream: OutputStream,
+    pub text: String,
+}
+
+/// A line of a profile run's output, live.
+#[derive(Serialize, Deserialize, Type, Clone, Debug, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileOutput {
+    pub run_id: String,
+    pub card_id: String,
+    pub line: OutputLine,
+}
+
+/// A profile run started, came up, or ended.
+#[derive(Serialize, Deserialize, Type, Clone, Debug, tauri_specta::Event)]
+pub struct ProfileRunChanged(pub ProfileRun);
+
 /// One run's usage, for the Usage screen. The frontend aggregates (by day in
 /// the viewer's own time zone, by project, card, model).
 #[derive(Serialize, Type, Debug, Clone, PartialEq)]

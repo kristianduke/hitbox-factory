@@ -369,8 +369,11 @@ pub fn approve(app: &AppHandle, card_id: &str) -> AppResult<()> {
             // Remember the merge commit: the branch is about to go, and this is
             // how the card's changes stay viewable afterwards.
             let merged = matches!(outcome, git::MergeOutcome::Merged).then(|| git::rev_parse(repo, "HEAD").ok()).flatten();
-            git::remove_worktree(repo, &worktree, &branch)?;
+            // A dev server running from the worktree would hold its files open.
+            crate::profile_runner::stop_card(app, card_id);
+            remove_worktree_retrying(repo, &worktree, &branch)?;
             let db = state.db()?;
+            crate::profile_store::forget_setups(&db, card_id)?;
             run_store::set_merged_commit(&db, card_id, merged.as_deref())?;
             run_store::set_card_work(&db, card_id, None, None, None)?;
             run_store::set_card_status(&db, card_id, CardStatus::Done)?;
@@ -413,6 +416,21 @@ pub fn approve(app: &AppHandle, card_id: &str) -> AppResult<()> {
                 Instruction::Resume { kind: RunKind::Rebase, message: prompt::rebase_prompt(&project.base_branch, &files) },
             )?;
             Ok(())
+        }
+    }
+}
+
+/// Remove a card's worktree, giving a just-stopped run profile a moment to let
+/// go of its files.
+fn remove_worktree_retrying(repo: &Path, worktree: &Path, branch: &str) -> AppResult<()> {
+    let mut tries = 0;
+    loop {
+        match git::remove_worktree(repo, worktree, branch) {
+            Err(_) if tries < 4 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            result => return result,
         }
     }
 }
@@ -715,10 +733,10 @@ pub(crate) fn kill_tree(pid: u32) -> AppResult<()> {
     Ok(())
 }
 
-/// One job object for every agent this app starts, set to kill its members
-/// when its last handle closes, which happens when the app's process ends,
-/// however it ends. Without it, an app crash would leave agents running
-/// (and spending) with nobody watching. Child processes join automatically.
+/// One job object for every agent (and run profile) this app starts, set to
+/// kill its members when its last handle closes, which happens when the app's
+/// process ends, however it ends. Without it, an app crash would leave agents
+/// running (and spending) with nobody watching. Child processes join automatically.
 #[cfg(windows)]
 pub(crate) fn agent_job() -> Option<&'static win32job::Job> {
     static JOB: std::sync::OnceLock<Option<win32job::Job>> = std::sync::OnceLock::new();

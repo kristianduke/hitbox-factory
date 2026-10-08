@@ -1,0 +1,160 @@
+import { useEffect } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
+import { commands, events } from '../bindings'
+import type { OutputLine, ProfileRun, RunProfileInput } from '../bindings'
+import { unwrap } from './client'
+
+export const profileKeys = {
+  list: (projectId: string) => ['projects', projectId, 'run-profiles'] as const,
+  runs: (cardId: string) => ['card', cardId, 'profile-runs'] as const,
+  output: (runId: string) => ['profile-run', runId, 'output'] as const,
+  setups: (cardId: string) => ['card', cardId, 'profile-setups'] as const,
+}
+
+// ---------------------------------------------------------------- profiles
+
+export function useRunProfiles(projectId: string) {
+  return useQuery({ queryKey: profileKeys.list(projectId), queryFn: () => unwrap(commands.listRunProfiles(projectId)) })
+}
+
+/** Create (no `id`) or replace a profile. */
+export function useSaveRunProfile(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: string; input: RunProfileInput }) =>
+      unwrap(id ? commands.updateRunProfile(id, input) : commands.createRunProfile(projectId, input)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: profileKeys.list(projectId) }),
+  })
+}
+
+export function useDeleteRunProfile(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => unwrap(commands.deleteRunProfile(id)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: profileKeys.list(projectId) }),
+  })
+}
+
+// -------------------------------------------------------------------- runs
+
+/** A card's profile runs this session, newest first. Kept current by `useProfileEvents`. */
+export function useProfileRuns(cardId: string | undefined) {
+  return useQuery({
+    queryKey: profileKeys.runs(cardId ?? ''),
+    queryFn: () => unwrap(commands.listProfileRuns(cardId!)),
+    enabled: !!cardId,
+  })
+}
+
+/** A run's output: loaded once, then extended live by `useProfileEvents`. */
+export function useProfileRunOutput(runId: string | undefined) {
+  return useQuery({
+    queryKey: profileKeys.output(runId ?? ''),
+    queryFn: () => unwrap(commands.profileRunOutput(runId!)),
+    enabled: !!runId,
+    staleTime: Infinity,
+  })
+}
+
+/** The profiles whose setup has run in the card's worktree. */
+export function useCardProfileSetups(cardId: string | undefined) {
+  return useQuery({
+    queryKey: profileKeys.setups(cardId ?? ''),
+    queryFn: () => unwrap(commands.cardProfileSetups(cardId!)),
+    enabled: !!cardId,
+  })
+}
+
+export function useStartProfileRun() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ cardId, profileId, rerunSetup }: { cardId: string; profileId: string; rerunSetup: boolean }) =>
+      unwrap(commands.startProfileRun(cardId, profileId, rerunSetup)),
+    onSuccess: (run) => upsertRun(qc, run),
+  })
+}
+
+export function useStopProfileRun() {
+  return useMutation({ mutationFn: (runId: string) => unwrap(commands.stopProfileRun(runId)) })
+}
+
+/**
+ * Put a run in its card's list. A new run of a profile replaces that
+ * profile's ended one, as the backend does.
+ */
+function upsertRun(qc: QueryClient, run: ProfileRun) {
+  qc.setQueryData<ProfileRun[]>(profileKeys.runs(run.cardId), (list) => {
+    if (!list) return [run]
+    if (list.some((r) => r.id === run.id)) return list.map((r) => (r.id === run.id ? run : r))
+    return [run, ...list.filter((r) => !(r.profileId === run.profileId && r.endedAt !== null))]
+  })
+}
+
+/**
+ * Profile runs' output and state changes, into the query cache. Mount once,
+ * high in the tree, beside `useBackendEvents`. Lines are keyed by sequence
+ * number, so a fetch racing an event can't double one up.
+ */
+export function useProfileEvents() {
+  const qc = useQueryClient()
+  useEffect(() => {
+    const stops: (() => void)[] = []
+    let cancelled = false
+    const subscribe = async () => {
+      try {
+        const unlisten = await Promise.all([
+          events.profileOutput.listen(({ payload }) => {
+            qc.setQueryData<OutputLine[]>(profileKeys.output(payload.runId), (list) => {
+              if (!list) return list // not loaded: it'll fetch everything when shown
+              if (list.some((l) => l.seq === payload.line.seq)) return list
+              const last = list[list.length - 1]
+              // The backend keeps the last 5000 lines; so does the panel.
+              const next = [...list, payload.line].slice(-5000)
+              return last && last.seq > payload.line.seq ? next.sort((a, b) => a.seq - b.seq) : next
+            })
+          }),
+          events.profileRunChanged.listen(({ payload }) => {
+            upsertRun(qc, payload)
+            // Setup is recorded as a run moves past it.
+            qc.invalidateQueries({ queryKey: profileKeys.setups(payload.cardId) })
+          }),
+        ])
+        if (cancelled) unlisten.forEach((u) => u())
+        else stops.push(...unlisten)
+      } catch {
+        // Outside Tauri (a plain browser) there are no events to hear.
+      }
+    }
+    void subscribe()
+    return () => {
+      cancelled = true
+      stops.forEach((s) => s())
+    }
+  }, [qc])
+}
+
+// ------------------------------------------------------------- the editor
+
+/** `KEY=value` lines, as the profile editor shows environment variables. */
+export function envToText(env: { key: string; value: string }[]): string {
+  return env.map((v) => `${v.key}=${v.value}`).join('\n')
+}
+
+export function envFromText(text: string): { key: string; value: string }[] {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => line.trim())
+    .map((line) => {
+      const at = line.indexOf('=')
+      return at < 0 ? { key: line.trim(), value: '' } : { key: line.slice(0, at).trim(), value: line.slice(at + 1) }
+    })
+}
+
+/** One path per line. */
+export function linesFromText(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+}

@@ -164,6 +164,41 @@ pub fn migrations() -> Migrations<'static> {
     M::up("ALTER TABLE projects ADD COLUMN push_after_merge INTEGER NOT NULL DEFAULT 0;"),
     // 'low' | 'normal' | 'high' | 'urgent'
     M::up("ALTER TABLE cards ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal';"),
+    // Run profiles: commands that run a card's work from its worktree.
+    M::up(
+        r#"
+        CREATE TABLE run_profiles (
+            id            TEXT PRIMARY KEY,
+            project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            name          TEXT NOT NULL,
+            command       TEXT NOT NULL,
+            -- Relative to the repo root (and so to every worktree); '' = the root.
+            working_dir   TEXT NOT NULL DEFAULT '',
+            -- JSON: [{ key, value }]
+            env           TEXT NOT NULL DEFAULT '[]',
+            -- Opened once it's up. May use $PORT.
+            url           TEXT,
+            -- Run once per worktree, before the first run (npm install, say).
+            setup_command TEXT,
+            -- JSON: ["relative/path"]: local files copied in from the main folder.
+            copy_files    TEXT NOT NULL DEFAULT '[]',
+            sort_order    INTEGER NOT NULL,
+            created_at    REAL NOT NULL,
+            updated_at    REAL NOT NULL
+        );
+        CREATE INDEX run_profiles_project ON run_profiles(project_id, sort_order);
+
+        -- A profile's setup command has run in a card's worktree. Keyed on the
+        -- path too: a worktree made again (a re-opened card) starts unset up.
+        CREATE TABLE run_profile_setups (
+            profile_id    TEXT NOT NULL REFERENCES run_profiles(id) ON DELETE CASCADE,
+            card_id       TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+            worktree_path TEXT NOT NULL,
+            ran_at        REAL NOT NULL,
+            PRIMARY KEY (profile_id, card_id)
+        );
+        "#,
+    ),
     ])
 }
 
