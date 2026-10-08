@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Archive, HelpCircle, ListPlus, LoaderCircle, Lock, Paperclip, ScanEye, X } from 'lucide-react'
+import { Archive, HelpCircle, ListPlus, LoaderCircle, Lock, Paperclip, ScanEye, Sparkles, X } from 'lucide-react'
 import { useParams, useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { useCards, useCheckpoints, useMoveCard, useMoveCards, useProject } from '../api/queries'
@@ -25,6 +25,7 @@ import {
 } from '../domain'
 import { cx } from '../lib/cx'
 import { CardEditor } from './CardEditor'
+import { CardMakerDialog } from './CardMakerDialog'
 
 type Editing = { kind: 'edit'; id: string } | { kind: 'new' } | null
 
@@ -37,6 +38,7 @@ export function BoardPage() {
   const moveMany = useMoveCards(projectId)
   const toast = useToast()
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [making, setMaking] = useState(false)
 
   // Escape clears a selection (when no dialog is open to take the key first).
   useEffect(() => {
@@ -134,6 +136,9 @@ export function BoardPage() {
             Ctrl-click to select several.
           </p>
         )}
+        <Button size="sm" variant="accent" icon={Sparkles} className="ml-auto" onClick={() => setMaking(true)}>
+          Card Maker
+        </Button>
       </div>
 
       <KanbanBoard
@@ -222,6 +227,23 @@ export function BoardPage() {
         isNew={editing?.kind === 'new'}
         defaultCheckpointId={trackFilter === 'all' ? null : trackFilter}
         onClose={() => setEditing(null)}
+      />
+
+      <CardMakerDialog
+        projectId={projectId}
+        open={making}
+        checkpointId={trackFilter === 'all' ? null : trackFilter}
+        onClose={() => setMaking(false)}
+        onCreated={(made) => {
+          setMaking(false)
+          // One card: open it, to read what was written. Several: they're in Backlog.
+          if (made.length === 1) {
+            toast.success(`${made[0].code} created.`)
+            setEditing({ kind: 'edit', id: made[0].id })
+          } else {
+            toast.success(`${made.map((c) => c.code).join(', ')} created.`)
+          }
+        }}
       />
     </div>
   )

@@ -184,6 +184,27 @@ pub fn delete_card(app: AppHandle, state: State<AppState>, id: String) -> AppRes
     Ok(())
 }
 
+/// The Card Maker: write a card (or a split into several) from a short
+/// description. Nothing is saved; the UI creates the cards the person picks.
+/// `request_id` is the UI's own, for `cancel_card_draft`.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn draft_cards(
+    app: AppHandle,
+    project_id: String,
+    checkpoint_id: Option<String>,
+    request: String,
+    request_id: String,
+) -> AppResult<CardDrafts> {
+    crate::card_maker::draft(&app, &project_id, checkpoint_id.as_deref(), &request, &request_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn cancel_card_draft(request_id: String) -> AppResult<()> {
+    crate::card_maker::cancel(&request_id)
+}
+
 // ------------------------------------------------------------- attachments
 
 /// Copy files into the card's attachment folder. Ours are copies on purpose:
