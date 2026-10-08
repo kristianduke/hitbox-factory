@@ -37,7 +37,10 @@ export function Transcript({ items, live = false, className }: { items: Item[]; 
   const endRef = useRef<HTMLDivElement>(null)
   const stick = useStickToBottom(endRef, live)
   useLayoutEffect(() => {
-    if (stick.current) endRef.current?.scrollIntoView({ block: 'end' })
+    // Only the transcript's own scroller: scrollIntoView would also drag any
+    // outer one along (a grid of transcripts, say).
+    const scroller = stick.current ? findScroller(endRef.current) : null
+    if (scroller) scroller.scrollTop = scroller.scrollHeight
   }, [items.length, stick])
 
   let firstMessage = true

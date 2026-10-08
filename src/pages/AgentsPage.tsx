@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { Activity, ExternalLink, FileDiff, Send, Square } from 'lucide-react'
+import { Activity, ExternalLink, FileDiff, LayoutGrid, Maximize2, PanelLeft, Send, Square } from 'lucide-react'
 import { useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { useProjects } from '../api/queries'
 import { useCardDiff, useRateLimit, useRunEvents, useRuns, useSendRunMessage, useStopRun } from '../api/runs'
 import type { Run } from '../bindings'
+import { AgentGrid } from '../components/agent/AgentGrid'
 import { DiffView } from '../components/agent/DiffView'
 import { formatAgo, formatCost, formatDuration } from '../components/agent/format'
 import { RunStatusBadge } from '../components/agent/RunStatus'
@@ -12,16 +13,39 @@ import { Transcript } from '../components/agent/Transcript'
 import { UsageMeters } from '../components/agent/UsageMeters'
 import { Button } from '../components/ui/Button'
 import { fieldClass } from '../components/ui/Field'
+import { IconButton } from '../components/ui/IconButton'
 import { Skeleton, Spinner } from '../components/ui/Loading'
 import { Overlay } from '../components/ui/Overlay'
+import { Segmented } from '../components/ui/Segmented'
 import { useToast } from '../components/ui/Toast'
 import { modelLabel, effortLabel } from '../domain'
 import { cx } from '../lib/cx'
 
+type View = 'list' | 'grid'
+
+const VIEW_KEY = 'hitbox-factory.agents-view'
+
+function loadView(): View {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list'
+  } catch {
+    return 'list'
+  }
+}
+
+function saveView(view: View) {
+  try {
+    localStorage.setItem(VIEW_KEY, view)
+  } catch {
+    // a convenience; fine without it
+  }
+}
+
 /**
  * Every agent run, across projects: what's working now, and what ran before.
  * Pick one to read its transcript: live while it runs, with Stop and a box
- * for sending it a message.
+ * for sending it a message. The grid view shows every working agent's
+ * transcript at once.
  */
 export function AgentsPage() {
   const runs = useRuns(null, 200)
@@ -32,20 +56,38 @@ export function AgentsPage() {
   const list = runs.data ?? []
   const live = list.filter((r) => r.status === 'running')
   const past = list.filter((r) => r.status !== 'running')
+  // `?view=` wins; a link to one run opens it in the list; otherwise the last view used.
+  const viewParam = params.get('view')
+  const view: View = viewParam === 'grid' || viewParam === 'list' ? viewParam : params.has('run') ? 'list' : loadView()
   const selectedId = params.get('run') ?? live[0]?.id ?? past[0]?.id
   const selected = list.find((r) => r.id === selectedId)
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? ''
 
-  const select = (id: string) => setParams({ run: id }, { replace: true })
+  const select = (id: string) => setParams({ run: id }, { replace: view === 'list' })
+  const switchView = (next: View) => {
+    saveView(next)
+    setParams({ view: next }, { replace: true })
+  }
 
   return (
     <div className="flex h-full min-h-0">
       <aside className="flex w-80 shrink-0 flex-col border-r border-line bg-canvas/80">
-        <div className="border-b border-line px-4 py-4">
-          <h1 className="heading text-lg text-fg">Agents</h1>
-          <p className="mt-0.5 text-xs text-fg-muted">
-            {live.length === 0 ? 'Nothing running.' : `${live.length} working now.`}
-          </p>
+        <div className="flex items-start gap-3 border-b border-line px-4 py-4">
+          <div className="min-w-0 flex-1">
+            <h1 className="heading text-lg text-fg">Agents</h1>
+            <p className="mt-0.5 text-xs text-fg-muted">
+              {live.length === 0 ? 'Nothing running.' : `${live.length} working now.`}
+            </p>
+          </div>
+          <Segmented
+            label="View"
+            value={view}
+            onChange={switchView}
+            options={[
+              { value: 'list', label: 'List', icon: PanelLeft },
+              { value: 'grid', label: 'Grid', icon: LayoutGrid },
+            ]}
+          />
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -63,11 +105,11 @@ export function AgentsPage() {
             <>
               {live.length > 0 && <ListHeading>Working now</ListHeading>}
               {live.map((r) => (
-                <RunListItem key={r.id} run={r} project={projectName(r.projectId)} active={r.id === selectedId} onSelect={select} />
+                <RunListItem key={r.id} run={r} project={projectName(r.projectId)} active={view === 'list' && r.id === selectedId} onSelect={select} />
               ))}
               {past.length > 0 && <ListHeading>Recent</ListHeading>}
               {past.map((r) => (
-                <RunListItem key={r.id} run={r} project={projectName(r.projectId)} active={r.id === selectedId} onSelect={select} />
+                <RunListItem key={r.id} run={r} project={projectName(r.projectId)} active={view === 'list' && r.id === selectedId} onSelect={select} />
               ))}
             </>
           )}
@@ -80,7 +122,22 @@ export function AgentsPage() {
       </aside>
 
       <section className="min-w-0 flex-1">
-        {selected ? (
+        {view === 'grid' ? (
+          live.length > 0 ? (
+            <AgentGrid>
+              {live.map((r) => (
+                <RunTile key={r.id} run={r} project={projectName(r.projectId)} onOpen={select} />
+              ))}
+            </AgentGrid>
+          ) : (
+            <div className="flex h-full items-center justify-center px-6">
+              <div className="flex flex-col items-center border border-line bg-canvas/80 px-10 py-8 text-center backdrop-blur-md">
+                <Activity size={26} strokeWidth={1.25} aria-hidden="true" className="text-fg-faint" />
+                <p className="mt-3 text-sm text-fg-muted">{runs.isPending ? 'Loading…' : 'Nothing running.'}</p>
+              </div>
+            </div>
+          )
+        ) : selected ? (
           <RunDetail key={selected.id} run={selected} project={projectName(selected.projectId)} />
         ) : (
           <div className="flex h-full flex-col items-center justify-center px-6 text-center">
@@ -129,6 +186,45 @@ export function RunListItem({
         <span className="ml-auto shrink-0">{formatAgo(run.startedAt)}</span>
       </span>
     </button>
+  )
+}
+
+/** One working agent in the grid: who it is, its live transcript, Stop. */
+function RunTile({ run, project, onOpen }: { run: Run; project: string; onOpen: (id: string) => void }) {
+  const events = useRunEvents(run.id)
+  const stop = useStopRun()
+  const toast = useToast()
+  return (
+    <article
+      aria-label={`${run.cardCode} ${run.cardTitle}`}
+      className="flex min-h-0 min-w-0 flex-col border border-line bg-canvas/80 backdrop-blur-md"
+    >
+      <header className="flex shrink-0 items-center gap-2 border-b border-line py-1.5 pr-1.5 pl-3">
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-mono text-[11px] text-fg-faint">
+            {run.cardCode} · {project} · {modelLabel(run.model)} · {formatAgo(run.startedAt)}
+          </p>
+          <h2 className="truncate text-sm text-fg">{run.cardTitle}</h2>
+        </div>
+        <IconButton variant="bare" size="sm" icon={Maximize2} label="Open in list" onClick={() => onOpen(run.id)} />
+        <IconButton
+          variant="bare"
+          size="sm"
+          icon={Square}
+          label="Stop"
+          disabled={stop.isPending}
+          onClick={() => stop.mutate(run.id, { onError: (e) => toast.error(errorMessage(e)) })}
+        />
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+        {events.isPending ? (
+          <Spinner label="Loading transcript…" />
+        ) : (
+          // Capped so one or two agents on a wide screen don't run lines edge to edge.
+          <Transcript items={(events.data ?? []).map((e) => e.item)} live className="mx-auto max-w-3xl" />
+        )}
+      </div>
+    </article>
   )
 }
 
