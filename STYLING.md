@@ -107,6 +107,7 @@ Components in `src/components/agent/` render what headless Claude Code runs prod
 | `AgentReport` | Summary, questions (options clickable via `onPickOption`), testing notes, follow-ups. |
 | `Conversation` | A card's thread (agent reports, your answers / review notes, app notes) with a composer for answering or requesting changes. Options fill the answer as `1. option`. |
 | `DiffView` | Everything an agent changed on a card: file list (A/M/D/R + counts), unified diff per file with old/new line numbers, commits. Big files start collapsed. Worktree diffs include uncommitted and untracked work. |
+| `AgentGrid` | Tiles (one per working agent) in a grid that fits the space it has: the column count giving each tile the most room wins, so wide screens (21:9) get more agents side by side. Tiles stay at least 420 × 260; past that the grid scrolls. `gridLayout()` is the pure calculation. |
 | `RunStatusBadge`, `UsageMeters` | Run state; subscription 5-hour / weekly usage bars (warn past 75%). |
 | `Markdown` | Agent-written markdown in the house style; no raw HTML. |
 

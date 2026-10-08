@@ -132,6 +132,48 @@ export const AgentsMessageMidRun: Story = {
 
 export const AgentsFailedRun: Story = { args: { path: '/agents?run=run-fail' } }
 
+/** The demo plus three more agents at work, replaying the same recording. */
+function seedBusy(b: MockBackend) {
+  seedDemo(b)
+  const steps = (completeJson as TranscriptItem[]).filter((i) => i.type !== 'finished')
+  for (const id of ['c2', 'c3', 'c7']) {
+    const run = b.startRun(b.cards.find((c) => c.id === id)!, 'initial')
+    steps.forEach((i) => b.appendEvent(run.id, i))
+  }
+}
+
+/** Every working agent at once; the toggle goes back to the list, a tile opens its run there. */
+export const AgentsGrid: Story = {
+  args: { path: '/agents?view=grid', seed: seedBusy },
+  play: async () => {
+    await waitFor(() => expect(page().getAllByRole('article')).toHaveLength(4))
+    const dash = page().getByRole('article', { name: 'FGT-3 Dash ability' })
+    await expect(await within(dash).findByText('Working…')).toBeInTheDocument()
+    await userEvent.click(page().getByRole('radio', { name: 'List' }))
+    await expect(await page().findByLabelText('Message the agent')).toBeInTheDocument()
+    await expect(page().queryByRole('article')).toBeNull()
+    await userEvent.click(page().getByRole('radio', { name: 'Grid' }))
+    const pause = await page().findByRole('article', { name: 'FGT-4 Pause menu' })
+    await userEvent.click(within(pause).getByRole('button', { name: 'Open in list' }))
+    await expect(await page().findByRole('heading', { name: 'Pause menu', level: 2 })).toBeInTheDocument()
+    await expect(page().getByRole('radio', { name: 'List' })).toBeChecked()
+  },
+}
+
+/** Grid view with nobody working. */
+export const AgentsGridEmpty: Story = {
+  args: {
+    path: '/agents?view=grid',
+    seed: (b) => {
+      seedDemo(b)
+      b.runs = b.runs.filter((r) => r.status !== 'running')
+    },
+  },
+  play: async () => {
+    await expect(await page().findByText('Nothing running.', { selector: 'section p' })).toBeInTheDocument()
+  },
+}
+
 export const Checkpoints: Story = {
   args: { path: '/projects/fighter/checkpoints' },
   play: async () => {
