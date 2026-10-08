@@ -201,7 +201,7 @@ export class MockBackend {
     },
     move_card: ({ id, status, index }: Args) => {
       const c = this.card(id)
-      const allowed = ['backlog>queued', 'queued>backlog', 'review>done', 'done>backlog', 'needs_input>backlog', 'review>backlog']
+      const allowed = ['backlog>queued', 'queued>backlog', 'done>backlog', 'needs_input>backlog', 'review>backlog']
       if (c.status !== status && !allowed.includes(`${c.status}>${status}`)) this.fail(`A card can't be moved there by hand.`)
       const column = this.cards
         .filter((x) => x.projectId === c.projectId && x.status === status && x.id !== c.id)
@@ -216,7 +216,7 @@ export class MockBackend {
       let skipped = 0
       for (const id of ids as string[]) {
         const c = this.card(id)
-        const ok = ['backlog>queued', 'queued>backlog', 'review>done', 'done>backlog', 'needs_input>backlog', 'review>backlog'].includes(
+        const ok = ['backlog>queued', 'queued>backlog', 'done>backlog', 'needs_input>backlog', 'review>backlog'].includes(
           `${c.status}>${status}`,
         )
         if (c.status === status) continue

@@ -25,7 +25,6 @@ export function canMoveManually(from: CardStatus, to: CardStatus): boolean {
   if (from === to) return true
   if (to === 'running') return false
   if ((from === 'backlog' && to === 'queued') || (from === 'queued' && to === 'backlog')) return true
-  if (from === 'review' && to === 'done') return true
   if (from === 'done' && to === 'backlog') return true
   if ((from === 'needs_input' || from === 'review') && to === 'backlog') return true
   return false

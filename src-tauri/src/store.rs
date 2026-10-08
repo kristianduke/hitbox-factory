@@ -490,6 +490,7 @@ pub fn update_card(db: &Connection, id: &str, p: CardPatch) -> AppResult<Card> {
 
 /// Which status changes a person may make by hand. The rest, into Running,
 /// out of Running to Needs input / Review, belong to the runner (milestone 2).
+/// Review to Done is approving, which merges: that's `runner::approve`.
 pub fn manual_move_allowed(from: CardStatus, to: CardStatus) -> bool {
     use CardStatus::*;
     if from == to {
@@ -498,8 +499,6 @@ pub fn manual_move_allowed(from: CardStatus, to: CardStatus) -> bool {
     match (from, to) {
         (_, Running) => false,
         (Backlog, Queued) | (Queued, Backlog) => true,
-        // Approving is a person's call.
-        (Review, Done) => true,
         // Re-opening finished work.
         (Done, Backlog) => true,
         // Shelving anything that isn't mid-run.

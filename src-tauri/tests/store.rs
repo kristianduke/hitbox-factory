@@ -107,6 +107,11 @@ fn moves_respect_rules_and_renumber() {
     // Nobody drags a card into Running, or skips straight to Done.
     assert!(matches!(move_card(&db, &a.id, CardStatus::Running, 0), Err(AppError::Invalid(_))));
     assert!(matches!(move_card(&db, &a.id, CardStatus::Done, 0), Err(AppError::Invalid(_))));
+
+    // Not even from Review: Done means merged, and only approving merges.
+    hitbox_factory_lib::run_store::set_card_status(&db, &a.id, CardStatus::Review).unwrap();
+    assert!(matches!(move_card(&db, &a.id, CardStatus::Done, 0), Err(AppError::Invalid(_))));
+    assert_eq!(move_cards(&db, &[a.id.clone()], CardStatus::Done).unwrap().skipped, 1);
 }
 
 #[test]
