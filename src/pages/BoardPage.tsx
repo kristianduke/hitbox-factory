@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Archive, HelpCircle, ListPlus, LoaderCircle, Lock, Paperclip, ScanEye, Sparkles, X } from 'lucide-react'
+import { Archive, CheckCheck, HelpCircle, ListPlus, LoaderCircle, Lock, Paperclip, ScanEye, Sparkles, X } from 'lucide-react'
 import { useParams, useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { useCards, useCheckpoints, useMoveCard, useMoveCards, useProject } from '../api/queries'
+import { useRunActions } from '../api/runs'
 import type { Card, CardStatus } from '../bindings'
 import { KanbanBoard } from '../components/kanban/KanbanBoard'
 import type { KanbanColumnData } from '../components/kanban/KanbanBoard'
 import { KanbanCard } from '../components/kanban/KanbanCard'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
+import { Dialog } from '../components/ui/Dialog'
 import { Skeleton } from '../components/ui/Loading'
 import { Select } from '../components/ui/Select'
 import { useToast } from '../components/ui/Toast'
@@ -36,9 +38,12 @@ export function BoardPage() {
   const checkpoints = useCheckpoints(projectId)
   const move = useMoveCard(projectId)
   const moveMany = useMoveCards(projectId)
+  const { approve } = useRunActions(projectId)
   const toast = useToast()
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [making, setMaking] = useState(false)
+  // A card dropped from Review onto Done: Done means merged, so ask first.
+  const [merging, setMerging] = useState<Card | null>(null)
 
   // Escape clears a selection (when no dialog is open to take the key first).
   useEffect(() => {
@@ -144,8 +149,15 @@ export function BoardPage() {
       <KanbanBoard
         columns={columns}
         className="min-h-0 flex-1 px-6 pb-6"
-        canMove={(_card, from, to) => canMoveManually(from as CardStatus, to as CardStatus)}
+        canMove={(_card, from, to) =>
+          (from === 'review' && to === 'done') || canMoveManually(from as CardStatus, to as CardStatus)
+        }
         onChange={(cols, m) => {
+          // Approving merges; until it's confirmed the card stays in Review.
+          if (m.fromColumnId === 'review' && m.toColumnId === 'done') {
+            setMerging(all.find((c) => c.id === m.itemId) ?? null)
+            return
+          }
           // The board's view of the filtered columns; fold it back into the full list.
           const placed = new Map<string, { status: CardStatus; position: number }>()
           for (const col of cols) col.items.forEach((c, i) => placed.set(c.id, { status: col.id as CardStatus, position: i }))
@@ -244,6 +256,44 @@ export function BoardPage() {
             toast.success(`${made.map((c) => c.code).join(', ')} created.`)
           }
         }}
+      />
+
+      <Dialog
+        open={merging !== null}
+        onClose={() => setMerging(null)}
+        title={`Merge ${merging?.code ?? 'card'}?`}
+        description={`Its branch merges into ${project.data!.baseBranch} and the card moves to Done.`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setMerging(null)}>
+              Not yet
+            </Button>
+            <Button
+              onClick={() => {
+                if (merging) setEditing({ kind: 'edit', id: merging.id })
+                setMerging(null)
+              }}
+            >
+              Review first
+            </Button>
+            <Button
+              variant="primary"
+              icon={CheckCheck}
+              loading={approve.isPending}
+              onClick={() => {
+                if (!merging) return
+                const card = merging
+                approve.mutate(card.id, {
+                  onSuccess: () => toast.success(`${card.code} approved and merged.`),
+                  onError: (e) => toast.error(`Couldn’t merge: ${errorMessage(e)}`),
+                  onSettled: () => setMerging(null),
+                })
+              }}
+            >
+              Approve & merge
+            </Button>
+          </>
+        }
       />
     </div>
   )

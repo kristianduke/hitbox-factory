@@ -272,6 +272,42 @@ export const CardMakerSplitCancelled: Story = {
   },
 }
 
+/** Drag a card from Review to Done (Space, →, Space): it asks before merging. */
+async function dropReviewOnDone() {
+  const card = (await page().findByText('Hello file')).closest('[role="button"]') as HTMLElement
+  card.focus()
+  await userEvent.keyboard(' ')
+  await userEvent.keyboard('{ArrowRight}')
+  await userEvent.keyboard(' ')
+  return page().findByRole('dialog', { name: 'Merge FGT-6?' })
+}
+
+/** Saying yes approves the card: merged, and in Done. */
+export const BoardDropOnDoneMerges: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const dialog = await dropReviewOnDone()
+    await expect(within(dialog).getByText(/merges into main/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve & merge' }))
+    await expect(await page().findByText('FGT-6 approved and merged.')).toBeInTheDocument()
+    const done = page().getByRole('region', { name: 'Done' })
+    await waitFor(() => expect(within(done).getByText('Hello file')).toBeInTheDocument())
+  },
+}
+
+/** Saying no leaves it in Review. */
+export const BoardDropOnDoneDeclined: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const dialog = await dropReviewOnDone()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Not yet' }))
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+    const review = page().getByRole('region', { name: 'Review' })
+    await expect(within(review).getByText('Hello file')).toBeInTheDocument()
+    await expect(within(page().getByRole('region', { name: 'Done' })).queryByText('Hello file')).toBeNull()
+  },
+}
+
 /** Review a card's changes: the summary in the editor, the full diff above it; Escape peels off just the diff. */
 export const CardChanges: Story = {
   args: { path: '/projects/fighter?card=c6' },
