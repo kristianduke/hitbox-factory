@@ -193,6 +193,38 @@ export function useDeleteCard(projectId: string) {
   })
 }
 
+/**
+ * The Card Maker: an agent writes a card from a short description (and maybe
+ * a split into several). Nothing is saved; `useCreateCards` saves the pick.
+ */
+export function useDraftCards(projectId: string) {
+  return useMutation({
+    mutationFn: ({ request, checkpointId, requestId }: { request: string; checkpointId: string | null; requestId: string }) =>
+      unwrap(commands.draftCards(projectId, checkpointId, request, requestId)),
+  })
+}
+
+export function useCancelCardDraft() {
+  return useMutation({ mutationFn: (requestId: string) => unwrap(commands.cancelCardDraft(requestId)) })
+}
+
+/** Several new cards, one after another so their numbers follow the given order. */
+export function useCreateCards(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (inputs: NewCard[]) => {
+      const created: Card[] = []
+      for (const input of inputs) created.push(await unwrap(commands.createCard(projectId, input)))
+      return created
+    },
+    // Settled, not success: a failure part-way still leaves some created.
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: keys.cards(projectId) })
+      qc.invalidateQueries({ queryKey: keys.summaries })
+    },
+  })
+}
+
 export function useAddAttachments(projectId: string) {
   const qc = useQueryClient()
   return useMutation({

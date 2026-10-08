@@ -176,6 +176,117 @@ everything still builds, and report again.\n\nConflicting files:\n{}",
     )
 }
 
+// ------------------------------------------------------------- card maker
+
+/// One card, in the Card Maker's answer. Mirrors `DraftCard`.
+const DRAFT_CARD_SCHEMA: &str = r#"{
+  "type": "object",
+  "properties": {
+    "title": { "type": "string", "description": "Short and specific, under 60 characters, in the style of the project's existing card titles." },
+    "kind": { "type": "string", "enum": ["feature", "system", "bug", "task", "research"] },
+    "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"], "description": "normal unless the request says otherwise." },
+    "prompt": { "type": "string", "description": "The task for the agent: the behaviour wanted, its scope, and where it lives in the codebase. Markdown." },
+    "details": { "type": "string", "description": "Supporting context: constraints, related systems, things to leave alone. Empty if there's nothing worth adding." },
+    "acceptance": { "type": "array", "items": { "type": "string" }, "description": "2 to 6 checks a person can make to call the work done." },
+    "tags": { "type": "array", "items": { "type": "string" }, "description": "0 to 3 short labels. Reuse the project's existing tags where they fit." }
+  },
+  "required": ["title", "kind", "priority", "prompt", "details", "acceptance", "tags"]
+}"#;
+
+/// The `--json-schema` for the Card Maker's answer. Mirrors `CardDrafts`.
+pub fn draft_schema() -> String {
+    format!(
+        r#"{{
+  "type": "object",
+  "properties": {{
+    "card": {DRAFT_CARD_SCHEMA},
+    "split": {{ "type": "array", "items": {DRAFT_CARD_SCHEMA}, "description": "Only when the request is really several separate pieces of work: 2 or more cards that cover it, in the order to do them. Otherwise empty." }},
+    "splitReason": {{ "type": "string", "description": "When split: one sentence on why it's better as several cards." }}
+  }},
+  "required": ["card", "split"]
+}}"#
+    )
+}
+
+/// Appended to Claude Code's system prompt when writing cards.
+pub fn card_maker_rules() -> String {
+    "You write cards for Hitbox Factory, an app that hands each card to a coding agent working alone on its own \
+git branch, then has a person test and merge the result. A person describes what they want in a sentence or two; \
+you turn it into a card the agent can work from without asking.
+
+How to work:
+- You can read the repository (Read, Glob, Grep) to ground the card: name the files, systems and conventions involved. \
+Keep it brief, a handful of lookups. Don't change anything.
+- Stay true to the request. Don't add features the person didn't ask for; note open decisions in the prompt instead \
+of making them up.
+- A good card is one coherent piece of work an agent can finish in one session and a person can test in one pass.
+- Suggest a split only when the request clearly holds separate pieces that are each worth building and reviewing on \
+their own, or is too big for one session. Most requests are one card: leave `split` empty. A split is 2 to 5 cards, \
+in the order to build them, that together cover the request; each must make sense alone.
+- Plain, concrete language. No em dashes.
+
+Answer with the structured output only."
+        .to_string()
+}
+
+/// What the Card Maker is asked: the request, with enough of the project
+/// around it to write a card that fits.
+pub fn draft_prompt(project: &Project, cards: &[Card], checkpoint: Option<&Checkpoint>, request: &str) -> String {
+    let mut p = String::new();
+
+    if !project.brief.trim().is_empty() {
+        p.push_str("# Project\n\n");
+        p.push_str(project.brief.trim());
+        p.push_str("\n\n");
+    }
+
+    if let Some(cp) = checkpoint {
+        p.push_str(&format!("# Checkpoint\n\nThe card goes in checkpoint \"{}\"", cp.name));
+        if !cp.description.trim().is_empty() {
+            p.push_str(&format!(": {}", cp.description.trim()));
+        }
+        p.push_str("\n\n");
+    }
+
+    if !cards.is_empty() {
+        // The newest are the most relevant, and the list shouldn't swamp the request.
+        let mut recent: Vec<&Card> = cards.iter().collect();
+        recent.sort_by(|a, b| b.number.cmp(&a.number));
+        p.push_str("# Existing cards\n\nFor context and title style. Don't repeat work these already cover.\n\n");
+        for c in recent.iter().take(40) {
+            p.push_str(&format!("- {} {} ({})\n", c.code, c.title, status_word(c.status)));
+        }
+        if recent.len() > 40 {
+            p.push_str(&format!("- and {} older\n", recent.len() - 40));
+        }
+        p.push('\n');
+
+        let mut tags: Vec<&str> = cards.iter().flat_map(|c| c.tags.iter().map(|t| t.label.as_str())).collect();
+        tags.sort_unstable();
+        tags.dedup();
+        if !tags.is_empty() {
+            p.push_str(&format!("Tags in use: {}\n\n", tags.join(", ")));
+        }
+    }
+
+    p.push_str("# Request\n\n");
+    p.push_str(request.trim());
+    p.push_str("\n\nWrite the card.");
+    p
+}
+
+fn status_word(status: crate::models::CardStatus) -> &'static str {
+    use crate::models::CardStatus::*;
+    match status {
+        Backlog => "backlog",
+        Queued => "queued",
+        Running => "in progress",
+        NeedsInput => "in progress",
+        Review => "in review",
+        Done => "done",
+    }
+}
+
 fn kind_label(card: &Card) -> &'static str {
     use crate::models::CardKind::*;
     match card.kind {

@@ -1,5 +1,6 @@
 mod commands;
 // Public for the integration tests in `tests/`.
+pub mod card_maker;
 pub mod db;
 pub mod diff;
 pub mod error;
@@ -45,6 +46,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::update_card,
         commands::move_card,
         commands::delete_card,
+        commands::draft_cards,
+        commands::cancel_card_draft,
         commands::add_attachments,
         commands::delete_attachment,
         commands::start_card,

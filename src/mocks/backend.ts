@@ -11,6 +11,8 @@ import type {
   AgentReport,
   Card,
   CardDiff,
+  CardDrafts,
+  DraftCard,
   UsageRecord,
   CardStatus,
   Checkpoint,
@@ -57,6 +59,8 @@ export class MockBackend {
   updates = false
   /** Folders that are git repositories; any path containing "nogit" isn't, until initialised. */
   initialised = new Set<string>()
+  /** How long the Card Maker takes to answer, in ms. */
+  draftDelay = 600
   private seq = 0
 
   constructor(seed: (b: MockBackend) => void = seedDemo) {
@@ -78,6 +82,8 @@ export class MockBackend {
     // A copy, as real IPC delivers: handing out our own arrays would let the
     // query cache share state with the backend and miss later changes.
     const result = fn(args)
+    // Slow commands answer later, as a promise.
+    if (result instanceof Promise) return result.then((r) => (r === undefined ? null : structuredClone(r)))
     return result === undefined ? null : structuredClone(result)
   }
 
@@ -175,6 +181,19 @@ export class MockBackend {
       this.cards.push(card)
       return card
     },
+    // The Card Maker: "x and y" (or "x; y") is offered as a split, anything else is one card.
+    draft_cards: ({ request }: Args) => {
+      const text = String(request).trim()
+      if (!text) this.fail('Describe the card first.')
+      const parts = text.split(/\s+and\s+|;\s*/i).map((p) => p.trim()).filter(Boolean)
+      const drafts: CardDrafts = {
+        card: draftCard(text),
+        split: parts.length > 1 ? parts.map(draftCard) : [],
+        splitReason: parts.length > 1 ? 'Each part can be built and tested on its own.' : null,
+      }
+      return new Promise((resolve) => setTimeout(() => resolve(drafts), this.draftDelay))
+    },
+    cancel_card_draft: () => null,
     update_card: ({ id, patch }: Args) => {
       const c = this.card(id)
       Object.assign(c, stripUndefined(patch as object), { updatedAt: Date.now() })
@@ -302,6 +321,19 @@ export class MockBackend {
     const entry: ThreadEntry = { id: this.id('thread'), cardId, runId: null, kind, body, report, createdAt: Date.now() - ago * MIN }
     this.thread.push(entry)
     return entry
+  }
+}
+
+function draftCard(request: string): DraftCard {
+  const title = request.charAt(0).toUpperCase() + request.slice(1).replace(/[.\s]+$/, '')
+  return {
+    title: title.length > 60 ? `${title.slice(0, 57)}…` : title,
+    kind: 'feature',
+    priority: 'normal',
+    prompt: `${title}.\n\nFollow the existing input and UI conventions in Assets/Scripts.`,
+    details: '',
+    acceptance: ['Works in Play mode', 'No new console errors'],
+    tags: [],
   }
 }
 

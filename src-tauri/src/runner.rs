@@ -115,29 +115,12 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
         }
     };
 
-    let api_key = match project.billing {
-        Billing::ApiKey => Some(crate::secrets::KeyStore::app().get()?.ok_or_else(|| {
-            AppError::Invalid("This project bills an API key, but none is set. Add one in Settings.".into())
-        })?),
-        Billing::Subscription => None,
-    };
+    let api_key = api_key_for(&project)?;
 
     // The project budget is a ceiling across all its runs: refuse at it, and
     // cap this run at what's left: the CLI only checks between turns, so a
     // per-run cap is what keeps one run from blowing through it.
-    let remaining = match project.budget_usd {
-        Some(budget) => {
-            let spent = run_store::project_spend(&*state.db()?, &project.id)?;
-            if spent >= budget {
-                return Err(AppError::Invalid(format!(
-                    "{} has used its ${budget:.2} budget (${spent:.2} spent). Raise it in the project's settings to keep going.",
-                    project.name
-                )));
-            }
-            Some(budget - spent)
-        }
-        None => None,
-    };
+    let remaining = budget_remaining(&state, &project)?;
     let run_cap = match (card.budget_usd, remaining) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
@@ -190,16 +173,7 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
             cmd.args(["--permission-mode", "bypassPermissions"]);
         }
     }
-    match &api_key {
-        // API-key billing: the key from the credential store, for this process only.
-        Some(key) => {
-            cmd.env("ANTHROPIC_API_KEY", key);
-        }
-        // Subscription billing: the CLI's own login, never a stray key from the environment.
-        None => {
-            cmd.env_remove("ANTHROPIC_API_KEY");
-        }
-    }
+    set_billing_env(&mut cmd, api_key.as_deref());
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
@@ -460,6 +434,44 @@ fn push_after_merge(app: &AppHandle, project: &Project, card_id: &str) {
     });
 }
 
+// ------------------------------------------------- shared with card_maker
+
+/// The API key to run with, for projects that bill one.
+pub(crate) fn api_key_for(project: &Project) -> AppResult<Option<String>> {
+    match project.billing {
+        Billing::ApiKey => Ok(Some(crate::secrets::KeyStore::app().get()?.ok_or_else(|| {
+            AppError::Invalid("This project bills an API key, but none is set. Add one in Settings.".into())
+        })?)),
+        Billing::Subscription => Ok(None),
+    }
+}
+
+pub(crate) fn set_billing_env(cmd: &mut Command, api_key: Option<&str>) {
+    match api_key {
+        // API-key billing: the key from the credential store, for this process only.
+        Some(key) => {
+            cmd.env("ANTHROPIC_API_KEY", key);
+        }
+        // Subscription billing: the CLI's own login, never a stray key from the environment.
+        None => {
+            cmd.env_remove("ANTHROPIC_API_KEY");
+        }
+    }
+}
+
+/// What's left of the project's budget (None: no budget). Refuses once it's spent.
+pub(crate) fn budget_remaining(state: &AppState, project: &Project) -> AppResult<Option<f64>> {
+    let Some(budget) = project.budget_usd else { return Ok(None) };
+    let spent = run_store::project_spend(&*state.db()?, &project.id)?;
+    if spent >= budget {
+        return Err(AppError::Invalid(format!(
+            "{} has used its ${budget:.2} budget (${spent:.2} spent). Raise it in the project's settings to keep going.",
+            project.name
+        )));
+    }
+    Ok(Some(budget - spent))
+}
+
 // ---------------------------------------------------------------- internals
 
 fn on_item(app: &AppHandle, run: &Run, item: &TranscriptItem) {
@@ -636,7 +648,7 @@ fn finished_usage(finished: &Option<TranscriptItem>) -> Option<RunUsage> {
     }
 }
 
-fn failure_reason(outcome: &str, errors: &[String]) -> String {
+pub(crate) fn failure_reason(outcome: &str, errors: &[String]) -> String {
     let what = match outcome {
         "error_max_budget_usd" => "it reached the card's budget".to_string(),
         "error_max_turns" => "it reached the turn limit".to_string(),
@@ -671,7 +683,7 @@ pub fn card_changed(app: &AppHandle, project_id: &str, card_id: &str) {
     let _ = CardChanged { project_id: project_id.to_string(), card_id: card_id.to_string() }.emit(app);
 }
 
-fn write_user_message(stdin: &mut ChildStdin, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_user_message(stdin: &mut ChildStdin, text: &str) -> std::io::Result<()> {
     let msg = serde_json::json!({ "type": "user", "message": { "role": "user", "content": text } });
     writeln!(stdin, "{msg}")?;
     stdin.flush()
@@ -679,7 +691,7 @@ fn write_user_message(stdin: &mut ChildStdin, text: &str) -> std::io::Result<()>
 
 /// Kill a process and everything it started: the shell commands an agent
 /// runs are its children, and must not outlive it.
-fn kill_tree(pid: u32) -> AppResult<()> {
+pub(crate) fn kill_tree(pid: u32) -> AppResult<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -708,7 +720,7 @@ fn kill_tree(pid: u32) -> AppResult<()> {
 /// however it ends. Without it, an app crash would leave agents running
 /// (and spending) with nobody watching. Child processes join automatically.
 #[cfg(windows)]
-fn agent_job() -> Option<&'static win32job::Job> {
+pub(crate) fn agent_job() -> Option<&'static win32job::Job> {
     static JOB: std::sync::OnceLock<Option<win32job::Job>> = std::sync::OnceLock::new();
     JOB.get_or_init(|| {
         let mut info = win32job::ExtendedLimitInfo::new();

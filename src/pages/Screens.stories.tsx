@@ -225,6 +225,53 @@ export const BoardQueueSelected: Story = {
   },
 }
 
+/** Card Maker, one card: describe it, the agent writes it, and the new card opens to read. */
+export const CardMakerOneCard: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'Card Maker' }))
+    const maker = await page().findByRole('dialog', { name: 'Card Maker' })
+    await userEvent.type(within(maker).getByLabelText('What should the card do?'), 'pause the game on Escape')
+    await userEvent.click(within(maker).getByRole('button', { name: 'Write card' }))
+    await expect(await page().findByText('FGT-9 created.')).toBeInTheDocument()
+    const editor = await page().findByRole('dialog', { name: /Pause the game on Escape/ })
+    await expect(within(editor).getByText('Works in Play mode')).toBeInTheDocument()
+  },
+}
+
+/** Card Maker, split: two pieces of work come back as a choice; splitting makes both cards. */
+export const CardMakerSplit: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'Card Maker' }))
+    const maker = await page().findByRole('dialog', { name: 'Card Maker' })
+    await userEvent.type(within(maker).getByLabelText('What should the card do?'), 'a pause menu and a settings screen')
+    await userEvent.click(within(maker).getByRole('button', { name: 'Write card' }))
+    await expect(await within(maker).findByText('Each part can be built and tested on its own.')).toBeInTheDocument()
+    await expect(within(maker).getByRole('button', { name: 'One card' })).toBeInTheDocument()
+    await userEvent.click(within(maker).getByRole('button', { name: 'Split into 2' }))
+    await expect(await page().findByText('FGT-9, FGT-10 created.')).toBeInTheDocument()
+    const backlog = page().getByRole('region', { name: 'Backlog' })
+    await waitFor(() => expect(within(backlog).getByText('A settings screen')).toBeInTheDocument())
+    await expect(within(backlog).getByText('A pause menu')).toBeInTheDocument()
+  },
+}
+
+/** Card Maker, split offered but declined: Cancel makes nothing. */
+export const CardMakerSplitCancelled: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'Card Maker' }))
+    const maker = await page().findByRole('dialog', { name: 'Card Maker' })
+    await userEvent.type(within(maker).getByLabelText('What should the card do?'), 'combos; a training mode')
+    await userEvent.click(within(maker).getByRole('button', { name: 'Write card' }))
+    await within(maker).findByRole('button', { name: 'Split into 2' })
+    await userEvent.click(within(maker).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(page().queryByRole('dialog', { name: 'Card Maker' })).toBeNull())
+    await expect(page().queryByText('Combos')).toBeNull()
+  },
+}
+
 /** Review a card's changes: the summary in the editor, the full diff above it; Escape peels off just the diff. */
 export const CardChanges: Story = {
   args: { path: '/projects/fighter?card=c6' },

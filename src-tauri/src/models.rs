@@ -294,6 +294,30 @@ pub struct CardPatch {
     pub budget_usd: Option<Option<f64>>,
 }
 
+/// A card the Card Maker wrote from a person's request; not saved yet.
+#[derive(Serialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftCard {
+    pub title: String,
+    pub kind: CardKind,
+    pub priority: CardPriority,
+    pub prompt: String,
+    pub details: String,
+    pub acceptance: Vec<String>,
+    pub tags: Vec<String>,
+}
+
+/// What the Card Maker came back with: the request as one card, and, when it
+/// thinks the request is really several pieces of work, those pieces.
+#[derive(Serialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CardDrafts {
+    pub card: DraftCard,
+    /// Two or more cards, in the order to do them; empty when one card fits.
+    pub split: Vec<DraftCard>,
+    pub split_reason: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Type, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentKind {

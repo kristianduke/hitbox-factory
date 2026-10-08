@@ -28,6 +28,13 @@ export const commands = {
 	moveCard: (id: string, status: CardStatus, index: number) => typedError<Card[], ErrorPayload>(__TAURI_INVOKE("move_card", { id, status, index })),
 	deleteCard: (id: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("delete_card", { id })),
 	/**
+	 *  The Card Maker: write a card (or a split into several) from a short
+	 *  description. Nothing is saved; the UI creates the cards the person picks.
+	 *  `request_id` is the UI's own, for `cancel_card_draft`.
+	 */
+	draftCards: (projectId: string, checkpointId: string | null, request: string, requestId: string) => typedError<CardDrafts, ErrorPayload>(__TAURI_INVOKE("draft_cards", { projectId, checkpointId, request, requestId })),
+	cancelCardDraft: (requestId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_card_draft", { requestId })),
+	/**
 	 *  Copy files into the card's attachment folder. Ours are copies on purpose:
 	 *  the agent gets a stable path, and the user can move or delete the original.
 	 */
@@ -218,6 +225,17 @@ export type CardDiff = {
 	uncommitted: boolean,
 };
 
+/**
+ *  What the Card Maker came back with: the request as one card, and, when it
+ *  thinks the request is really several pieces of work, those pieces.
+ */
+export type CardDrafts = {
+	card: DraftCard,
+	/**  Two or more cards, in the order to do them; empty when one card fits. */
+	split: DraftCard[],
+	splitReason: string | null,
+};
+
 export type CardKind = "feature" | "system" | "bug" | "task" | "research";
 
 export type CardPatch = CardPatch_Serialize | CardPatch_Deserialize;
@@ -325,6 +343,17 @@ export type DiffSource =
 "merged" | 
 /**  Nothing to show: never started, or merged before diffs were recorded. */
 "none";
+
+/**  A card the Card Maker wrote from a person's request; not saved yet. */
+export type DraftCard = {
+	title: string,
+	kind: CardKind,
+	priority: CardPriority,
+	prompt: string,
+	details: string,
+	acceptance: string[],
+	tags: string[],
+};
 
 export type ErrorKind = "not_found" | "invalid" | "not_a_repo" | "internal";
 
