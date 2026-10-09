@@ -3,10 +3,13 @@
 //
 //   npm run release -- --notes "What's new"
 //   npm run release -- --notes-file notes.md
-//   options: --no-upload (build and write the feed locally only)
+//   options: --bump patch|minor|major (set the version one step above what the feed has)
+//            --no-upload (build and write the feed locally only)
 //            --skip-build (upload the installer already built for this version, after a failed upload)
 //
-// The version is tauri.conf.json's `version`: bump it first (it must be newer than what the feed has).
+// The version is tauri.conf.json's `version`. It must be newer than what the feed has: bump it by hand, or pass
+// --bump. --bump goes from the feed's version, and does nothing when the local one is already ahead, so a rerun
+// after a failed upload releases the same version again rather than skipping one.
 //
 // Settings (environment or .env.local):
 //   B2_BUCKET            the bucket. The feed folder is <bucket>/stable (HF_UPDATE_FOLDER to change it), on
@@ -54,9 +57,12 @@ const setting = (name) => (process.env[name] ?? local[name] ?? '').trim()
 const notes = opt('--notes-file') ? readFileSync(opt('--notes-file'), 'utf8').trim() : (opt('--notes') ?? '').trim()
 const upload = !args.includes('--no-upload')
 const skipBuild = args.includes('--skip-build')
+const bump = opt('--bump')
+if (bump && !['patch', 'minor', 'major'].includes(bump)) fail(`--bump takes patch, minor or major; got ${bump}.`)
 
 const conf = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'))
-const { version, productName } = conf
+const { productName } = conf
+let { version } = conf
 if (version.includes('-')) fail(`Releases need a plain version (like 0.2.0) in tauri.conf.json; it's ${version}.`)
 
 const readKey = { id: setting('HF_UPDATE_KEY_ID'), key: setting('HF_UPDATE_APP_KEY') }
@@ -135,12 +141,36 @@ const newer = (a, b) => {
   for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
   return false
 }
+const bumped = (v, part) => {
+  const [ma, mi, pa] = v.split('-')[0].split('.').map(Number)
+  return part === 'major' ? `${ma + 1}.0.0` : part === 'minor' ? `${ma}.${mi + 1}.0` : `${ma}.${mi}.${pa + 1}`
+}
+/** Write `next` into tauri.conf.json and Cargo.toml (Cargo.lock follows on the build), keeping their formatting. */
+const setVersion = (next) => {
+  const edit = (file, pattern, line) => {
+    const text = readFileSync(file, 'utf8')
+    if (!pattern.test(text)) fail(`Couldn't find the version in ${file}.`)
+    writeFileSync(file, text.replace(pattern, line))
+  }
+  edit('src-tauri/tauri.conf.json', /"version": "[^"]*"/, `"version": "${next}"`)
+  // At the start of a line: the [package] version, not a dependency's.
+  edit('src-tauri/Cargo.toml', /^version = "[^"]*"/m, `version = "${next}"`)
+  console.log(`Bumped ${version} to ${next}.`)
+  version = next
+}
 const current = await fetchFeedFile('latest.json', readToken)
 if (current?.ok) {
   const out = (await current.json()).version
-  if (out && !newer(version, out)) fail(`The feed already has ${out}; bump the version in tauri.conf.json above it.`)
+  if (out && !newer(version, out)) {
+    if (!bump) fail(`The feed already has ${out}; bump the version in tauri.conf.json above it, or pass --bump.`)
+    // Left uncommitted by --no-upload (the commit needs an upload), a bump would block Factory's merges.
+    if (!upload) fail('--bump needs an upload: without one the bumped files stay uncommitted.')
+    setVersion(bumped(out, bump))
+  }
   console.log(`Feed has ${out}; releasing ${version}.`)
 } else if (current && current.status !== 404) {
+  // Not knowing what's out, a bump could skip a version or repeat one.
+  if (bump) fail(`Couldn't read the current feed (${current.status}), so there's nothing to bump from.`)
   console.warn(`! Couldn't read the current feed (${current.status}); carrying on.`)
 }
 
