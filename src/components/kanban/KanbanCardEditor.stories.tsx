@@ -114,13 +114,30 @@ export const SuggestsTags: Story = {
   play: async ({ args }) => {
     const dialog = await page().findByRole('dialog', { name: /Save system/ })
     const tags = within(dialog).getByLabelText('Tags')
-    const offered = () => [...document.getElementById(tags.getAttribute('list')!)!.querySelectorAll('option')].map((o) => o.value)
+    const offered = () => page().queryAllByRole('option').map((o) => o.textContent)
+    await userEvent.click(tags)
     await expect(offered()).toEqual(['Input', 'Player'])
     await userEvent.type(tags, 'input{Enter}')
     await expect(within(dialog).getByRole('button', { name: 'Remove Input' })).toBeInTheDocument()
+    await userEvent.click(tags)
     await expect(offered()).toEqual(['Player'])
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
     await expect(args.onSave).toHaveBeenCalledWith(expect.objectContaining({ tags: [{ label: 'Input', tone: 'accent' }] }))
+  },
+}
+
+/** Escape closes the suggestion list and leaves the editor open. */
+export const EscapeClosesTheListOnly: Story = {
+  args: { tagSuggestions: [{ label: 'Input', tone: 'accent' }, { label: 'Player' }] },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Save system/ })
+    const tags = within(dialog).getByLabelText('Tags')
+    await userEvent.click(tags)
+    await expect(await page().findByRole('listbox')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await expect(page().queryByRole('listbox')).toBeNull()
+    await expect(tags).toHaveAttribute('aria-expanded', 'false')
+    await expect(page().getByRole('dialog', { name: /Save system/ })).toBeInTheDocument()
   },
 }
 
