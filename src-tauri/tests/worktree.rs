@@ -132,3 +132,49 @@ fn unborn_base_branch_is_explained() {
     assert!(err.to_string().contains("no commits"), "{err}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// What an approval that merged but couldn't delete every file leaves
+/// behind: the folder, with git's record of it gone.
+fn forget_worktree(repo: &Path, code: &str) {
+    std::fs::remove_dir_all(repo.join(".git").join("worktrees").join(code)).unwrap();
+}
+
+#[test]
+fn removes_a_folder_git_has_let_go_of() {
+    let r = Repo::new();
+    let wt = r.worktree("fgt-5");
+    let branch = git::card_branch("FGT-5", "e");
+    git::ensure_worktree(&r.repo, &wt, &branch, "main").unwrap();
+    assert!(git::is_worktree(&r.repo, &wt));
+
+    forget_worktree(&r.repo, "fgt-5");
+    assert!(!git::is_worktree(&r.repo, &wt));
+    assert!(wt.exists());
+
+    git::remove_worktree(&r.repo, &wt, &branch).unwrap();
+    assert!(!wt.exists(), "folder deleted by hand");
+    assert!(sh(&r.repo, &["branch", "--list", &branch]).is_empty(), "unworked branch deleted");
+}
+
+#[test]
+fn finds_the_merge_of_an_already_merged_branch() {
+    let r = Repo::new();
+    let wt = r.worktree("fgt-6");
+    let branch = git::card_branch("FGT-6", "f");
+    git::ensure_worktree(&r.repo, &wt, &branch, "main").unwrap();
+    // No work yet: nothing merged it.
+    assert_eq!(git::merge_commit_for(&r.repo, "main", &branch).unwrap(), None);
+
+    std::fs::write(wt.join("C.cs"), "c\n").unwrap();
+    git::commit_leftovers(&wt, "work").unwrap();
+    assert!(matches!(git::merge_into_base(&r.repo, "main", &branch, "Merge FGT-6").unwrap(), MergeOutcome::Merged));
+    let merge = git::rev_parse(&r.repo, "HEAD").unwrap();
+    // Later work on main doesn't hide it.
+    std::fs::write(r.repo.join("D.cs"), "d\n").unwrap();
+    sh(&r.repo, &["add", "-A"]);
+    sh(&r.repo, &["commit", "-m", "later"]);
+
+    assert!(matches!(git::merge_into_base(&r.repo, "main", &branch, "Merge FGT-6").unwrap(), MergeOutcome::NothingToMerge));
+    assert_eq!(git::merge_commit_for(&r.repo, "main", &branch).unwrap(), Some(merge));
+    assert_eq!(git::merge_commit_for(&r.repo, "main", "factory/gone-1").unwrap(), None, "no such branch");
+}

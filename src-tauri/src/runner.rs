@@ -40,6 +40,9 @@ struct Proc {
     /// Taken (and so closed) at the run's first result.
     stdin: Option<ChildStdin>,
     stop_requested: bool,
+    /// Everything the agent started. Dropped (so all of it ends) when the
+    /// run is finalised, or straight away on Stop.
+    job: Option<RunJob>,
 }
 
 impl Runner {
@@ -218,13 +221,10 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
         }
     };
 
-    // Into the app's job object: if the app exits (closed, crashed, killed)
+    // Into the run's own job object: when the run ends, or the app does,
     // Windows ends this agent and everything it started.
-    #[cfg(windows)]
-    if let Some(job) = agent_job() {
-        use std::os::windows::io::AsRawHandle;
-        let _ = job.assign_process(child.as_raw_handle() as isize);
-    }
+    let job = RunJob::new();
+    job.assign(&child);
 
     let mut stdin = child.stdin.take();
     let stdout = child.stdout.take().expect("stdout is piped");
@@ -242,7 +242,14 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
 
     state.runner.procs.lock().map_err(poisoned)?.insert(
         run.id.clone(),
-        Proc { pid: child.id(), card_id: card.id.clone(), project_id: project.id.clone(), stdin, stop_requested: false },
+        Proc {
+            pid: child.id(),
+            card_id: card.id.clone(),
+            project_id: project.id.clone(),
+            stdin,
+            stop_requested: false,
+            job: Some(job),
+        },
     );
 
     // stderr: keep the tail, for explaining a crash.
@@ -318,14 +325,17 @@ pub fn send_message(app: &AppHandle, run_id: &str, text: &str) -> AppResult<()> 
 /// Stop a run: kill its whole process tree. The reader thread finalises it.
 pub fn stop(app: &AppHandle, run_id: &str) -> AppResult<()> {
     let state = app.state::<AppState>();
-    let pid = {
+    let (pid, job) = {
         let mut procs = state.runner.procs.lock().map_err(poisoned)?;
         let proc = procs.get_mut(run_id).ok_or_else(|| AppError::Invalid("That run isn't running.".into()))?;
         proc.stop_requested = true;
         proc.stdin = None;
-        proc.pid
+        (proc.pid, proc.job.take())
     };
-    kill_tree(pid)
+    let killed = kill_tree(pid);
+    // Then whatever outlived its parent, which the tree kill can't see.
+    drop(job);
+    killed
 }
 
 /// Stop whatever is running on a card (before deleting it, say).
@@ -360,32 +370,17 @@ pub fn approve(app: &AppHandle, card_id: &str) -> AppResult<()> {
     };
     let worktree = PathBuf::from(worktree);
 
-    if worktree.exists() {
+    // A folder git no longer knows (left by an approval that merged but
+    // couldn't delete it) has nothing to commit.
+    if git::is_worktree(repo, &worktree) {
         git::commit_leftovers(&worktree, &format!("{}: changes left uncommitted at approval", card.code))?;
     }
     let message = format!("Merge {}: {}", card.code, card.title);
     match git::merge_into_base(repo, &project.base_branch, &branch, &message)? {
         outcome @ (git::MergeOutcome::Merged | git::MergeOutcome::NothingToMerge) => {
-            // Remember the merge commit: the branch is about to go, and this is
-            // how the card's changes stay viewable afterwards.
-            let merged = matches!(outcome, git::MergeOutcome::Merged).then(|| git::rev_parse(repo, "HEAD").ok()).flatten();
             // A dev server running from the worktree would hold its files open.
             crate::profile_runner::stop_card(app, card_id);
-            remove_worktree_retrying(repo, &worktree, &branch)?;
-            let db = state.db()?;
-            crate::profile_store::forget_setups(&db, card_id)?;
-            run_store::set_merged_commit(&db, card_id, merged.as_deref())?;
-            run_store::set_card_work(&db, card_id, None, None, None)?;
-            run_store::set_card_status(&db, card_id, CardStatus::Done)?;
-            run_store::add_thread(
-                &db,
-                card_id,
-                None,
-                ThreadKind::System,
-                &format!("Approved and merged into `{}`.", project.base_branch),
-                None,
-            )?;
-            drop(db);
+            let merged = finish_approval(&state.db, repo, &project, card_id, &branch, &worktree, &outcome)?;
             card_changed(app, &project.id, card_id);
             // Done can complete a checkpoint, and open the gate after it.
             crate::scheduler::kick();
@@ -418,6 +413,52 @@ pub fn approve(app: &AppHandle, card_id: &str) -> AppResult<()> {
             Ok(())
         }
     }
+}
+
+/// The merge is in: record it, take the card's worktree down and mark it
+/// Done. From here nothing fails the approval: a worktree folder that can't
+/// be deleted is noted on the card and left behind. Returns the merge commit.
+pub fn finish_approval(
+    db: &Mutex<rusqlite::Connection>,
+    repo: &Path,
+    project: &Project,
+    card_id: &str,
+    branch: &str,
+    worktree: &Path,
+    outcome: &git::MergeOutcome,
+) -> AppResult<Option<String>> {
+    // Remember the merge commit: the branch is about to go, and this is how
+    // the card's changes stay viewable afterwards. Nothing to merge can mean
+    // an earlier approval merged it already; find that merge.
+    let merged = match outcome {
+        git::MergeOutcome::Merged => git::rev_parse(repo, "HEAD").ok(),
+        _ => git::merge_commit_for(repo, &project.base_branch, branch).ok().flatten(),
+    };
+    let removed = remove_worktree_retrying(repo, worktree, branch);
+    let db = db.lock().map_err(poisoned)?;
+    crate::profile_store::forget_setups(&db, card_id)?;
+    run_store::set_merged_commit(&db, card_id, merged.as_deref())?;
+    run_store::set_card_work(&db, card_id, None, None, None)?;
+    run_store::set_card_status(&db, card_id, CardStatus::Done)?;
+    run_store::add_thread(
+        &db,
+        card_id,
+        None,
+        ThreadKind::System,
+        &format!("Approved and merged into `{}`.", project.base_branch),
+        None,
+    )?;
+    if let Err(e) = removed {
+        run_store::add_thread(
+            &db,
+            card_id,
+            None,
+            ThreadKind::System,
+            &format!("Couldn't delete the worktree folder `{}`: {e}", worktree.display()),
+            None,
+        )?;
+    }
+    Ok(merged)
 }
 
 /// Remove a card's worktree, giving a just-stopped run profile a moment to let
@@ -543,6 +584,8 @@ fn close_stdin(app: &AppHandle, run_id: &str) {
 /// The run is over: decide what it means for the card.
 fn finalize(app: &AppHandle, run: &Run, finished: Option<TranscriptItem>, exit: Option<i32>, stderr: &str, seq: &mut i32) {
     let state = app.state::<AppState>();
+    // Removing the process drops its job: anything the agent left running
+    // (a dev server, a watcher) ends here.
     let stop_requested = state
         .runner
         .procs
@@ -733,10 +776,61 @@ pub(crate) fn kill_tree(pid: u32) -> AppResult<()> {
     Ok(())
 }
 
-/// One job object for every agent (and run profile) this app starts, set to
-/// kill its members when its last handle closes, which happens when the app's
-/// process ends, however it ends. Without it, an app crash would leave agents
-/// running (and spending) with nobody watching. Child processes join automatically.
+/// A kill-on-close job object for one run (an agent run, or a profile run and
+/// all its steps). Dropping it ends everything still in it, including what was
+/// started in the background and outlived its parent, so nothing a run starts
+/// outlives the run.
+///
+/// Not nested in the app-wide job: its only handle lives in this process, so
+/// when the app ends, however it ends, Windows closes it and the run dies with
+/// it, as with the app-wide job. A no-op elsewhere, where `kill_tree` reaches
+/// the process group.
+pub struct RunJob {
+    #[cfg(windows)]
+    job: Option<win32job::Job>,
+}
+
+impl RunJob {
+    pub fn new() -> Self {
+        #[cfg(windows)]
+        {
+            let mut info = win32job::ExtendedLimitInfo::new();
+            info.limit_kill_on_job_close();
+            RunJob { job: win32job::Job::create_with_limit_info(&info).ok() }
+        }
+        #[cfg(not(windows))]
+        RunJob {}
+    }
+
+    /// Put a just-spawned process (and so everything it starts) in the job.
+    /// Falls back to the app-wide job, so an app crash still ends it.
+    pub fn assign(&self, child: &std::process::Child) {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            let handle = child.as_raw_handle() as isize;
+            if !self.job.as_ref().is_some_and(|j| j.assign_process(handle).is_ok()) {
+                if let Some(job) = agent_job() {
+                    let _ = job.assign_process(handle);
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = child;
+    }
+}
+
+impl Default for RunJob {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// One job object for the card maker's processes (and any run whose own job
+/// couldn't be made), set to kill its members when its last handle closes,
+/// which happens when the app's process ends, however it ends. Without it, an
+/// app crash would leave agents running (and spending) with nobody watching.
+/// Child processes join automatically.
 #[cfg(windows)]
 pub(crate) fn agent_job() -> Option<&'static win32job::Job> {
     static JOB: std::sync::OnceLock<Option<win32job::Job>> = std::sync::OnceLock::new();

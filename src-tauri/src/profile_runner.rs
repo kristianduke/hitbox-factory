@@ -4,8 +4,9 @@
 //!
 //! Each run gets a free port of its own as `$PORT`, so two cards can run the
 //! same profile side by side. Processes are spawned the way agents are: no
-//! console window, inside the app's job object, killed as a whole tree on
-//! Stop or when the app exits. Output is kept in memory (the last few
+//! console window, inside the run's own job object, killed as a whole (along
+//! with anything left in the background) when it ends, on Stop or when the
+//! app exits. Output is kept in memory (the last few
 //! thousand lines) and streamed as events; none of it outlives the app.
 //!
 //! Locks: the runs mutex is never held across spawning, waiting or the
@@ -26,6 +27,7 @@ use tauri_specta::Event;
 use crate::commands::AppState;
 use crate::error::{AppError, AppResult};
 use crate::models::*;
+use crate::runner::RunJob;
 use crate::{profile_store, store};
 
 /// Output kept per run; older lines fall off the top.
@@ -44,6 +46,9 @@ struct Live {
     /// The process running now: the setup command, then the profile's.
     pid: Option<u32>,
     stop_requested: bool,
+    /// Every step's processes and whatever they start. Dropped (so all of it
+    /// ends) when the run ends or is stopped.
+    job: Option<RunJob>,
     output: VecDeque<OutputLine>,
     next_seq: i32,
 }
@@ -151,7 +156,14 @@ pub fn start(app: &AppHandle, card_id: &str, profile_id: &str, rerun_setup: bool
         };
         runs.insert(
             run.id.clone(),
-            Live { run: run.clone(), pid: None, stop_requested: false, output: VecDeque::new(), next_seq: 0 },
+            Live {
+                run: run.clone(),
+                pid: None,
+                stop_requested: false,
+                job: Some(RunJob::new()),
+                output: VecDeque::new(),
+                next_seq: 0,
+            },
         );
         run
     };
@@ -178,7 +190,7 @@ pub fn start(app: &AppHandle, card_id: &str, profile_id: &str, rerun_setup: bool
 /// Stop a run: kill its process and everything it started.
 pub fn stop(app: &AppHandle, run_id: &str) -> AppResult<()> {
     let state = app.state::<AppState>();
-    let pid = {
+    let (pid, job) = {
         let mut runs = state.profiles.runs.lock().map_err(poisoned)?;
         let live = runs.get_mut(run_id).ok_or_else(|| AppError::Invalid("That run isn't running.".into()))?;
         if live.ended() {
@@ -186,12 +198,15 @@ pub fn stop(app: &AppHandle, run_id: &str) -> AppResult<()> {
         }
         // Between steps there's no process to kill; the flag stops the next one starting.
         live.stop_requested = true;
-        live.pid
+        (live.pid, live.job.take())
     };
-    match pid {
+    let killed = match pid {
         Some(pid) => crate::runner::kill_tree(pid),
         None => Ok(()),
-    }
+    };
+    // Then whatever outlived its parent, which the tree kill can't see.
+    drop(job);
+    killed
 }
 
 /// Stop every run on a card (before its worktree goes).
@@ -320,20 +335,17 @@ fn run_step(app: &AppHandle, plan: &Plan, command: &str) -> Result<Option<i32>, 
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("Couldn't start “{command}”: {e}"))?;
 
-    // Into the app's job object: if the app ends however it ends, Windows ends
-    // this and everything it started.
-    #[cfg(windows)]
-    if let Some(job) = crate::runner::agent_job() {
-        use std::os::windows::io::AsRawHandle;
-        let _ = job.assign_process(child.as_raw_handle() as isize);
-    }
-
-    // A Stop that arrived while this was starting takes effect now.
+    // Into the run's job object: when the run ends, or the app does, Windows
+    // ends this and everything it started. A Stop that arrived while this
+    // was starting (and took the job) takes effect now.
     let stop_now = {
         let state = app.state::<AppState>();
         let mut runs = state.profiles.runs.lock().map_err(poisoned_text)?;
         match runs.get_mut(id) {
             Some(live) => {
+                if let Some(job) = &live.job {
+                    job.assign(&child);
+                }
                 live.pid = Some(child.id());
                 live.stop_requested
             }
@@ -466,6 +478,9 @@ fn finish(app: &AppHandle, run_id: &str, ending: Ending) {
         Ending::Failed(why) => why.clone(),
     };
     system(app, run_id, note);
+    // Anything the run left going in the background ends with it.
+    let job = app.state::<AppState>().profiles.runs.lock().ok().and_then(|mut runs| runs.get_mut(run_id)?.job.take());
+    drop(job);
     update(app, run_id, |r| {
         r.ended_at = Some(store::now());
         r.ready = false;

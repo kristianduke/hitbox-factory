@@ -237,7 +237,14 @@ pub fn merge_into_base(repo: &Path, base: &str, branch: &str, message: &str) -> 
 pub fn remove_worktree(repo: &Path, worktree: &Path, branch: &str) -> AppResult<()> {
     let wt = worktree.to_string_lossy();
     if worktree.exists() {
-        run(repo, &["worktree", "remove", "--force", &wt])?;
+        if is_worktree(repo, worktree) {
+            run(repo, &["worktree", "remove", "--force", &wt])?;
+        } else {
+            // Git already let go of it (a remove that couldn't delete every
+            // file drops its record anyway): clear what's left by hand.
+            let _ = run(repo, &["worktree", "prune"]);
+            remove_dir_retrying(worktree)?;
+        }
     }
     let _ = run(repo, &["worktree", "prune"]);
     // -d, not -D: only delete it if it really is merged.
@@ -248,4 +255,43 @@ pub fn remove_worktree(repo: &Path, worktree: &Path, branch: &str) -> AppResult<
 /// The commit `rev` names (HEAD, a branch…).
 pub fn rev_parse(repo: &Path, rev: &str) -> AppResult<String> {
     run(repo, &["rev-parse", rev])
+}
+
+/// Whether `path` is one of `repo`'s registered worktrees.
+pub fn is_worktree(repo: &Path, path: &Path) -> bool {
+    let Ok(target) = std::fs::canonicalize(path) else { return false };
+    let Ok(list) = run(repo, &["worktree", "list", "--porcelain"]) else { return false };
+    list.lines()
+        .filter_map(|l| l.strip_prefix("worktree "))
+        .any(|p| std::fs::canonicalize(p).is_ok_and(|p| p == target))
+}
+
+/// Delete a folder, giving a process that's letting go of its files a moment.
+fn remove_dir_retrying(dir: &Path) -> AppResult<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) if tries < 3 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            Err(e) => return Err(AppError::Io(e)),
+        }
+    }
+}
+
+/// The merge commit on `base` that brought in `branch`'s tip, if there is
+/// one: how an approval that merged but didn't finish finds its merge again.
+pub fn merge_commit_for(repo: &Path, base: &str, branch: &str) -> AppResult<Option<String>> {
+    let Ok(tip) = rev_parse(repo, &format!("refs/heads/{branch}")) else { return Ok(None) };
+    // Merges between the tip and the base, newest first, each with its parents.
+    let merges = run(repo, &["rev-list", "--merges", "--parents", "--ancestry-path", &format!("{tip}..{base}")])?;
+    Ok(merges.lines().find_map(|line| {
+        let mut shas = line.split_whitespace();
+        let commit = shas.next()?;
+        // Not the first parent: that's the base's own history.
+        shas.skip(1).any(|p| p == tip).then(|| commit.to_string())
+    }))
 }
