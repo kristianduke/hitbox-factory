@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { expect, within } from 'storybook/test'
 import { GridBackground } from './GridBackground'
 import { HitboxLogo } from './HitboxLogo'
 
@@ -35,4 +36,34 @@ export const OnGrid: Story = {
       </div>
     </div>
   ),
+}
+
+/** Content taller than the box scrolls over the grid, which never ends. */
+export const OnScrollingPage: Story = {
+  parameters: { layout: 'fullscreen' },
+  render: () => (
+    <div className="relative h-96" data-testid="frame">
+      <GridBackground />
+      <div className="relative h-full overflow-y-auto" data-testid="scroller">
+        <div className="space-y-6 p-6 text-fg">
+          {Array.from({ length: 30 }, (_, i) => (
+            <p key={i} className="heading text-xl">
+              Row {i + 1}
+            </p>
+          ))}
+        </div>
+      </div>
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    const frame = c.getByTestId('frame')
+    const scroller = c.getByTestId('scroller')
+    const grid = frame.querySelector('svg') as SVGElement
+    await expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight)
+    scroller.scrollTop = scroller.scrollHeight
+    // Scrolled to the very end, the grid still fills the whole box.
+    await expect(grid.getBoundingClientRect().top).toBeLessThanOrEqual(frame.getBoundingClientRect().top)
+    await expect(grid.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(frame.getBoundingClientRect().bottom)
+  },
 }

@@ -70,12 +70,15 @@ export function Shell() {
           onClick={() => navigate('/settings')}
         />
       </AppBar>
-      <main className="relative min-h-0 flex-1 overflow-y-auto">
+      {/* The grid sits outside the scroller: inside it, `inset-0` is one viewport tall and scrolls away. */}
+      <div className="relative min-h-0 flex-1">
         <GridBackground />
-        <div className="relative h-full">
-          <Outlet />
-        </div>
-      </main>
+        <main className="relative h-full overflow-y-auto">
+          <div className="h-full">
+            <Outlet />
+          </div>
+        </main>
+      </div>
       <UpdateWatcher />
     </div>
   )

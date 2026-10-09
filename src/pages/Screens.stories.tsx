@@ -565,6 +565,20 @@ export const AppSettings: Story = {
   },
 }
 
+/** The grid sits behind the page for its whole scroll, not just the first screen. */
+export const GridBehindScrolledPage: Story = {
+  args: { path: '/settings' },
+  play: async () => {
+    await expect(await page().findByText(/claude\.exe/)).toBeInTheDocument()
+    const main = page().getByRole('main')
+    const grid = main.parentElement!.querySelector('svg')!
+    main.scrollTop = main.scrollHeight
+    const box = main.getBoundingClientRect()
+    await expect(grid.getBoundingClientRect().top).toBeLessThanOrEqual(box.top)
+    await expect(grid.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(box.bottom)
+  },
+}
+
 export const Usage: Story = { args: { path: '/usage' } }
 
 /** The bell counts cards waiting on you; the Inbox groups them. */
