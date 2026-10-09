@@ -386,6 +386,12 @@ export class MockBackend {
     },
     start_profile_run: ({ cardId, profileId, rerunSetup }: Args) =>
       this.startProfileRun(this.card(cardId), profileId as string, rerunSetup as boolean),
+    start_project_profile_run: ({ projectId, profileId, rerunSetup }: Args) =>
+      this.startProfileRun(
+        this.projects.find((p) => p.id === projectId) ?? this.fail('That project no longer exists.', 'not_found'),
+        profileId as string,
+        rerunSetup as boolean,
+      ),
     stop_profile_run: ({ runId }: Args) => {
       const r = this.profileRuns.find((x) => x.id === runId) ?? this.fail("That run isn't running.")
       if (r.endedAt === null) this.endProfileRun(r, 'stopped')
@@ -393,6 +399,10 @@ export class MockBackend {
     },
     list_profile_runs: ({ cardId }: Args) =>
       this.profileRuns.filter((r) => !cardId || r.cardId === cardId).sort((a, b) => b.startedAt - a.startedAt),
+    list_project_profile_runs: ({ projectId }: Args) =>
+      this.profileRuns
+        .filter((r) => r.cardId === null && r.projectId === projectId)
+        .sort((a, b) => b.startedAt - a.startedAt),
     profile_run_output: ({ runId }: Args) => this.profileOutput.get(runId as string) ?? [],
     card_profile_setups: ({ cardId }: Args) =>
       [...this.setups].filter((k) => k.startsWith(`${cardId}:`)).map((k) => k.slice(String(cardId).length + 1)),
@@ -413,27 +423,32 @@ export class MockBackend {
   }
 
   /**
-   * A profile run: setup on a worktree's first run, then a dev server that
-   * comes up a moment later. Output arrives as `profile-output` events, the
-   * way the real runner streams it.
+   * A profile run, in a card's worktree or (given the project) its own
+   * folder: setup on a folder's first run, then a dev server that comes up a
+   * moment later. Output arrives as `profile-output` events, the way the real
+   * runner streams it. The main folder copies no files: they're already there.
    */
-  startProfileRun(card: Card, profileId: string, rerunSetup = false): ProfileRun {
+  startProfileRun(where: Card | Project, profileId: string, rerunSetup = false): ProfileRun {
     const profile = this.runProfiles.find((p) => p.id === profileId) ?? this.fail('That run profile no longer exists.', 'not_found')
-    if (!card.worktreePath) this.fail(`${card.code} has no worktree yet. Start an agent on it first.`)
-    if (this.profileRuns.some((r) => r.cardId === card.id && r.profileId === profileId && r.endedAt === null)) {
-      this.fail(`${profile.name} is already running on ${card.code}.`)
+    const card = 'repoPath' in where ? null : where
+    const projectId = card ? card.projectId : where.id
+    const cardId = card?.id ?? null
+    if (card && !card.worktreePath) this.fail(`${card.code} has no worktree yet. Start an agent on it first.`)
+    if (this.profileRuns.some((r) => r.cardId === cardId && r.profileId === profileId && r.endedAt === null)) {
+      this.fail(card ? `${profile.name} is already running on ${card.code}.` : `${profile.name} is already running.`)
     }
-    this.profileRuns = this.profileRuns.filter((r) => !(r.cardId === card.id && r.profileId === profileId))
+    this.profileRuns = this.profileRuns.filter((r) => !(r.cardId === cardId && r.profileId === profileId))
     const port = ++this.nextPort
     const fill = (s: string) => s.replace(/\$\{?PORT\}?/g, String(port))
-    const setup = rerunSetup || !this.setups.has(`${card.id}:${profileId}`)
+    const setupKey = card ? `${card.id}:${profileId}` : `main:${projectId}:${profileId}`
+    const setup = rerunSetup || !this.setups.has(setupKey)
     const run: ProfileRun = {
       id: this.id('prun'),
       profileId,
       profileName: profile.name,
-      projectId: card.projectId,
-      cardId: card.id,
-      cardCode: card.code,
+      projectId,
+      cardId,
+      cardCode: card?.code ?? null,
       port,
       url: profile.url ? fill(profile.url) : null,
       ready: false,
@@ -450,14 +465,14 @@ export class MockBackend {
     const script: (() => void)[] = []
     const say = (text: string, stream: OutputLine['stream'] = 'stdout') => script.push(() => this.profileLine(run, stream, text))
     if (setup) {
-      for (const f of profile.copyFiles) say(`Copied ${f} from the main folder.`, 'system')
+      if (card) for (const f of profile.copyFiles) say(`Copied ${f} from the main folder.`, 'system')
       if (profile.setupCommand) {
         say(`Setup: ${profile.setupCommand}`, 'system')
         say('npm warn deprecated inflight@1.0.6: This module is not supported', 'stderr')
         say('added 312 packages, and audited 313 packages in 4s')
       }
       script.push(() => {
-        this.setups.add(`${card.id}:${profileId}`)
+        this.setups.add(setupKey)
         Object.assign(run, { status: 'running' })
         this.emitRun(run)
       })

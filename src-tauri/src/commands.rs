@@ -76,6 +76,7 @@ pub fn delete_project(app: AppHandle, state: State<AppState>, id: String) -> App
     let cards = store::list_cards(&*state.db()?, &id)?;
     // Agents working on its cards go first; nothing should outlive its project.
     let project = store::get_project(&*state.db()?, &id)?;
+    profile_runner::stop_project(&app, &id);
     for card in &cards {
         runner::stop_card(&app, &card.id);
         profile_runner::stop_card(&app, &card.id);
@@ -484,6 +485,19 @@ pub fn start_profile_run(app: AppHandle, card_id: String, profile_id: String, re
     profile_runner::start(&app, &card_id, &profile_id, rerun_setup)
 }
 
+/// Run a profile in the project's own folder (its main checkout), from the
+/// project bar. `rerun_setup` runs its setup command again first.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn start_project_profile_run(
+    app: AppHandle,
+    project_id: String,
+    profile_id: String,
+    rerun_setup: bool,
+) -> AppResult<ProfileRun> {
+    profile_runner::start_main(&app, &project_id, &profile_id, rerun_setup)
+}
+
 /// Stop a profile run and everything it started.
 #[tauri::command(async)]
 #[specta::specta]
@@ -496,6 +510,13 @@ pub fn stop_profile_run(app: AppHandle, run_id: String) -> AppResult<()> {
 #[specta::specta]
 pub fn list_profile_runs(state: State<AppState>, card_id: Option<String>) -> AppResult<Vec<ProfileRun>> {
     Ok(state.profiles.list(card_id.as_deref()))
+}
+
+/// This session's profile runs in the project's own folder, newest first.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_project_profile_runs(state: State<AppState>, project_id: String) -> AppResult<Vec<ProfileRun>> {
+    Ok(state.profiles.list_main(&project_id))
 }
 
 /// A profile run's output so far; the rest arrives as `ProfileOutput` events.

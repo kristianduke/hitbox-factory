@@ -169,6 +169,39 @@ fn setup_is_tracked_per_profile_card_and_worktree() {
 }
 
 #[test]
+fn setup_is_tracked_per_profile_in_the_main_folder() {
+    let db = open_in_memory().unwrap();
+    let p = project(&db, "WEB");
+    let a = card(&db, &p);
+    let dev = create_run_profile(&db, &p.id, dev_server()).unwrap();
+    let tests = create_run_profile(&db, &p.id, RunProfileInput { name: "Tests".into(), command: "npm test".into(), ..Default::default() })
+        .unwrap();
+    let main = "C:/projects/web";
+
+    assert!(!main_setup_ran(&db, &dev.id, main).unwrap());
+    mark_main_setup_ran(&db, &dev.id, main).unwrap();
+    assert!(main_setup_ran(&db, &dev.id, main).unwrap());
+    mark_main_setup_ran(&db, &dev.id, main).unwrap();
+
+    // Not the other profile, a project moved elsewhere, or a card's worktree.
+    assert!(!main_setup_ran(&db, &tests.id, main).unwrap());
+    assert!(!main_setup_ran(&db, &dev.id, "C:/projects/moved").unwrap());
+    assert!(!setup_ran(&db, &dev.id, &a.id, main).unwrap());
+    // Nor does a card's setup count for the main folder.
+    mark_setup_ran(&db, &tests.id, &a.id, main).unwrap();
+    assert!(!main_setup_ran(&db, &tests.id, main).unwrap());
+
+    // Deleting a profile, or its project, takes its records with it.
+    mark_main_setup_ran(&db, &tests.id, main).unwrap();
+    delete_run_profile(&db, &dev.id).unwrap();
+    let left: i32 = db.query_row("SELECT COUNT(*) FROM run_profile_main_setups", [], |r| r.get(0)).unwrap();
+    assert_eq!(left, 1);
+    delete_project(&db, &p.id).unwrap();
+    let left: i32 = db.query_row("SELECT COUNT(*) FROM run_profile_main_setups", [], |r| r.get(0)).unwrap();
+    assert_eq!(left, 0);
+}
+
+#[test]
 fn port_is_filled_in() {
     assert_eq!(with_port("npm run dev -- --port $PORT", 5173), "npm run dev -- --port 5173");
     assert_eq!(with_port("http://localhost:${PORT}/app", 8080), "http://localhost:8080/app");

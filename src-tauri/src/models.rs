@@ -801,8 +801,9 @@ pub enum ProfileRunStatus {
     Failed,
 }
 
-/// A profile running (or recently run) in a card's worktree. Lives in memory
-/// only: processes don't outlive the app, so neither does this.
+/// A profile running (or recently run) in a card's worktree, or in its
+/// project's own folder. Lives in memory only: processes don't outlive the
+/// app, so neither does this.
 #[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileRun {
@@ -810,8 +811,9 @@ pub struct ProfileRun {
     pub profile_id: String,
     pub profile_name: String,
     pub project_id: String,
-    pub card_id: String,
-    pub card_code: String,
+    /// The card whose worktree it runs in; none in the project's own folder.
+    pub card_id: Option<String>,
+    pub card_code: Option<String>,
     /// `$PORT` in its command, environment and URL.
     pub port: i32,
     /// The profile's URL with the port filled in.
@@ -849,7 +851,7 @@ pub struct OutputLine {
 #[serde(rename_all = "camelCase")]
 pub struct ProfileOutput {
     pub run_id: String,
-    pub card_id: String,
+    pub card_id: Option<String>,
     pub line: OutputLine,
 }
 

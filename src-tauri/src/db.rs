@@ -199,6 +199,18 @@ pub fn migrations() -> Migrations<'static> {
         );
         "#,
     ),
+    // A profile's setup command has run in its project's own folder (the run
+    // control in the project bar). Keyed on the path, as above: a project
+    // pointed at another folder sets up again.
+    M::up(
+        r#"
+        CREATE TABLE run_profile_main_setups (
+            profile_id  TEXT PRIMARY KEY REFERENCES run_profiles(id) ON DELETE CASCADE,
+            folder_path TEXT NOT NULL,
+            ran_at      REAL NOT NULL
+        );
+        "#,
+    ),
     ])
 }
 

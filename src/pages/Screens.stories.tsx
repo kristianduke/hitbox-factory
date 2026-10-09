@@ -1049,6 +1049,62 @@ export const CardRunSideBySide: Story = {
   },
 }
 
+const ACTIVE_PROFILE = 'hitbox-factory.active-run-profile.fighter'
+
+/**
+ * The project bar's run control: pick a profile (remembered), Play runs it in
+ * the project's own folder (setup, but no files to copy), its output docks
+ * below, and Play turns into Stop until it ends.
+ */
+export const ProjectRunProfile: Story = {
+  args: {
+    path: '/projects/fighter',
+    seed: (b) => {
+      seedDemo(b)
+      localStorage.removeItem(ACTIVE_PROFILE)
+    },
+  },
+  play: async () => {
+    const select = await page().findByRole('combobox', { name: 'Run profile' })
+    await expect(select).toHaveTextContent('Web preview')
+    await userEvent.click(select)
+    await userEvent.click(page().getByRole('option', { name: /Edit mode tests/ }))
+    await expect(select).toHaveTextContent('Edit mode tests')
+    await expect(localStorage.getItem(ACTIVE_PROFILE)).toBe('tests')
+    await userEvent.click(select)
+    await userEvent.click(page().getByRole('option', { name: /Web preview/ }))
+
+    await userEvent.click(page().getByRole('button', { name: 'Run Web preview' }))
+    const panel = await page().findByRole('region', { name: 'Web preview output' })
+    await expect(await within(panel).findByText('› Setup: npm install')).toBeInTheDocument()
+    await expect(await within(panel).findByText(/ready in 312 ms/, {}, { timeout: 5000 })).toBeInTheDocument()
+    await expect(within(panel).queryByText(/Copied/)).toBeNull()
+    await userEvent.click(await page().findByRole('button', { name: 'Stop Web preview' }))
+    await expect(await within(panel).findByText('Stopped')).toBeInTheDocument()
+    await expect(await page().findByRole('button', { name: 'Run Web preview' })).toBeInTheDocument()
+
+    // Closed, it can be brought back from the bar.
+    await userEvent.click(page().getByRole('button', { name: 'Close output' }))
+    await expect(page().queryByRole('region', { name: 'Run output' })).toBeNull()
+    await userEvent.click(page().getByRole('button', { name: 'Show output' }))
+    await expect(await page().findByRole('region', { name: 'Run output' })).toBeInTheDocument()
+  },
+}
+
+/** The pick from last time is still the active profile. */
+export const ProjectRunProfileRemembered: Story = {
+  args: {
+    path: '/projects/fighter',
+    seed: (b) => {
+      seedDemo(b)
+      localStorage.setItem(ACTIVE_PROFILE, 'tests')
+    },
+  },
+  play: async () => {
+    await expect(await page().findByRole('combobox', { name: 'Run profile' })).toHaveTextContent('Edit mode tests')
+  },
+}
+
 /** A folder with no repository: asked first, then `git init` and on with the form. */
 export const NewProjectInitRepo: Story = {
   args: { path: '/' },

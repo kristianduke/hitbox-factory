@@ -1,6 +1,6 @@
 //! Running a card's work from its worktree with a run profile (a dev server,
 //! the game, a test watcher), so it can be tried without switching branches
-//! in the main folder.
+//! in the main folder. The project bar runs profiles in the main folder itself.
 //!
 //! Each run gets a free port of its own as `$PORT`, so two cards can run the
 //! same profile side by side. Processes are spawned the way agents are: no
@@ -62,9 +62,17 @@ impl Live {
 impl ProfileRunner {
     /// This session's runs, newest first; one card's, or everyone's.
     pub fn list(&self, card_id: Option<&str>) -> Vec<ProfileRun> {
+        self.list_where(|r| card_id.map_or(true, |c| r.card_id.as_deref() == Some(c)))
+    }
+
+    /// This session's runs in a project's own folder, newest first.
+    pub fn list_main(&self, project_id: &str) -> Vec<ProfileRun> {
+        self.list_where(|r| r.card_id.is_none() && r.project_id == project_id)
+    }
+
+    fn list_where(&self, pick: impl Fn(&ProfileRun) -> bool) -> Vec<ProfileRun> {
         let Ok(runs) = self.runs.lock() else { return vec![] };
-        let mut list: Vec<ProfileRun> =
-            runs.values().filter(|l| card_id.map_or(true, |c| l.run.card_id == c)).map(|l| l.run.clone()).collect();
+        let mut list: Vec<ProfileRun> = runs.values().filter(|l| pick(&l.run)).map(|l| l.run.clone()).collect();
         list.sort_by(|a, b| b.started_at.total_cmp(&a.started_at));
         list
     }
@@ -81,13 +89,25 @@ impl ProfileRunner {
 struct Plan {
     run_id: String,
     profile: RunProfile,
-    card_id: String,
+    /// The card whose worktree it runs in; none in the main folder.
+    card_id: Option<String>,
     repo: PathBuf,
-    worktree: PathBuf,
+    /// The card's worktree, or the main folder.
+    folder: PathBuf,
     cwd: PathBuf,
     port: u16,
-    /// First run in this worktree, or "Run setup again".
+    /// First run in this folder, or "Run setup again".
     setup: bool,
+}
+
+/// Where a run is going, once checked.
+struct Place {
+    project_id: String,
+    /// The card (id, code) whose worktree it runs in; none in the main folder.
+    card: Option<(String, String)>,
+    repo: PathBuf,
+    folder: PathBuf,
+    cwd: PathBuf,
 }
 
 /// Start a profile in a card's worktree. Returns once it's under way; the run
@@ -121,26 +141,61 @@ pub fn start(app: &AppHandle, card_id: &str, profile_id: &str, rerun_setup: bool
             profile.working_dir, card.code
         )));
     }
-    let setup = rerun_setup || !setup_done;
+    let place = Place { project_id: card.project_id, card: Some((card.id, card.code)), repo, folder: worktree, cwd };
+    launch(app, profile, place, rerun_setup || !setup_done)
+}
+
+/// Start a profile in its project's own folder (the main checkout), for the
+/// project bar. Its local files are already there, so none are copied.
+pub fn start_main(app: &AppHandle, project_id: &str, profile_id: &str, rerun_setup: bool) -> AppResult<ProfileRun> {
+    let state = app.state::<AppState>();
+    let (project, profile) = {
+        let db = state.db()?;
+        (store::get_project(&db, project_id)?, profile_store::get_run_profile(&db, profile_id)?)
+    };
+    if profile.project_id != project.id {
+        return Err(AppError::Invalid("That run profile belongs to a different project.".into()));
+    }
+    let repo = PathBuf::from(&project.repo_path);
+    if !repo.is_dir() {
+        return Err(AppError::Invalid(format!("{} isn't there any more.", project.repo_path)));
+    }
+    let setup_done = profile_store::main_setup_ran(&*state.db()?, &profile.id, &project.repo_path)?;
+    let cwd = if profile.working_dir.is_empty() { repo.clone() } else { repo.join(&profile.working_dir) };
+    if !cwd.is_dir() {
+        return Err(AppError::Invalid(format!("The working folder “{}” isn't in {}.", profile.working_dir, project.name)));
+    }
+    let place = Place { project_id: project.id, card: None, repo: repo.clone(), folder: repo, cwd };
+    launch(app, profile, place, rerun_setup || !setup_done)
+}
+
+/// Register the run and set it going: one live run per profile per folder.
+fn launch(app: &AppHandle, profile: RunProfile, place: Place, setup: bool) -> AppResult<ProfileRun> {
+    let state = app.state::<AppState>();
+    let card_id = place.card.as_ref().map(|(id, _)| id.clone());
+    let same = |r: &ProfileRun| r.card_id == card_id && r.profile_id == profile.id;
 
     // Pick the port and register the run under one lock, so two starts at
     // once can't be handed the same port.
     let run = {
         let mut runs = state.profiles.runs.lock().map_err(poisoned)?;
-        if runs.values().any(|l| !l.ended() && l.run.card_id == card.id && l.run.profile_id == profile.id) {
-            return Err(AppError::Invalid(format!("{} is already running on {}.", profile.name, card.code)));
+        if runs.values().any(|l| !l.ended() && same(&l.run)) {
+            return Err(AppError::Invalid(match &place.card {
+                Some((_, code)) => format!("{} is already running on {code}.", profile.name),
+                None => format!("{} is already running.", profile.name),
+            }));
         }
-        // An ended run of the same profile on this card makes way for the new one.
-        runs.retain(|_, l| !(l.ended() && l.run.card_id == card.id && l.run.profile_id == profile.id));
+        // An ended run of the same profile in this folder makes way for the new one.
+        runs.retain(|_, l| !(l.ended() && same(&l.run)));
         let taken: Vec<i32> = runs.values().filter(|l| !l.ended()).map(|l| l.run.port).collect();
         let port = free_port(&taken)?;
         let run = ProfileRun {
             id: store::new_id(),
             profile_id: profile.id.clone(),
             profile_name: profile.name.clone(),
-            project_id: card.project_id.clone(),
-            card_id: card.id.clone(),
-            card_code: card.code.clone(),
+            project_id: place.project_id.clone(),
+            card_id: card_id.clone(),
+            card_code: place.card.as_ref().map(|(_, code)| code.clone()),
             port: port as i32,
             url: profile.url.as_deref().map(|u| with_port(u, port)),
             ready: false,
@@ -171,10 +226,10 @@ pub fn start(app: &AppHandle, card_id: &str, profile_id: &str, rerun_setup: bool
 
     let plan = Plan {
         run_id: run.id.clone(),
-        card_id: card.id.clone(),
-        repo,
-        worktree,
-        cwd,
+        card_id,
+        repo: place.repo,
+        folder: place.folder,
+        cwd: place.cwd,
         port: run.port as u16,
         setup,
         profile,
@@ -211,7 +266,12 @@ pub fn stop(app: &AppHandle, run_id: &str) -> AppResult<()> {
 
 /// Stop every run on a card (before its worktree goes).
 pub fn stop_card(app: &AppHandle, card_id: &str) {
-    stop_where(app, |r| r.card_id == card_id);
+    stop_where(app, |r| r.card_id.as_deref() == Some(card_id));
+}
+
+/// Stop every run in a project, its cards' and its own folder's (it's being deleted).
+pub fn stop_project(app: &AppHandle, project_id: &str) {
+    stop_where(app, |r| r.project_id == project_id);
 }
 
 /// Stop every run of a profile (it's being deleted).
@@ -248,7 +308,10 @@ enum Ending {
 /// Files, setup, then the command itself.
 fn execute(app: &AppHandle, plan: &Plan) -> Ending {
     let id = &plan.run_id;
-    copy_local_files(app, plan);
+    // The main folder is where they're copied from: nothing to do there.
+    if plan.card_id.is_some() {
+        copy_local_files(app, plan);
+    }
 
     if plan.setup {
         if let Some(setup) = &plan.profile.setup_command {
@@ -265,9 +328,12 @@ fn execute(app: &AppHandle, plan: &Plan) -> Ending {
                 }
             }
         }
-        let wt = plan.worktree.to_string_lossy();
+        let folder = plan.folder.to_string_lossy();
         if let Ok(db) = app.state::<AppState>().db() {
-            let _ = profile_store::mark_setup_ran(&db, &plan.profile.id, &plan.card_id, &wt);
+            let _ = match &plan.card_id {
+                Some(card_id) => profile_store::mark_setup_ran(&db, &plan.profile.id, card_id, &folder),
+                None => profile_store::mark_main_setup_ran(&db, &plan.profile.id, &folder),
+            };
         }
     }
     if stop_requested(app, id) {
@@ -291,7 +357,7 @@ fn execute(app: &AppHandle, plan: &Plan) -> Ending {
 fn copy_local_files(app: &AppHandle, plan: &Plan) {
     for rel in &plan.profile.copy_files {
         let src = plan.repo.join(rel);
-        let dst = plan.worktree.join(rel);
+        let dst = plan.folder.join(rel);
         if !plan.setup && dst.exists() {
             continue;
         }
