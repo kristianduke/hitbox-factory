@@ -1013,7 +1013,7 @@ export function seedDemo(b: MockBackend) {
     return c
   }
 
-  card(1, 'Walk and run', 'done', { checkpointId: 'movement', prompt: 'CharacterController-based walk and run.', tags: [{ label: 'Player' }] })
+  const walked = card(1, 'Walk and run', 'done', { checkpointId: 'movement', prompt: 'CharacterController-based walk and run.', tags: [{ label: 'Player' }] })
   card(2, 'Jump with coyote time', 'queued', { checkpointId: 'movement', priority: 'urgent', prompt: 'Jump on Space with 0.1s coyote time.', tags: [{ label: 'Player' }, { label: 'Input', tone: 'accent' }] })
   card(3, 'Dash ability', 'queued', {
     checkpointId: 'combat',
@@ -1054,6 +1054,16 @@ export function seedDemo(b: MockBackend) {
   b.runs.push(reviewRun)
   complete.forEach((i) => b.appendEvent(reviewRun.id, i))
   b.addThread(review.id, 'report', reviewReport.summary, reviewReport, 14)
+
+  // Done, with things the agent left for later: the board card shows a count.
+  const walkReport: AgentReport = {
+    ...done.report!,
+    followUps: ['Walking has no footstep sounds yet.', 'Run speed isn’t tunable from the settings menu.'],
+  }
+  const walkRun = makeRun({ id: 'run-walk', card: walked, kind: 'initial', status: 'complete', startedAt: now - 3 * 86_400_000, endedAt: now - 3 * 86_400_000 + MIN, usage: done.usage, report: walkReport })
+  b.runs.push(walkRun)
+  complete.forEach((i) => b.appendEvent(walkRun.id, i))
+  b.addThread(walked.id, 'report', walkReport.summary, walkReport, 3 * 24 * 60)
 
   // Failed: budget.
   const bf = finished(budget)
