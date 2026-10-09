@@ -11,6 +11,7 @@ import { Checklist, ChecklistProgress } from '../ui/Checklist'
 import type { ChecklistItem } from '../ui/Checklist'
 import { OverlaySection } from '../ui/Overlay'
 import { SelectField } from '../ui/SelectField'
+import { watchAdded } from '../../mocks/watchAdded'
 
 interface Task {
   id: string
@@ -466,6 +467,119 @@ function RulesBoard({ onMove }: { onMove: (move: KanbanMove) => void }) {
       onChange={(cols, move) => {
         setColumns(cols)
         onMove(move)
+      }}
+      renderCard={(t) => <KanbanCard code={t.id} title={t.title} />}
+      className="h-[32rem]"
+    />
+  )
+}
+
+/**
+ * A parent that applies the move a beat late, like an optimistic mutation: the
+ * card shows in Done from the first frame after the drop, never flashes back
+ * in Review, and the drag ghost settles on its new spot.
+ */
+export const DropWithLateParent: Story = {
+  render: (args) => <LateBoard {...args} />,
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    const review = canvas.getByRole('region', { name: 'Review' })
+    const done = canvas.getByRole('region', { name: 'Done' })
+    cardEl(canvasElement, 'Undo / redo stack').focus()
+    await userEvent.keyboard(' ')
+    await userEvent.keyboard('{ArrowRight}')
+    const flash = watchAdded(review, 'Undo / redo stack')
+    await userEvent.keyboard(' ')
+
+    await expect(within(done).getByText('Undo / redo stack')).toBeInTheDocument()
+    await expectGhostOn(cardEl(done, 'Undo / redo stack'))
+    await expect(args.onMove).toHaveBeenCalledWith(
+      expect.objectContaining({ itemId: 'HB-106', fromColumnId: 'review', toColumnId: 'done' }),
+    )
+
+    // Past the parent's update and the board's own fallback: still in Done.
+    await new Promise((r) => setTimeout(r, 700))
+    await expect(within(done).getByText('Undo / redo stack')).toBeInTheDocument()
+    await expect(flash.seen()).toBe(false)
+  },
+}
+
+/** The same late parent, reordering within a column: the new order shows at once and the ghost lands there. */
+export const ReorderWithLateParent: Story = {
+  render: (args) => <LateBoard {...args} />,
+  play: async ({ canvasElement, args }) => {
+    const backlog = within(canvasElement).getByRole('region', { name: 'Backlog' })
+    const order = () => [...backlog.querySelectorAll('[role="button"]')].map((el) => el.textContent ?? '')
+    cardEl(backlog, 'Import sprite sheet').focus()
+    await userEvent.keyboard(' ')
+    await userEvent.keyboard('{ArrowDown}')
+    await userEvent.keyboard(' ')
+
+    await expect(order()[1]).toContain('Import sprite sheet')
+    await expectGhostOn(cardEl(backlog, 'Import sprite sheet'))
+    await expect(args.onMove).toHaveBeenCalledWith(
+      expect.objectContaining({ itemId: 'HB-101', fromColumnId: 'backlog', toColumnId: 'backlog', toIndex: 1 }),
+    )
+    await new Promise((r) => setTimeout(r, 700))
+    await expect(order()[1]).toContain('Import sprite sheet')
+  },
+}
+
+/** `onChange` returning `false` refuses the move: the card and the ghost go straight back. */
+export const RefusedMove: Story = {
+  render: (args) => <LateBoard {...args} refuse />,
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    cardEl(canvasElement, 'Undo / redo stack').focus()
+    await userEvent.keyboard(' ')
+    await userEvent.keyboard('{ArrowRight}')
+    await userEvent.keyboard(' ')
+
+    await expect(args.onMove).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'HB-106', toColumnId: 'done' }))
+    const review = canvas.getByRole('region', { name: 'Review' })
+    await expect(within(review).getByText('Undo / redo stack')).toBeInTheDocument()
+    await expect(within(canvas.getByRole('region', { name: 'Done' })).queryByText('Undo / redo stack')).toBeNull()
+    await expectGhostOn(cardEl(review, 'Undo / redo stack'))
+  },
+}
+
+const cardEl = (root: HTMLElement, title: string) =>
+  [...root.querySelectorAll<HTMLElement>('[role="button"]')].find((el) => el.textContent?.includes(title))!
+
+/** Runs the drop animation to its end and checks the ghost came to rest on `card`. */
+async function expectGhostOn(card: HTMLElement) {
+  const title = card.textContent ?? ''
+  const animation = await waitFor(() => {
+    const found = document
+      .getAnimations()
+      .find(
+        (a) =>
+          !(a instanceof CSSTransition) &&
+          a.effect instanceof KeyframeEffect &&
+          a.effect.target?.textContent === title,
+      )
+    expect(found).toBeDefined()
+    return found!
+  })
+  const ghost = (animation.effect as KeyframeEffect).target as HTMLElement
+  animation.finish()
+  const at = ghost.getBoundingClientRect()
+  const want = card.getBoundingClientRect()
+  // A few px of slack: the ghost is tilted a degree.
+  await expect(Math.abs(at.left - want.left)).toBeLessThan(6)
+  await expect(Math.abs(at.top - want.top)).toBeLessThan(6)
+}
+
+/** Applies a move 200ms after it's reported (or, with `refuse`, turns it down). */
+function LateBoard({ onMove, refuse = false }: { onMove: (move: KanbanMove) => void; refuse?: boolean }) {
+  const [columns, setColumns] = useState(initial)
+  return (
+    <KanbanBoard
+      columns={columns}
+      onChange={(cols, move) => {
+        onMove(move)
+        if (refuse) return false
+        setTimeout(() => setColumns(cols), 200)
       }}
       renderCard={(t) => <KanbanCard code={t.id} title={t.title} />}
       className="h-[32rem]"

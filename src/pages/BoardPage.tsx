@@ -156,7 +156,7 @@ export function BoardPage() {
           // Approving merges; until it's confirmed the card stays in Review.
           if (m.fromColumnId === 'review' && m.toColumnId === 'done') {
             setMerging(all.find((c) => c.id === m.itemId) ?? null)
-            return
+            return false
           }
           // The board's view of the filtered columns; fold it back into the full list.
           const placed = new Map<string, { status: CardStatus; position: number }>()

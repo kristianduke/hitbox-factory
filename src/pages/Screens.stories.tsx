@@ -6,6 +6,7 @@ import completeJson from '../fixtures/transcripts/complete.json'
 import { AppStory } from '../mocks/AppStory'
 import { seedDemo } from '../mocks/backend'
 import type { MockBackend } from '../mocks/backend'
+import { watchAdded } from '../mocks/watchAdded'
 
 /*
  * Whole screens of the app over the in-memory backend (src/mocks): a demo
@@ -339,6 +340,26 @@ export const BoardDropOnDoneDeclined: Story = {
     const review = page().getByRole('region', { name: 'Review' })
     await expect(within(review).getByText('Hello file')).toBeInTheDocument()
     await expect(within(page().getByRole('region', { name: 'Done' })).queryByText('Hello file')).toBeNull()
+  },
+}
+
+/** Drag Backlog to Queued: in Queued from the first frame, never back in Backlog while the move saves. */
+export const BoardDropNoFlash: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const card = (await page().findByText('Main menu')).closest('[role="button"]') as HTMLElement
+    const backlog = page().getByRole('region', { name: 'Backlog' })
+    card.focus()
+    await userEvent.keyboard(' ')
+    await userEvent.keyboard('{ArrowRight}')
+    const flash = watchAdded(backlog, 'Main menu')
+    await userEvent.keyboard(' ')
+
+    const queued = page().getByRole('region', { name: 'Queued' })
+    await expect(within(queued).getByText('Main menu')).toBeInTheDocument()
+    await new Promise((r) => setTimeout(r, 700))
+    await expect(within(backlog).queryByText('Main menu')).toBeNull()
+    await expect(flash.seen()).toBe(false)
   },
 }
 

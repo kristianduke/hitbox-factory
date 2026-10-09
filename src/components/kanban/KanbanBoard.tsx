@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   closestCorners,
@@ -52,8 +52,12 @@ export interface KanbanMove {
 export interface KanbanBoardProps<T extends { id: string }> {
   /** Item ids must be unique across the whole board, and must not collide with column ids. */
   columns: KanbanColumnData<T>[]
-  /** Called once per completed drag with the new arrangement. Not called on a cancelled drag. */
-  onChange: (columns: KanbanColumnData<T>[], move: KanbanMove) => void
+  /**
+   * Called once per completed drag with the new arrangement. Not called on a
+   * cancelled drag. Return `false` to refuse the move: the card goes straight
+   * back to where it started.
+   */
+  onChange: (columns: KanbanColumnData<T>[], move: KanbanMove) => boolean | void
   renderCard: (item: T) => ReactNode
   /**
    * Open a card: on click, or Enter when focused. Space is reserved for
@@ -85,7 +89,9 @@ export interface KanbanBoardProps<T extends { id: string }> {
  * Controlled. While a drag is in flight the board works on a private draft
  * (so cards visibly hop between columns under the pointer), and only reports
  * the result through `onChange` once it's dropped. Escape cancels and throws
- * the draft away.
+ * the draft away. After a drop the draft stays up until `columns` catch up, so
+ * a parent that updates a beat later (an optimistic mutation) doesn't flash
+ * the card back in its old column, and the drop animation lands on the new spot.
  *
  * Pointer-event drag (dnd-kit), not HTML5 drag-and-drop: Tauri on Windows
  * intercepts HTML5 drag events for its own file drop handling. Keyboard works
@@ -108,13 +114,27 @@ export function KanbanBoard<T extends { id: string }>({
   // Handlers need the latest draft synchronously; state lags a render behind.
   const draftRef = useRef<KanbanColumnData<T>[] | null>(null)
   const fromColumnRef = useRef<string | null>(null)
+  const startRef = useRef<KanbanColumnData<T>[] | null>(null)
   // Columns the current drag may not enter (from `canMove`). They're hidden from
   // collision detection and keyboard targeting rather than disabled: toggling a
   // droppable's `disabled` mid-drag leaves dnd-kit's measurements stale, and
   // keyboard moves stop finding the columns that *are* allowed.
   const blockedRef = useRef<Set<string>>(new Set())
+  // The last drop, while the draft waits for `columns` to show it.
+  const [landing, setLanding] = useState<KanbanMove | null>(null)
 
   const board = draft ?? columns
+
+  // Hand back to `columns` once they have the card where it was dropped, or
+  // after a moment if they never do (a parent that ignored the move).
+  useEffect(() => {
+    if (landing && placed(columns, landing)) land()
+  }, [columns, landing])
+  useEffect(() => {
+    if (!landing) return
+    const timer = setTimeout(land, LANDING_TIMEOUT_MS)
+    return () => clearTimeout(timer)
+  }, [landing])
 
   // The column a droppable belongs to: itself for a column, else the column holding the item.
   const columnOfDroppable = (id: UniqueIdentifier) => columnOf(draftRef.current ?? columns, id)
@@ -157,13 +177,22 @@ export function KanbanBoard<T extends { id: string }>({
     setDraft(next)
   }
 
+  function land() {
+    setLanding(null)
+    commitDraft(null)
+  }
+
   function onDragStart({ active }: DragStartEvent) {
     const id = String(active.id)
+    // Picked up again before the last drop landed: start from what's on screen.
+    const start = draftRef.current ?? columns
+    setLanding(null)
     setActiveId(id)
-    fromColumnRef.current = columnOf(columns, id)
-    const item = findItem(columns, id)
-    blockedRef.current = new Set(item ? columns.filter((c) => !allowed(item, c.id)).map((c) => c.id) : [])
-    commitDraft(columns)
+    startRef.current = start
+    fromColumnRef.current = columnOf(start, id)
+    const item = findItem(start, id)
+    blockedRef.current = new Set(item ? start.filter((c) => !allowed(item, c.id)).map((c) => c.id) : [])
+    commitDraft(start)
   }
 
   // Crossing into another column: move the item there now, so the target
@@ -206,6 +235,7 @@ export function KanbanBoard<T extends { id: string }>({
   function onDragEnd({ active, over }: DragEndEvent) {
     let next = draftRef.current
     const fromColumnId = fromColumnRef.current
+    const start = startRef.current ?? columns
     reset()
     if (!next || !over || !fromColumnId) return
 
@@ -223,10 +253,15 @@ export function KanbanBoard<T extends { id: string }>({
     }
 
     // A drop back where it started isn't a change.
-    const original = columns.find((c) => c.id === fromColumnId)!
+    const original = start.find((c) => c.id === fromColumnId)!
     if (to === fromColumnId && original.items[toIndex]?.id === active.id) return
 
-    onChange(next, { itemId: String(active.id), fromColumnId, toColumnId: to, toIndex })
+    const move = { itemId: String(active.id), fromColumnId, toColumnId: to, toIndex }
+    if (onChange(next, move) === false) return
+    // Keep the dropped arrangement on screen (in this same render, which is
+    // the one dnd-kit measures for the drop animation) until `columns` agree.
+    commitDraft(next)
+    setLanding(move)
   }
 
   function allowed(item: T, to: string) {
@@ -236,7 +271,9 @@ export function KanbanBoard<T extends { id: string }>({
 
   function reset() {
     setActiveId(null)
+    setLanding(null)
     fromColumnRef.current = null
+    startRef.current = null
     blockedRef.current = new Set()
     commitDraft(null)
   }
@@ -428,6 +465,17 @@ function SortableItem({
       {children}
     </div>
   )
+}
+
+/** How long a dropped draft waits for `columns` to catch up before giving way. */
+const LANDING_TIMEOUT_MS = 500
+
+/** Do `columns` show `move` done? Another column only needs the card there; a reorder needs the index too. */
+function placed<T extends { id: string }>(columns: KanbanColumnData<T>[], move: KanbanMove): boolean {
+  const items = columns.find((c) => c.id === move.toColumnId)?.items ?? []
+  const index = items.findIndex((i) => i.id === move.itemId)
+  if (index < 0) return false
+  return move.fromColumnId !== move.toColumnId || index === move.toIndex
 }
 
 /** The column holding `id`, or `id` itself, when it's a column (an empty-column drop). */
