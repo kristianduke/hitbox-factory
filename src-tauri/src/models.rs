@@ -367,6 +367,14 @@ pub struct DraftDependency {
 
 /// What the Card Maker came back with: the request as one card, and, when it
 /// thinks the request is really several pieces of work, those pieces.
+/// An answer in Ask, and the session to resume for the next question.
+#[derive(Serialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AskAnswer {
+    pub answer: String,
+    pub session_id: Option<String>,
+}
+
 #[derive(Serialize, Type, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CardDrafts {

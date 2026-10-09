@@ -274,12 +274,19 @@ pub fn cancel_profile_draft(request_id: String) -> AppResult<()> {
 }
 
 /// Ask: answer a question about the project by reading its repository, in
-/// markdown. Read-only; nothing is saved. `request_id` is the UI's own, for
-/// `cancel_question`.
+/// markdown. Read-only. `session_id` is the one the last answer returned, to
+/// continue that thread; none starts a new one. `request_id` is the UI's own,
+/// for `cancel_question`.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn ask_project(app: AppHandle, project_id: String, question: String, request_id: String) -> AppResult<String> {
-    crate::ask::ask(&app, &project_id, &question, &request_id)
+pub fn ask_project(
+    app: AppHandle,
+    project_id: String,
+    question: String,
+    request_id: String,
+    session_id: Option<String>,
+) -> AppResult<crate::models::AskAnswer> {
+    crate::ask::ask(&app, &project_id, &question, &request_id, session_id.as_deref())
 }
 
 #[tauri::command(async)]

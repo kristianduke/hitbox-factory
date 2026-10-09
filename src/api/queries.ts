@@ -257,16 +257,17 @@ export function useCancelCardDraft() {
   return useMutation({ mutationFn: (requestId: string) => unwrap(commands.cancelCardDraft(requestId)) })
 }
 
-/** Ask: an agent reads the repository and answers a question, in markdown. Read-only. */
-export function useAskProject(projectId: string) {
-  return useMutation({
-    mutationFn: ({ question, requestId }: { question: string; requestId: string }) =>
-      unwrap(commands.askProject(projectId, question, requestId)),
-  })
+/**
+ * Ask: an agent reads the repository and answers a question, in markdown.
+ * Read-only. `sessionId` continues the thread of an earlier answer. Plain
+ * functions, not mutations: the Ask thread outlives the page (see askThreads).
+ */
+export function askProject(projectId: string, question: string, requestId: string, sessionId: string | null) {
+  return unwrap(commands.askProject(projectId, question, requestId, sessionId))
 }
 
-export function useCancelQuestion() {
-  return useMutation({ mutationFn: (requestId: string) => unwrap(commands.cancelQuestion(requestId)) })
+export function cancelQuestion(requestId: string) {
+  return unwrap(commands.cancelQuestion(requestId))
 }
 
 /**

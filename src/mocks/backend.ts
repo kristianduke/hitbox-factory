@@ -9,6 +9,7 @@
  */
 import type {
   AgentReport,
+  AskAnswer,
   Batch,
   Card,
   CardDiff,
@@ -102,6 +103,8 @@ export class MockBackend {
   askError: string | null = null
   /** Questions cancelled, by request id. */
   cancelledQuestions: string[] = []
+  /** The session each Ask question resumed; null for the first of a thread. */
+  askedWithSession: (string | null)[] = []
   /** Questions in flight, so Cancel can stop one. */
   private questions = new Map<string, () => void>()
   /** Each project's docs folder: markdown by path in it. A project without an entry has no docs. */
@@ -533,14 +536,15 @@ export class MockBackend {
       return null
     },
     // Ask: a short answer that names the question and cites a file or two.
-    ask_project: ({ question, requestId }: Args) => {
+    ask_project: ({ projectId, question, requestId, sessionId }: Args) => {
       const text = String(question ?? '').trim()
       if (!text) this.fail('Type a question first.')
-      return new Promise<string>((resolve, reject) => {
+      this.askedWithSession.push((sessionId as string | null) ?? null)
+      return new Promise<AskAnswer>((resolve, reject) => {
         const timer = setTimeout(() => {
           this.questions.delete(requestId as string)
           if (this.askError) reject({ kind: 'internal', message: this.askError } satisfies ErrorPayload)
-          else resolve(answerQuestion(text))
+          else resolve({ answer: answerQuestion(text), sessionId: (sessionId as string | null) ?? `ask-${projectId}` })
         }, this.draftDelay)
         this.questions.set(requestId as string, () => {
           clearTimeout(timer)

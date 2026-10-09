@@ -181,10 +181,11 @@ export const commands = {
 	cancelProfileDraft: (requestId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_profile_draft", { requestId })),
 	/**
 	 *  Ask: answer a question about the project by reading its repository, in
-	 *  markdown. Read-only; nothing is saved. `request_id` is the UI's own, for
-	 *  `cancel_question`.
+	 *  markdown. Read-only. `session_id` is the one the last answer returned, to
+	 *  continue that thread; none starts a new one. `request_id` is the UI's own,
+	 *  for `cancel_question`.
 	 */
-	askProject: (projectId: string, question: string, requestId: string) => typedError<string, ErrorPayload>(__TAURI_INVOKE("ask_project", { projectId, question, requestId })),
+	askProject: (projectId: string, question: string, requestId: string, sessionId: string | null) => typedError<AskAnswer, ErrorPayload>(__TAURI_INVOKE("ask_project", { projectId, question, requestId, sessionId })),
 	cancelQuestion: (requestId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_question", { requestId })),
 	/**  The project's docs tree, from the main checkout. Empty without a docs folder. */
 	listDocs: (projectId: string) => typedError<DocNode[], ErrorPayload>(__TAURI_INVOKE("list_docs", { projectId })),
@@ -237,6 +238,16 @@ export type AppVersion = {
 	version: string,
 	/**  This build knows where its updates come from. */
 	updates: boolean,
+};
+
+/**
+ *  What the Card Maker came back with: the request as one card, and, when it
+ *  thinks the request is really several pieces of work, those pieces.
+ *  An answer in Ask, and the session to resume for the next question.
+ */
+export type AskAnswer = {
+	answer: string,
+	sessionId: string | null,
 };
 
 export type Attachment = {
@@ -340,10 +351,6 @@ export type CardDiff = {
 	uncommitted: boolean,
 };
 
-/**
- *  What the Card Maker came back with: the request as one card, and, when it
- *  thinks the request is really several pieces of work, those pieces.
- */
 export type CardDrafts = {
 	card: DraftCard,
 	/**  Two or more cards, in the order to do them; empty when one card fits. */

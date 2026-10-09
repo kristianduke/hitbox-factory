@@ -633,6 +633,108 @@ export const AskFails: Story = {
   },
 }
 
+/** Ask, leaving and coming back: the thread and an unsent draft stay, and the next question resumes the session. */
+export const AskKeptAway: Story = {
+  args: {
+    path: '/projects/fighter/ask',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    await askQuestion('First question?')
+    await page().findByRole('region', { name: 'Answer' })
+    await userEvent.type(page().getByLabelText('Question'), 'Half a thought')
+    await userEvent.click(page().getByRole('link', { name: 'Board' }))
+    await waitFor(() => expect(page().queryByLabelText('Question')).toBeNull())
+    await userEvent.click(await page().findByRole('link', { name: 'Ask' }))
+    await expect(await thread().findByText('First question?', { selector: 'p' })).toBeInTheDocument()
+    await expect(page().getByRole('region', { name: 'Answer' })).toBeInTheDocument()
+    await expect((page().getByLabelText('Question') as HTMLTextAreaElement).value).toBe('Half a thought')
+    await userEvent.clear(page().getByLabelText('Question'))
+    await askQuestion('Second question?')
+    await waitFor(() => expect(page().getAllByRole('region', { name: 'Answer' })).toHaveLength(2))
+    await expect(backend!.askedWithSession).toEqual([null, 'ask-fighter'])
+  },
+}
+
+/** Ask, a question in flight when you leave: it isn't cancelled, and its answer is in the thread on return. */
+export const AskAnswersWhileAway: Story = {
+  args: {
+    path: '/projects/fighter/ask',
+    seed: (b) => {
+      seedDemo(b)
+      b.draftDelay = 400
+    },
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    await askQuestion()
+    await expect(await page().findByText('Reading the repository.')).toBeInTheDocument()
+    await userEvent.click(page().getByRole('link', { name: 'Board' }))
+    await waitFor(() => expect(page().queryByLabelText('Question')).toBeNull())
+    await new Promise((r) => setTimeout(r, 700))
+    await userEvent.click(await page().findByRole('link', { name: 'Ask' }))
+    await expect(await page().findByRole('region', { name: 'Answer' })).toBeInTheDocument()
+    await expect(backend!.cancelledQuestions).toHaveLength(0)
+  },
+}
+
+/** Ask, still working when you come back: the spinner and Stop are still there. */
+export const AskPendingWhileAway: Story = {
+  args: {
+    path: '/projects/fighter/ask',
+    seed: (b) => {
+      seedDemo(b)
+      b.draftDelay = 60_000
+    },
+  },
+  play: async () => {
+    await askQuestion()
+    await expect(await page().findByText('Reading the repository.')).toBeInTheDocument()
+    await userEvent.click(page().getByRole('link', { name: 'Board' }))
+    await waitFor(() => expect(page().queryByLabelText('Question')).toBeNull())
+    await userEvent.click(await page().findByRole('link', { name: 'Ask' }))
+    await expect(await page().findByText('Reading the repository.')).toBeInTheDocument()
+    await expect(page().getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+  },
+}
+
+/** Ask, two projects: each has its own thread. */
+export const AskPerProject: Story = {
+  args: { path: '/projects/fighter/ask' },
+  play: async () => {
+    await askQuestion('Fighter question?')
+    await page().findByRole('region', { name: 'Answer' })
+    await userEvent.click(page().getByRole('link', { name: 'Back to projects' }))
+    await userEvent.click(await page().findByText('Level Tools'))
+    await userEvent.click(await page().findByRole('link', { name: 'Ask' }))
+    await expect(await page().findByText(/An agent reads the repository to answer/)).toBeInTheDocument()
+    await expect(page().queryByText('Fighter question?')).toBeNull()
+  },
+}
+
+/** Ask, New chat: the thread clears and the next question starts a new session. */
+export const AskNewChat: Story = {
+  args: {
+    path: '/projects/fighter/ask',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    await askQuestion('First question?')
+    await page().findByRole('region', { name: 'Answer' })
+    await userEvent.click(page().getByRole('button', { name: 'New chat' }))
+    await expect(page().queryByRole('list', { name: 'Conversation' })).toBeNull()
+    await askQuestion('Fresh question?')
+    await page().findByRole('region', { name: 'Answer' })
+    await expect(backend!.askedWithSession).toEqual([null, null])
+  },
+}
+
 /** The docs page tree and the open page, once the tree has loaded. */
 const docsTree = async () => within(await page().findByRole('navigation', { name: 'Pages' }))
 const docsPage = () => within(page().getByRole('article', { name: 'Page' }))

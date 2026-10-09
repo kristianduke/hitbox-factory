@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use hitbox_factory_lib::ask::parse_answer;
-use hitbox_factory_lib::card_maker::read_only_command;
+use hitbox_factory_lib::card_maker::{read_only_command, read_only_command_in, Session};
 use hitbox_factory_lib::db::open_in_memory;
 use hitbox_factory_lib::models::*;
 use hitbox_factory_lib::prompt;
@@ -73,4 +73,26 @@ fn the_answer_is_the_result_text() {
     assert!(parse_answer(&json!({ "subtype": "success", "is_error": true, "result": "API error" })).is_none());
     assert!(parse_answer(&json!({ "subtype": "success", "result": "  " })).is_none());
     assert!(parse_answer(&json!({ "subtype": "success" })).is_none());
+}
+
+#[test]
+fn a_thread_keeps_its_session() {
+    let project = project();
+    let args = |session| {
+        let cmd = read_only_command_in(Path::new("claude"), &project, None, "rules", None, session);
+        cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<String>>()
+    };
+
+    // One-off asks (Generate, Profile Maker) save nothing.
+    let once = args(Session::None);
+    assert!(once.iter().any(|a| a == "--no-session-persistence"));
+    assert!(!once.iter().any(|a| a == "--resume"));
+
+    // The first question of a thread keeps its session; the next resumes it.
+    let first = args(Session::Keep(None));
+    assert!(!first.iter().any(|a| a == "--no-session-persistence" || a == "--resume"));
+    let next = args(Session::Keep(Some("abc")));
+    let at = next.iter().position(|a| a == "--resume").unwrap();
+    assert_eq!(next[at + 1], "abc");
+    assert!(!next.iter().any(|a| a == "--no-session-persistence"));
 }
