@@ -110,6 +110,17 @@ fn settings_default_and_validate() {
 }
 
 #[test]
+fn close_to_tray_defaults_on_and_persists() {
+    let db = open_in_memory().unwrap();
+    assert!(run_store::get_settings(&db).unwrap().close_to_tray);
+    let s = run_store::update_settings(&db, SettingsPatch { close_to_tray: Some(false), ..Default::default() }).unwrap();
+    assert!(!s.close_to_tray);
+    // Untouched by a patch that doesn't mention it.
+    let s = run_store::update_settings(&db, SettingsPatch { max_concurrent: Some(3), ..Default::default() }).unwrap();
+    assert!(!s.close_to_tray);
+}
+
+#[test]
 fn initial_prompt_has_everything_the_agent_needs() {
     let db = open_in_memory().unwrap();
     let (mut project, card) = setup(&db);

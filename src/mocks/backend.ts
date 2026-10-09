@@ -53,7 +53,7 @@ export class MockBackend {
   events = new Map<string, RunEventRecord[]>()
   thread: ThreadEntry[] = []
   rateLimit: RateLimit | null = null
-  settings: Settings = { claudePath: '', maxConcurrent: 4 }
+  settings: Settings = { claudePath: '', maxConcurrent: 4, closeToTray: true }
   apiKey: string | null = null
   usage: UsageRecord[] = []
   github: GithubStatus = { installed: true, login: 'hitbox-dev' }

@@ -422,6 +422,27 @@ export const UsageMonth: Story = {
   },
 }
 
+/** Closing to the tray is on by default; turning it off joins the Save flow. */
+export const AppSettingsCloseToTray: Story = {
+  args: {
+    path: '/settings',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    const toggle = await page().findByRole('switch', { name: 'Keep in tray when closed' })
+    await expect(toggle).toBeChecked()
+    const save = page().getByRole('button', { name: 'Save changes' })
+    await expect(save).toBeDisabled()
+    await userEvent.click(toggle)
+    await expect(toggle).not.toBeChecked()
+    await userEvent.click(save)
+    await expect(await page().findByText('Settings saved.')).toBeInTheDocument()
+    await expect(backend!.settings.closeToTray).toBe(false)
+  },
+}
+
 /** API key: a bad key is refused; a good one is stored and only its last four characters come back. */
 export const AppSettingsApiKey: Story = {
   args: { path: '/settings' },

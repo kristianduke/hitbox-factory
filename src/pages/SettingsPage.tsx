@@ -7,12 +7,13 @@ import type { Settings } from '../bindings'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { TextField } from '../components/ui/TextField'
+import { SettingRow, Toggle } from '../components/ui/Toggle'
 import { useToast } from '../components/ui/Toast'
 import { useAppVersion, useDismissedUpdate, useUpdateCheck } from '../api/updates'
 import { GithubAccount } from './GithubAccount'
 import { Page, PageHeader } from './Page'
 
-/** App-wide settings: where Claude Code is, and how many agents run at once. */
+/** App-wide settings: where Claude Code is, how many agents run at once, and what closing the window does. */
 export function SettingsPage() {
   const settings = useSettings()
   if (!settings.data) return null
@@ -25,7 +26,11 @@ function Form({ initial }: { initial: Settings }) {
   const toast = useToast()
   const [path, setPath] = useState(initial.claudePath)
   const [concurrent, setConcurrent] = useState(String(initial.maxConcurrent))
-  const dirty = path !== initial.claudePath || concurrent !== String(initial.maxConcurrent)
+  const [closeToTray, setCloseToTray] = useState(initial.closeToTray)
+  const dirty =
+    path !== initial.claudePath ||
+    concurrent !== String(initial.maxConcurrent) ||
+    closeToTray !== initial.closeToTray
 
   return (
     <Page className="max-w-3xl!">
@@ -38,7 +43,7 @@ function Form({ initial }: { initial: Settings }) {
             loading={update.isPending}
             onClick={() =>
               update.mutate(
-                { claudePath: path, maxConcurrent: Number(concurrent) || 1 },
+                { claudePath: path, maxConcurrent: Number(concurrent) || 1, closeToTray },
                 { onSuccess: () => toast.success('Settings saved.'), onError: (e) => toast.error(errorMessage(e)) },
               )
             }
@@ -96,6 +101,11 @@ function Form({ initial }: { initial: Settings }) {
             hint="1–32"
             className="max-w-48"
           />
+        </Card>
+        <Card title="Window">
+          <SettingRow label="Keep in tray when closed" hint="Agents keep running. Quit from the tray icon.">
+            <Toggle checked={closeToTray} onChange={setCloseToTray} label="Keep in tray when closed" />
+          </SettingRow>
         </Card>
         <UpdatesCard />
       </div>
