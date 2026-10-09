@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { FolderGit2, Pause, Plus } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { useProjects, useProjectSummaries } from '../api/queries'
+import { useRouterLink } from '../app/routerLink'
 import type { Project, StatusCounts } from '../bindings'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
@@ -75,7 +76,7 @@ function ProjectTile({
 
   return (
     <a
-      href={`#/projects/${project.id}`}
+      {...useRouterLink(`/projects/${project.id}`)}
       style={style}
       className="fade-in group relative flex flex-col border border-line bg-canvas/60 p-5 transition-colors duration-200 hover:border-line-strong hover:bg-raised/60"
     >

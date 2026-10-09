@@ -197,6 +197,11 @@ export class MockBackend {
       Object.assign(p, stripUndefined(patch as object), { updatedAt: Date.now() })
       return p
     },
+    delete_project: ({ id }: Args) => {
+      this.projects = this.projects.filter((p) => p.id !== id)
+      this.cards = this.cards.filter((c) => c.projectId !== id)
+      return null
+    },
     list_checkpoints: ({ projectId }: Args) =>
       this.checkpoints.filter((c) => c.projectId === projectId).sort((a, b) => a.sortOrder - b.sortOrder),
     list_cards: ({ projectId }: Args) => this.cards.filter((c) => c.projectId === projectId),

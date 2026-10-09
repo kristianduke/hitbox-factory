@@ -244,6 +244,72 @@ export const Checkpoints: Story = {
 
 export const ProjectSettings: Story = { args: { path: '/projects/fighter/settings' } }
 
+const sections = () => within(page().getByRole('navigation', { name: 'Sections' }))
+
+/** Projects returns to the project last open, tab and all; Back to the list forgets it. */
+export const ProjectsRemembersProject: Story = {
+  args: { path: '/' },
+  play: async () => {
+    await userEvent.click(await page().findByRole('link', { name: /Fighter/ }))
+    await userEvent.click(await page().findByRole('link', { name: 'Checkpoints' }))
+    await expect(await page().findByText('Waiting on Movement')).toBeInTheDocument()
+
+    await userEvent.click(sections().getByRole('link', { name: 'Agents' }))
+    await expect(await page().findByRole('heading', { name: 'Agents' })).toBeInTheDocument()
+    await userEvent.click(sections().getByRole('link', { name: 'Projects' }))
+    await expect(await page().findByText('Waiting on Movement')).toBeInTheDocument()
+
+    await userEvent.click(page().getByRole('link', { name: 'Board' }))
+    await expect(await page().findByRole('region', { name: 'Running' })).toBeInTheDocument()
+    await userEvent.click(sections().getByRole('link', { name: 'Usage' }))
+    await expect(await page().findByRole('heading', { name: 'Usage' })).toBeInTheDocument()
+    await userEvent.click(sections().getByRole('link', { name: 'Projects' }))
+    await expect(await page().findByRole('region', { name: 'Running' })).toBeInTheDocument()
+
+    // Projects from inside a project is the list.
+    await expect(sections().getByRole('link', { name: 'Projects' })).toHaveAttribute('href', '/')
+
+    await userEvent.click(page().getByRole('link', { name: 'Back to projects' }))
+    await expect(await page().findByRole('heading', { name: 'Projects' })).toBeInTheDocument()
+    await userEvent.click(sections().getByRole('link', { name: 'Agents' }))
+    await expect(await page().findByRole('heading', { name: 'Agents' })).toBeInTheDocument()
+    await userEvent.click(sections().getByRole('link', { name: 'Projects' }))
+    await expect(await page().findByRole('link', { name: /Fighter/ })).toBeInTheDocument()
+  },
+}
+
+/** Inbox and Settings leave the project too; Projects still goes back to it. */
+export const ProjectsRemembersFromSettings: Story = {
+  args: { path: '/projects/fighter/settings' },
+  play: async () => {
+    await expect(await page().findByRole('button', { name: 'Delete project' })).toBeInTheDocument()
+    await userEvent.click(page().getByRole('button', { name: 'Settings' }))
+    await expect(await page().findByText(/claude\.exe/)).toBeInTheDocument()
+    await userEvent.click(page().getByRole('link', { name: /^Inbox/ }))
+    await expect(await page().findByRole('region', { name: 'Needs an answer' })).toBeInTheDocument()
+    await userEvent.click(sections().getByRole('link', { name: 'Projects' }))
+    await expect(await page().findByRole('button', { name: 'Delete project' })).toBeInTheDocument()
+  },
+}
+
+/** A deleted project is forgotten: Projects shows the list. */
+export const ProjectsAfterDelete: Story = {
+  args: { path: '/projects/tools/settings' },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'Delete project' }))
+    const dialog = await page().findByRole('dialog', { name: /Delete/ })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete project' }))
+    await expect(await page().findByRole('heading', { name: 'Projects' })).toBeInTheDocument()
+    await waitFor(() => expect(page().queryByRole('link', { name: /Level Tools/ })).toBeNull())
+
+    await userEvent.click(sections().getByRole('link', { name: 'Usage' }))
+    await expect(await page().findByRole('heading', { name: 'Usage' })).toBeInTheDocument()
+    await userEvent.click(sections().getByRole('link', { name: 'Projects' }))
+    await expect(await page().findByRole('link', { name: /Fighter/ })).toBeInTheDocument()
+    await expect(page().queryByText('Project not found')).toBeNull()
+  },
+}
+
 export const AppSettings: Story = {
   args: { path: '/settings' },
   play: async () => {
