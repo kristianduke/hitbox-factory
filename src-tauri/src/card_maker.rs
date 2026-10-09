@@ -1,6 +1,6 @@
 //! The Card Maker: a person describes a card in a sentence or two, and an
-//! agent writes it out (title, kind, priority, prompt, details, acceptance,
-//! tags), or proposes splitting it into several cards.
+//! agent writes it out (title, kind, priority, model, prompt, details,
+//! acceptance, tags), or proposes splitting it into several cards.
 //!
 //! One short `claude -p` in the project's repository, answering through a
 //! `--json-schema`. It may read the code to ground the card; anything that
@@ -247,6 +247,8 @@ struct RawCard {
     #[serde(default)]
     priority: Value,
     #[serde(default)]
+    model: Value,
+    #[serde(default)]
     prompt: String,
     #[serde(default)]
     details: String,
@@ -257,7 +259,9 @@ struct RawCard {
 }
 
 /// The agent's answer, tidied: unknown kinds and priorities fall back to the
-/// defaults, blanks go, and a "split" of fewer than two cards isn't one.
+/// defaults, a model other than Sonnet or Opus is dropped (the project
+/// default stands), blanks go, and a "split" of fewer than two cards isn't
+/// one.
 pub fn parse_drafts(v: &Value) -> Option<CardDrafts> {
     let raw: RawDrafts = serde_json::from_value(v.clone()).ok()?;
     let card = tidy(raw.card)?;
@@ -283,6 +287,7 @@ fn tidy(c: RawCard) -> Option<DraftCard> {
         title,
         kind: serde_json::from_value(c.kind).unwrap_or(CardKind::Feature),
         priority: serde_json::from_value(c.priority).unwrap_or(CardPriority::Normal),
+        model: c.model.as_str().filter(|m| matches!(*m, "sonnet" | "opus")).map(str::to_string),
         prompt: c.prompt.trim().to_string(),
         details: c.details.trim().to_string(),
         acceptance: lines(c.acceptance),
