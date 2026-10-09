@@ -6,6 +6,7 @@ import completeJson from '../fixtures/transcripts/complete.json'
 import { AppStory } from '../mocks/AppStory'
 import { dirtyMain, seedDemo } from '../mocks/backend'
 import type { MockBackend } from '../mocks/backend'
+import { dragTo, pickUp } from '../mocks/drag'
 import { watchAdded } from '../mocks/watchAdded'
 
 /*
@@ -846,6 +847,94 @@ export const ProjectSettingsRunProfilesMenu: Story = {
     await expect(await page().findByText('Web preview deleted.')).toBeInTheDocument()
     await waitFor(() => expect(within(list).queryByText('Web preview')).toBeNull())
     await expect(within(list).getByText('Edit mode tests')).toBeInTheDocument()
+  },
+}
+
+const boardCard = async (title: string) => (await page().findByText(title)).closest('[role="button"]') as HTMLElement
+const column = (name: string) => page().getByRole('region', { name })
+
+/** Dragged with the mouse to Queued's very edge (bottom left): it lands in Queued, and stays. */
+export const BoardDragToQueuedEdge: Story = {
+  args: { path: '/projects/fighter', onBackend: (b) => (backend = b) },
+  play: async () => {
+    const card = await boardCard('Main menu')
+    const r = column('Queued').getBoundingClientRect()
+    await dragTo(card, r.left + 3, r.bottom - 4)
+    await expect(within(column('Queued')).getByText('Main menu')).toBeInTheDocument()
+    await waitFor(() => expect(backend!.cards.find((c) => c.id === 'c7')!.status).toBe('queued'))
+    await new Promise((r) => setTimeout(r, 700))
+    await expect(within(column('Queued')).getByText('Main menu')).toBeInTheDocument()
+    await expect(within(column('Backlog')).queryByText('Main menu')).toBeNull()
+  },
+}
+
+/** Carries `title` over Running (it shows there mid-drag, as any drop target does) and lets go. */
+async function dropOnRunning(title: string, onDrop?: () => void) {
+  const hand = pickUp(await boardCard(title))
+  const r = column('Running').getBoundingClientRect()
+  await hand.moveTo(r.left + r.width / 2, r.bottom - 40)
+  await expect(within(column('Running')).getByText(title)).toBeInTheDocument()
+  onDrop?.()
+  await hand.drop()
+}
+
+/** With an agent free, a Backlog card dropped on Running starts. */
+export const BoardDropOnRunningStarts: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    await dropOnRunning('Main menu')
+    await expect(await page().findByText('FGT-7 handed to an agent.')).toBeInTheDocument()
+    await waitFor(() => expect(within(column('Running')).getByText('Main menu')).toBeInTheDocument())
+  },
+}
+
+/** A Queued card starts the same way. */
+export const BoardDropQueuedOnRunning: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    await dropOnRunning('Jump with coyote time')
+    await expect(await page().findByText('FGT-2 handed to an agent.')).toBeInTheDocument()
+    await waitFor(() => expect(within(column('Running')).getByText('Jump with coyote time')).toBeInTheDocument())
+  },
+}
+
+/** At the agent limit it queues instead, and once dropped never shows in Running. */
+export const BoardDropOnRunningAtLimit: Story = {
+  args: {
+    path: '/projects/fighter',
+    onBackend: (b) => {
+      b.projects.find((p) => p.id === 'fighter')!.maxConcurrent = 1
+    },
+  },
+  play: async () => {
+    let flash: ReturnType<typeof watchAdded> | undefined
+    await dropOnRunning('Main menu', () => (flash = watchAdded(column('Running'), 'Main menu')))
+    await expect(await page().findByText('FGT-7 queued. Agent limit reached.')).toBeInTheDocument()
+    await waitFor(() => expect(within(column('Queued')).getByText('Main menu')).toBeInTheDocument())
+    await expect(within(column('Running')).queryByText('Main menu')).toBeNull()
+    await expect(flash!.seen()).toBe(false)
+  },
+}
+
+/** Running takes no drops from Needs input, Review or Done: it dims, and the card stays. */
+export const BoardRunningRefusesDrops: Story = {
+  args: { path: '/projects/fighter', onBackend: (b) => (backend = b) },
+  play: async () => {
+    for (const [title, from] of [
+      ['Save system', 'Needs input'],
+      ['Hello file', 'Review'],
+      ['Walk and run', 'Done'],
+    ]) {
+      const hand = pickUp(await boardCard(title))
+      const r = column('Running').getBoundingClientRect()
+      await hand.moveTo(r.left + r.width / 2, r.bottom - 40)
+      await expect(column('Running')).toHaveAttribute('aria-disabled', 'true')
+      await hand.drop()
+      await expect(within(column(from)).getByText(title)).toBeInTheDocument()
+    }
+    await new Promise((r) => setTimeout(r, 300))
+    await expect(page().queryByRole('dialog')).toBeNull()
+    await expect(backend!.runs.filter((r) => r.status === 'running')).toHaveLength(1)
   },
 }
 

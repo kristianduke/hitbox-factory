@@ -71,6 +71,8 @@ export function BoardPage() {
   const [blocked, setBlocked] = useState<Card | null>(null)
   // A card picked for Delete from its menu, waiting on the confirm.
   const [deleting, setDeleting] = useState<Card | null>(null)
+  // Cards being started, until the backend says whether they started or queued.
+  const [starting, setStarting] = useState<Set<string>>(new Set())
 
   // Escape clears a selection (when no dialog is open to take the key first).
   useEffect(() => {
@@ -100,6 +102,27 @@ export function BoardPage() {
       },
     )
   }
+
+  /** Start now, from the card menu or a drop on Running: starts it, or queues it at the agent limit. */
+  function startCard(card: Card) {
+    setStarting((s) => new Set(s).add(card.id))
+    start
+      .mutateAsync(card.id)
+      .then((r) =>
+        r.kind === 'queued'
+          ? toast.show(`${card.code} queued. Agent limit reached.`)
+          : toast.success(`${card.code} handed to an agent.`),
+      )
+      .catch((e) => toast.error(`Couldn’t start: ${errorMessage(e)}`))
+      .finally(() =>
+        setStarting((s) => {
+          const next = new Set(s)
+          next.delete(card.id)
+          return next
+        }),
+      )
+  }
+
   const [params, setParams] = useSearchParams()
   const [trackFilter, setTrackFilter] = useState('all')
   // The open card lives in the URL (`?card=…`), so other screens can link to it.
@@ -170,14 +193,7 @@ export function BoardPage() {
           {
             label: 'Start now',
             icon: Play,
-            onSelect: () =>
-              start.mutate(card.id, {
-                onSuccess: (r) =>
-                  r.kind === 'queued'
-                    ? toast.show(`${card.code} queued. Agent limit reached.`)
-                    : toast.success(`${card.code} handed to an agent.`),
-                onError: (e) => toast.error(`Couldn’t start: ${errorMessage(e)}`),
-              }),
+            onSelect: () => startCard(card),
           },
         ]
       case 'review':
@@ -244,12 +260,22 @@ export function BoardPage() {
         columns={columns}
         className="min-h-0 flex-1 px-6 pb-6"
         canMove={(_card, from, to) =>
-          (from === 'review' && to === 'done') || canMoveManually(from as CardStatus, to as CardStatus)
+          (from === 'review' && to === 'done') ||
+          // Onto Running is starting it, from where Start now is offered.
+          (to === 'running' && (from === 'backlog' || from === 'queued')) ||
+          canMoveManually(from as CardStatus, to as CardStatus)
         }
         onChange={(cols, m) => {
           // Approving merges; until it's confirmed the card stays in Review.
           if (m.fromColumnId === 'review' && m.toColumnId === 'done') {
             setMerging(all.find((c) => c.id === m.itemId) ?? null)
+            return false
+          }
+          // Starting can't promise Running (at the agent limit it queues), so
+          // the card stays where it is until the backend has placed it.
+          if (m.toColumnId === 'running' && m.fromColumnId !== 'running') {
+            const card = all.find((c) => c.id === m.itemId)
+            if (card) startCard(card)
             return false
           }
           // The board's view of the filtered columns; fold it back into the full list.
@@ -292,7 +318,7 @@ export function BoardPage() {
               code={card.code}
               title={card.title}
               description={card.prompt.split('\n').find((l) => l.trim()) ?? undefined}
-              corner={<StatusMark status={card.status} />}
+              corner={<StatusMark status={card.status} starting={starting.has(card.id)} />}
               tags={[{ label: kind.label, tone: kind.tone }, ...card.tags.map((t) => ({ label: t.label, tone: t.tone ?? undefined }))]}
               footer={
                 <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-faint">
@@ -438,7 +464,13 @@ export function BoardPage() {
 }
 
 /** What the card is waiting on, at a glance: an agent, you, or nothing. */
-function StatusMark({ status }: { status: CardStatus }) {
+function StatusMark({ status, starting }: { status: CardStatus; starting: boolean }) {
+  if (starting)
+    return (
+      <Badge tone="accent" icon={Working} className="normal-case tracking-normal">
+        starting
+      </Badge>
+    )
   switch (status) {
     case 'running':
       return (
