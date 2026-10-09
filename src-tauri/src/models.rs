@@ -708,6 +708,8 @@ pub enum DiffSource {
     Worktree,
     /// Approved: the merge commit it became.
     Merged,
+    /// Uncommitted changes to tracked files in the project folder (the main checkout).
+    Main,
     /// Nothing to show: never started, or merged before diffs were recorded.
     None,
 }

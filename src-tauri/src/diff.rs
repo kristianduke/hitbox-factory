@@ -193,6 +193,24 @@ pub fn merged_diff(repo: &Path, base: &str, merge_commit: &str) -> AppResult<Car
     }))
 }
 
+/// The project folder's uncommitted changes to tracked files, staged or not:
+/// what stands in the way of a merge. Untracked files aren't included; the
+/// merge leaves them be.
+pub fn main_diff(repo: &Path, base: &str) -> AppResult<CardDiff> {
+    let files = parse_unified(&out(repo, &["diff", "--no-color", "--find-renames", "HEAD"])?);
+    let uncommitted = !files.is_empty();
+    Ok(totals(CardDiff {
+        source: DiffSource::Main,
+        base: base.to_string(),
+        branch: None,
+        commits: vec![],
+        files,
+        additions: 0,
+        deletions: 0,
+        uncommitted,
+    }))
+}
+
 fn untracked(worktree: &Path, path: &str) -> FileDiff {
     let full = worktree.join(path);
     let mut file = FileDiff {

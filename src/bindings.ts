@@ -84,6 +84,17 @@ export const commands = {
 	 *  merge commit once approved.
 	 */
 	cardDiff: (cardId: string) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("card_diff", { cardId })),
+	/**
+	 *  The project folder's uncommitted changes to tracked files: what blocks
+	 *  merging approved work.
+	 */
+	mainChanges: (projectId: string) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("main_changes", { projectId })),
+	/**  Commit the project folder's changes. Returns what's left (nothing). */
+	commitMainChanges: (projectId: string, message: string) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("commit_main_changes", { projectId, message })),
+	/**  Stash the project folder's changes. Returns what's left (nothing). */
+	stashMainChanges: (projectId: string) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("stash_main_changes", { projectId })),
+	/**  Throw away the project folder's changes. The UI asks first. */
+	discardMainChanges: (projectId: string) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("discard_main_changes", { projectId })),
 	usageRecords: (since: number | null) => typedError<UsageRecord[], ErrorPayload>(__TAURI_INVOKE("usage_records", { since })),
 	/**  All-time spend per project, for budgets. */
 	projectSpend: (projectId: string) => typedError<number | null, ErrorPayload>(__TAURI_INVOKE("project_spend", { projectId })),
@@ -373,6 +384,8 @@ export type DiffSource =
 "worktree" | 
 /**  Approved: the merge commit it became. */
 "merged" | 
+/**  Uncommitted changes to tracked files in the project folder (the main checkout). */
+"main" | 
 /**  Nothing to show: never started, or merged before diffs were recorded. */
 "none";
 
@@ -392,7 +405,7 @@ export type EnvVar = {
 	value: string,
 };
 
-export type ErrorKind = "not_found" | "invalid" | "not_a_repo" | "internal";
+export type ErrorKind = "not_found" | "invalid" | "not_a_repo" | "main_dirty" | "internal";
 
 export type ErrorPayload = {
 	kind: ErrorKind,
