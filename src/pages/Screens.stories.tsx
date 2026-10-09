@@ -43,9 +43,11 @@ export const Board: Story = {
   play: async () => {
     const running = await page().findByRole('region', { name: 'Running' })
     await expect(within(running).getByText('Pause menu')).toBeInTheDocument()
-    const mark = within(running).getByText('working')
+    // The status mark is the spinner alone; no word beside it.
+    const mark = within(running).getByRole('img', { name: 'Working' })
     await expect(mark).toBeInTheDocument()
-    // The status mark is bare icon and word: no border, no fill.
+    await expect(within(running).queryByText('working')).toBeNull()
+    // The status mark is bare icon: no border, no fill.
     const style = getComputedStyle(mark)
     await expect(style.borderTopWidth).toBe('0px')
     await expect(style.backgroundColor).toBe('rgba(0, 0, 0, 0)')
