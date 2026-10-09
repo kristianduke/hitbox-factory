@@ -159,9 +159,10 @@ export const commands = {
 	stopProfileRun: (runId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("stop_profile_run", { runId })),
 	/**
 	 *  Answer a profile run waiting at an approve step: `proceed` is Continue,
-	 *  otherwise Cancel (the run ends cancelled).
+	 *  with `edited` as the previous step's result if given; otherwise Cancel
+	 *  (the run ends cancelled).
 	 */
-	answerProfileStep: (runId: string, proceed: boolean) => typedError<null, ErrorPayload>(__TAURI_INVOKE("answer_profile_step", { runId, proceed })),
+	answerProfileStep: (runId: string, proceed: boolean, edited: string | null) => typedError<null, ErrorPayload>(__TAURI_INVOKE("answer_profile_step", { runId, proceed, edited })),
 	/**  This session's profile runs, newest first: one card's, or all of them. */
 	listProfileRuns: (cardId: string | null) => typedError<ProfileRun[], ErrorPayload>(__TAURI_INVOKE("list_profile_runs", { cardId })),
 	/**  This session's profile runs in the project's own folder, newest first. */
@@ -692,20 +693,34 @@ export type ProfileRunStatus =
 /**
  *  One thing a run profile does. Steps run in order, each once the one
  *  before has finished well. Each kind carries its own settings; `name` is
- *  unique within the profile, so steps can be referred to by it.
+ *  unique within the profile, so steps can be referred to by it: `{{name}}`
+ *  in a later step's command, environment or prompt is its result, and
+ *  `{{name.file}}` the path of a file holding it.
  */
 export type ProfileStep = 
 /**
  *  A shell command in the profile's working folder, with its environment
  *  and `$PORT`. Must exit 0 for the next step to start; the last may keep
- *  running (a dev server).
+ *  running (a dev server). Its result is what it printed (stdout).
  */
 { kind: "command"; name: string; command: string } | 
 /**
  *  Pause until a person has looked at the previous step's output and
- *  chosen Continue or Cancel.
+ *  chosen Continue or Cancel. They may edit the previous step's result
+ *  first.
  */
-{ kind: "approve"; name: string };
+{ kind: "approve"; name: string } | 
+/**
+ *  Headless Claude Code in the run's folder, answering `prompt`. Its
+ *  result is the answer. Reads only, unless `allow_edits`.
+ */
+{ kind: "claude"; name: string; prompt: string; 
+/**  `sonnet` or `opus`. */
+model: string; 
+/**  At most this much, and never more than the project's budget has left. */
+budgetUsd: number | null; 
+/**  May edit files (never run commands). */
+allowEdits: boolean };
 
 export type Project = {
 	id: string,
@@ -955,6 +970,13 @@ export type StepRun = {
 	status: StepStatus,
 	/**  A command step's, once it has exited. */
 	exitCode: number | null,
+	/**
+	 *  Once it has finished: what a command printed, or Claude's answer; as
+	 *  edited at an approve step after it.
+	 */
+	result: string | null,
+	/**  A Claude step's, when known. */
+	costUsd: number | null,
 };
 
 export type StepStatus = 

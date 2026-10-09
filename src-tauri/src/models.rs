@@ -828,23 +828,38 @@ pub struct EnvVar {
 
 /// One thing a run profile does. Steps run in order, each once the one
 /// before has finished well. Each kind carries its own settings; `name` is
-/// unique within the profile, so steps can be referred to by it.
+/// unique within the profile, so steps can be referred to by it: `{{name}}`
+/// in a later step's command, environment or prompt is its result, and
+/// `{{name.file}}` the path of a file holding it.
 #[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum ProfileStep {
     /// A shell command in the profile's working folder, with its environment
     /// and `$PORT`. Must exit 0 for the next step to start; the last may keep
-    /// running (a dev server).
+    /// running (a dev server). Its result is what it printed (stdout).
     Command { name: String, command: String },
     /// Pause until a person has looked at the previous step's output and
-    /// chosen Continue or Cancel.
+    /// chosen Continue or Cancel. They may edit the previous step's result
+    /// first.
     Approve { name: String },
+    /// Headless Claude Code in the run's folder, answering `prompt`. Its
+    /// result is the answer. Reads only, unless `allow_edits`.
+    Claude {
+        name: String,
+        prompt: String,
+        /// `sonnet` or `opus`.
+        model: String,
+        /// At most this much, and never more than the project's budget has left.
+        budget_usd: Option<f64>,
+        /// May edit files (never run commands).
+        allow_edits: bool,
+    },
 }
 
 impl ProfileStep {
     pub fn name(&self) -> &str {
         match self {
-            ProfileStep::Command { name, .. } | ProfileStep::Approve { name } => name,
+            ProfileStep::Command { name, .. } | ProfileStep::Approve { name } | ProfileStep::Claude { name, .. } => name,
         }
     }
 
@@ -945,6 +960,11 @@ pub struct StepRun {
     pub status: StepStatus,
     /// A command step's, once it has exited.
     pub exit_code: Option<i32>,
+    /// Once it has finished: what a command printed, or Claude's answer; as
+    /// edited at an approve step after it.
+    pub result: Option<String>,
+    /// A Claude step's, when known.
+    pub cost_usd: Option<f64>,
 }
 
 /// A profile running (or recently run) in a card's worktree, or in its

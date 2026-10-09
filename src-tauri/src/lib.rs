@@ -187,8 +187,10 @@ pub fn run() {
             // tauri.conf.json misses an overridden one.
             app.asset_protocol_scope().allow_directory(&data_dir, true)?;
             let conn = db::open(&data_dir.join("factory.db"))?;
-            // Runs from a previous session can't be reattached; settle them.
+            // Runs from a previous session can't be reattached; settle them,
+            // and clear away any profile run's results files left by a crash.
             run_store::sweep_orphaned_runs(&conn)?;
+            let _ = std::fs::remove_dir_all(profile_runner::results_root(&data_dir));
             app.manage(AppState {
                 db: Mutex::new(conn),
                 data_dir,

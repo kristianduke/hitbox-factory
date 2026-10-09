@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
 use serde::Deserialize;
@@ -132,14 +132,25 @@ pub(crate) fn ask(
 
     let mut cmd = read_only_command(&claude, project, schema, rules, remaining);
     runner::set_billing_env(&mut cmd, api_key.as_deref());
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
+    run(cmd, text, request_id, &mut |_| {})
+}
 
-    run(cmd, &claude, text, request_id, &mut |_| {})
+/// How a `claude -p` is asked: where, with which model, what it may spend,
+/// and whether it may change files.
+pub struct Call<'a> {
+    pub cwd: &'a Path,
+    pub model: &'a str,
+    /// Answer through `--json-schema`; none for a free-text answer.
+    pub schema: Option<&'a str>,
+    /// Appended to Claude Code's system prompt.
+    pub rules: &'a str,
+    pub budget_cap: Option<f64>,
+    /// Edit, Write and NotebookEdit allowed. The shell stays off either way:
+    /// running commands is a command step's job, where the person sees it.
+    pub allow_edits: bool,
+    /// The few git commands that only read history (`git log`, `git show`,
+    /// `git diff`...) allowed, and no other shell.
+    pub git_reads: bool,
 }
 
 /// The `claude -p` that `ask` runs: in the repository, reading only. Whatever
@@ -151,22 +162,65 @@ pub fn read_only_command(
     rules: &str,
     budget_cap: Option<f64>,
 ) -> Command {
+    command(
+        claude,
+        &Call {
+            cwd: Path::new(&project.repo_path),
+            model: &project.default_model,
+            schema,
+            rules,
+            budget_cap,
+            allow_edits: false,
+            git_reads: false,
+        },
+    )
+}
+
+/// A `claude -p` taking stream-json, as `call` says. Whatever would ask
+/// permission is refused; the shell is off (but for reading git history, if
+/// allowed), and so are edits unless allowed.
+pub fn command(claude: &Path, call: &Call) -> Command {
     let mut cmd = Command::new(claude);
-    cmd.current_dir(&project.repo_path)
+    cmd.current_dir(call.cwd)
         .args(["-p", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json"])
-        .args(["--model", &project.default_model, "--effort", EFFORT]);
-    if let Some(schema) = schema {
+        .args(["--model", call.model, "--effort", EFFORT]);
+    if let Some(schema) = call.schema {
         cmd.args(["--json-schema", schema]);
     }
-    cmd.args(["--append-system-prompt", rules])
+    cmd.args(["--append-system-prompt", call.rules])
         .args(["--permission-mode", "dontAsk", "--strict-mcp-config", "--no-session-persistence"]);
-    if let Some(cap) = budget_cap {
+    if let Some(cap) = call.budget_cap {
         cmd.args(["--max-budget-usd", &format!("{cap:.4}")]);
     }
-    // Variadic, so it goes last.
-    cmd.args(["--disallowedTools", "Bash", "PowerShell", "Edit", "Write", "NotebookEdit"]);
+    // Variadic, so they go last.
+    let mut allowed: Vec<&str> = Vec::new();
+    let mut denied: Vec<&str> = vec!["PowerShell"];
+    if call.git_reads {
+        allowed.extend(GIT_READS);
+    } else {
+        denied.insert(0, "Bash");
+    }
+    if call.allow_edits {
+        allowed.extend(EDITS);
+    } else {
+        denied.extend(EDITS);
+    }
+    if !allowed.is_empty() {
+        cmd.arg("--allowedTools").args(allowed);
+    }
+    cmd.arg("--disallowedTools").args(denied);
     cmd
 }
+
+const EDITS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
+const GIT_READS: [&str; 6] = [
+    "Bash(git log:*)",
+    "Bash(git show:*)",
+    "Bash(git diff:*)",
+    "Bash(git status:*)",
+    "Bash(git describe:*)",
+    "Bash(git rev-parse:*)",
+];
 
 /// Why a `result` event carries no usable answer, for an error message.
 pub(crate) fn failure(result: &Value) -> String {
@@ -180,32 +234,44 @@ pub(crate) fn failure(result: &Value) -> String {
 
 /// Start `cmd` (a `claude -p` taking stream-json), send it `text`, and wait
 /// for its `result` event. Every stdout line goes past `on_line` on the way.
-/// Call inside `tracked`, so Cancel can reach it.
-pub(crate) fn run(
-    mut cmd: Command,
-    claude: &Path,
-    text: &str,
-    request_id: &str,
-    on_line: &mut dyn FnMut(&str),
-) -> AppResult<Value> {
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| AppError::Other(format!("Couldn't start Claude Code ({}): {e}", claude.display())))?;
-
-    #[cfg(windows)]
-    if let Some(job) = runner::agent_job() {
-        use std::os::windows::io::AsRawHandle;
-        let _ = job.assign_process(child.as_raw_handle() as isize);
-    }
-
-    // Cancelled before it was even up: don't start.
-    let cancelled = {
+/// Call inside `tracked`, so Cancel can reach it. The process joins the app's
+/// job object, so it ends with the app.
+pub(crate) fn run(cmd: Command, text: &str, request_id: &str, on_line: &mut dyn FnMut(&str)) -> AppResult<Value> {
+    let mut started = |child: &Child| {
+        #[cfg(windows)]
+        if let Some(job) = runner::agent_job() {
+            use std::os::windows::io::AsRawHandle;
+            let _ = job.assign_process(child.as_raw_handle() as isize);
+        }
         let mut drafts = lock();
         let d = drafts.entry(request_id.to_string()).or_default();
         d.pid = Some(child.id());
-        d.cancelled
+        !d.cancelled
     };
-    if cancelled {
+    run_with(cmd, text, &mut started, on_line)
+}
+
+/// `run`, for a caller that tracks the process itself: `started` gets it as
+/// soon as it's up (to put it in a job object, and note its pid for a
+/// stop) and answers whether to carry on. No window, and stdio piped.
+pub fn run_with(
+    mut cmd: Command,
+    text: &str,
+    started: &mut dyn FnMut(&Child) -> bool,
+    on_line: &mut dyn FnMut(&str),
+) -> AppResult<Value> {
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let mut child = cmd.spawn().map_err(|e| {
+        AppError::Other(format!("Couldn't start Claude Code ({}): {e}", Path::new(cmd.get_program()).display()))
+    })?;
+
+    // Cancelled before it was even up: don't start.
+    if !started(&child) {
         let _ = runner::kill_tree(child.id());
         let _ = child.wait();
         return Err(AppError::Invalid("Cancelled.".into()));

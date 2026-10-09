@@ -127,6 +127,46 @@ fn steps_are_read_and_named() {
 }
 
 #[test]
+fn claude_and_approve_steps_are_read() {
+    let p = parse_profile(&json!({
+        "name": "Release",
+        "steps": [
+            { "kind": "command", "name": "check", "command": "npm run check", "prompt": "" },
+            { "kind": "claude", "name": "notes", "command": "", "prompt": " Write release notes. " },
+            { "kind": "approve", "name": "edit-notes", "command": "", "prompt": "" },
+            { "kind": "claude", "name": "empty", "command": "", "prompt": " " },
+            { "kind": "command", "name": "release", "command": "npm run release -- --notes-file {{notes.file}}", "prompt": "" }
+        ]
+    }))
+    .unwrap();
+    assert_eq!(
+        p.steps,
+        vec![
+            ProfileStep::Command { name: "check".into(), command: "npm run check".into() },
+            // Reading only, on Sonnet, with no budget of its own.
+            ProfileStep::Claude {
+                name: "notes".into(),
+                prompt: "Write release notes.".into(),
+                model: "sonnet".into(),
+                budget_usd: None,
+                allow_edits: false,
+            },
+            ProfileStep::Approve { name: "edit-notes".into() },
+            ProfileStep::Command { name: "release".into(), command: "npm run release -- --notes-file {{notes.file}}".into() },
+        ]
+    );
+
+    // Only pauses: nothing to run.
+    assert!(parse_profile(&json!({ "name": "Wait", "steps": [{ "kind": "approve", "name": "check" }] })).is_none());
+
+    // The rules show the way, with the Release example.
+    let rules = prompt::profile_maker_rules();
+    for needle in ["`{{name}}`", "`{{name.file}}`", "--notes-file {{notes.file}}", "Write release notes from git log"] {
+        assert!(rules.contains(needle), "missing {needle:?} in:\n{rules}");
+    }
+}
+
+#[test]
 fn the_hint_comes_with_the_project_around_it() {
     let db = open_in_memory().unwrap();
     let mut project = create_project(

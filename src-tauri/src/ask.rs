@@ -36,12 +36,14 @@ fn answer(app: &AppHandle, project_id: &str, question: &str, request_id: &str) -
     };
     let text = prompt::ask_prompt(&project, question);
     let result = card_maker::ask(app, &project, None, &prompt::ask_rules(), &text, request_id)?;
-    parse_answer(&result).ok_or_else(|| {
-        let why = match result["subtype"].as_str() {
-            Some("success") => "it finished without an answer".into(),
-            _ => card_maker::failure(&result),
-        };
-        AppError::Other(format!("Claude didn't answer: {why}."))
+    answer_or_why(&result).map_err(|why| AppError::Other(format!("Claude didn't answer: {why}.")))
+}
+
+/// The answer in a `result` event, or why there isn't one.
+pub(crate) fn answer_or_why(result: &Value) -> Result<String, String> {
+    parse_answer(result).ok_or_else(|| match result["subtype"].as_str() {
+        Some("success") => "it finished without an answer".into(),
+        _ => card_maker::failure(result),
     })
 }
 
