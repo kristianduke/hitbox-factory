@@ -23,7 +23,7 @@ import { useParams, useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { useBatches, useCards, useCheckpoints, useDeleteCard, useMoveCard, useMoveCards, useProject } from '../api/queries'
 import { cardRunsQuery, isMainDirty, useRunActions, useRuns, useStopRun } from '../api/runs'
-import type { Card, CardStatus, Run } from '../bindings'
+import type { Card, CardStatus, Run, StartOutcome } from '../bindings'
 import { FollowUpsButton } from '../components/agent/FollowUpsButton'
 import { KanbanBoard } from '../components/kanban/KanbanBoard'
 import type { KanbanColumnData } from '../components/kanban/KanbanBoard'
@@ -49,6 +49,7 @@ import {
   statusTitle,
   trackColour,
   tracksOf,
+  unfinishedChain,
   waitingOn,
 } from '../domain'
 import { useCardDensity } from '../lib/cardDensity'
@@ -88,6 +89,9 @@ export function BoardPage() {
   const [batching, setBatching] = useState<BatchFormFor | null>(null)
   // Cards being started, until the backend says whether they started or queued.
   const [starting, setStarting] = useState<Set<string>>(new Set())
+  // A card on its way to Queued or Running while cards it depends on haven't started:
+  // those cards, and `go`, which does the move once the person has answered.
+  const [asking, setAsking] = useState<{ card: Card; deps: Card[]; go: () => Promise<boolean> } | null>(null)
 
   // Escape clears a selection (when no dialog is open to take the key first).
   useEffect(() => {
@@ -118,17 +122,22 @@ export function BoardPage() {
     )
   }
 
-  /** Start now, from the card menu or a drop on Running: starts it, or queues it at the agent limit. */
-  function startCard(card: Card) {
+  /** Start now, from the card menu or a drop on Running: starts it, or queues it at the agent limit. Null if it failed. */
+  function startCard(card: Card, quiet = false): Promise<StartOutcome | null> {
     setStarting((s) => new Set(s).add(card.id))
-    start
+    return start
       .mutateAsync(card.id)
-      .then((r) =>
-        r.kind === 'queued'
-          ? toast.show(queuedMessage(card.code, r.waitingOn))
-          : toast.success(`${card.code} handed to an agent.`),
-      )
-      .catch((e) => toast.error(`Couldn’t start: ${errorMessage(e)}`))
+      .then((r) => {
+        if (!quiet)
+          r.kind === 'queued'
+            ? toast.show(queuedMessage(card.code, r.waitingOn))
+            : toast.success(`${card.code} handed to an agent.`)
+        return r
+      })
+      .catch((e) => {
+        toast.error(`Couldn’t start ${card.code}: ${errorMessage(e)}`)
+        return null
+      })
       .finally(() =>
         setStarting((s) => {
           const next = new Set(s)
@@ -136,6 +145,30 @@ export function BoardPage() {
           return next
         }),
       )
+  }
+
+  /** The cards `card` depends on, deepest first, when any of them could be started; else none. */
+  function startableDeps(card: Card) {
+    const deps = unfinishedChain(card, all)
+    return deps.some((d) => d.status === 'backlog') ? deps : []
+  }
+
+  /** Move to Queued or Running (`go` does it), asking first about cards it depends on that haven't started. */
+  function beforeStart(card: Card, go: () => Promise<boolean>) {
+    const deps = startableDeps(card)
+    if (deps.length) setAsking({ card, deps, go })
+    else void go()
+  }
+
+  /** "Start them too": the card first, then each dependency in start order. The scheduler gates the rest. */
+  async function startWithDeps({ deps, go }: NonNullable<typeof asking>) {
+    setAsking(null)
+    if (!(await go())) return
+    const started: string[] = []
+    for (const d of deps.filter((d) => d.status === 'backlog')) {
+      if (await startCard(d, true)) started.push(d.code)
+    }
+    if (started.length) toast.show(`${started.join(', ')} started or queued.`)
   }
 
   const [density, setDensity] = useCardDensity()
@@ -256,7 +289,7 @@ export function BoardPage() {
           {
             label: 'Start now',
             icon: Play,
-            onSelect: () => startCard(card),
+            onSelect: () => beforeStart(card, async () => (await startCard(card)) !== null),
           },
         ]
       case 'review':
@@ -283,7 +316,13 @@ export function BoardPage() {
   function moveToEnd(card: Card, status: CardStatus) {
     const index = all.filter((c) => c.status === status).length
     const optimistic = all.map((c) => (c.id === card.id ? { ...c, status, position: index } : c))
-    move.mutate({ id: card.id, status, index, optimistic }, { onError: moveFailed(status) })
+    const go = () =>
+      move.mutateAsync({ id: card.id, status, index, optimistic }).then(
+        () => true,
+        (e) => (moveFailed(status)(e), false),
+      )
+    if (status === 'queued') beforeStart(card, go)
+    else void go()
   }
 
   function copyCode(card: Card) {
@@ -347,9 +386,12 @@ export function BoardPage() {
           // the card stays where it is until the backend has placed it.
           if (m.toColumnId === 'running' && m.fromColumnId !== 'running') {
             const card = all.find((c) => c.id === m.itemId)
-            if (card) startCard(card)
+            if (card) beforeStart(card, async () => (await startCard(card)) !== null)
             return false
           }
+          // Queueing asks about its dependencies first; the card stays put until answered.
+          const dropped = m.toColumnId === 'queued' && m.fromColumnId !== 'queued' ? all.find((c) => c.id === m.itemId) : undefined
+          const waits = dropped ? startableDeps(dropped) : []
           // The board's view of the filtered columns; fold it back into the full list.
           const placed = new Map<string, { status: CardStatus; position: number }>()
           for (const col of cols) col.items.forEach((c, i) => placed.set(c.id, { status: col.id as CardStatus, position: i }))
@@ -361,10 +403,17 @@ export function BoardPage() {
             .filter((c) => c.status === m.toColumnId && c.id !== m.itemId)
             .sort((a, b) => a.position - b.position)
           const index = after ? fullColumn.findIndex((c) => c.id === after.id) + 1 : 0
-          move.mutate(
-            { id: m.itemId, status: m.toColumnId as CardStatus, index, optimistic },
-            { onError: moveFailed(m.toColumnId as CardStatus) },
-          )
+          const status = m.toColumnId as CardStatus
+          const go = () =>
+            move.mutateAsync({ id: m.itemId, status, index, optimistic }).then(
+              () => true,
+              (e) => (moveFailed(status)(e), false),
+            )
+          if (dropped && waits.length) {
+            setAsking({ card: dropped, deps: waits, go })
+            return false
+          }
+          void go()
         }}
         onOpenCard={(c) => setEditing({ kind: 'edit', id: c.id })}
         selectedIds={selected}
@@ -515,6 +564,43 @@ export function BoardPage() {
       />
 
       <Dialog
+        open={asking !== null}
+        onClose={() => setAsking(null)}
+        title="Start what it depends on?"
+        description={`${asking?.card.code ?? 'This card'} waits on these cards.`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setAsking(null)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                if (!asking) return
+                const { go } = asking
+                setAsking(null)
+                void go()
+              }}
+            >
+              Just this card
+            </Button>
+            <Button variant="primary" icon={Play} onClick={() => asking && void startWithDeps(asking)}>
+              Start them too
+            </Button>
+          </>
+        }
+      >
+        <ul aria-label="Unfinished cards" className="flex flex-col divide-y divide-line border border-line bg-canvas/60 text-sm">
+          {asking?.deps.map((d) => (
+            <li key={d.id} className="flex items-baseline gap-2 px-3 py-2">
+              <span className="font-mono text-xs text-fg-muted">{d.code}</span>
+              <span className="min-w-0 flex-1 truncate">{d.title}</span>
+              <span className="shrink-0 text-xs text-fg-faint">{DEP_NOTE[d.status]}</span>
+            </li>
+          ))}
+        </ul>
+      </Dialog>
+
+      <Dialog
         open={deleting !== null}
         onClose={() => setDeleting(null)}
         title={`Delete ${deleting?.code ?? 'card'}?`}
@@ -552,6 +638,16 @@ export function BoardPage() {
       />
     </div>
   )
+}
+
+/** What becomes of a dependency when "Start them too" is chosen. */
+const DEP_NOTE: Record<CardStatus, string> = {
+  backlog: 'will start',
+  queued: 'already queued',
+  running: 'already running',
+  needs_input: 'needs input',
+  review: 'waiting on review',
+  done: '',
 }
 
 /** What the card is waiting on, at a glance: an agent, you, or nothing. */
