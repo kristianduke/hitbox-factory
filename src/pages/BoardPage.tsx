@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
+  AlignLeft,
   Archive,
   ArrowRight,
   CheckCheck,
@@ -31,6 +32,7 @@ import { Button } from '../components/ui/Button'
 import type { ContextMenuEntry } from '../components/ui/ContextMenu'
 import { Dialog } from '../components/ui/Dialog'
 import { Skeleton } from '../components/ui/Loading'
+import { Segmented } from '../components/ui/Segmented'
 import { Select } from '../components/ui/Select'
 import { useToast } from '../components/ui/Toast'
 import {
@@ -46,6 +48,7 @@ import {
   trackColour,
   tracksOf,
 } from '../domain'
+import { useCardDensity } from '../lib/cardDensity'
 import { cx } from '../lib/cx'
 import { BatchForm } from './BatchForm'
 import type { BatchFormFor } from './BatchForm'
@@ -132,6 +135,8 @@ export function BoardPage() {
       )
   }
 
+  const [density, setDensity] = useCardDensity()
+  const detailed = density === 'detailed'
   const [params, setParams] = useSearchParams()
   const [trackFilter, setTrackFilter] = useState('all')
   // The open card lives in the URL (`?card=…`), so other screens can link to it.
@@ -279,6 +284,15 @@ export function BoardPage() {
         <div className="w-56">
           <Select value={trackFilter} onChange={setTrackFilter} options={trackOptions} aria-label="Filter by track" />
         </div>
+        <Segmented
+          label="Card size"
+          value={density}
+          onChange={setDensity}
+          options={[
+            { value: 'compact', label: 'Compact' },
+            { value: 'detailed', label: 'Detailed' },
+          ]}
+        />
         {selected.size > 0 ? (
           <div role="toolbar" aria-label="Selected cards" className="fade-in flex items-center gap-2">
             <span className="text-xs text-fg-secondary">{selected.size} selected</span>
@@ -360,7 +374,7 @@ export function BoardPage() {
             <KanbanCard
               code={card.code}
               title={card.title}
-              description={card.prompt.split('\n').find((l) => l.trim()) ?? undefined}
+              description={detailed ? card.prompt.split('\n').find((l) => l.trim()) : undefined}
               corner={<StatusMark status={card.status} starting={starting.has(card.id)} />}
               tags={[{ label: kind.label, tone: kind.tone }, ...card.tags.map((t) => ({ label: t.label, tone: t.tone ?? undefined }))]}
               footer={
@@ -376,6 +390,11 @@ export function BoardPage() {
                     </span>
                   )}
                   <span className="font-mono">{modelLabel(card.model ?? project.data!.defaultModel)}</span>
+                  {!detailed && card.prompt.trim() && (
+                    <span className="flex items-center" title="Has a description">
+                      <AlignLeft size={11} strokeWidth={1.75} aria-label="Has a description" />
+                    </span>
+                  )}
                   {card.attachments.length > 0 && (
                     <span className="flex items-center gap-0.5" title={`${card.attachments.length} attachments`}>
                       <Paperclip size={11} strokeWidth={1.75} aria-hidden="true" />

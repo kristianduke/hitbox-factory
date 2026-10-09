@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { HelpCircle, LoaderCircle } from 'lucide-react'
+import { AlignLeft, HelpCircle, LoaderCircle } from 'lucide-react'
 import { expect, within } from 'storybook/test'
 import { Badge } from '../ui/Badge'
 import { KanbanCard } from './KanbanCard'
@@ -41,6 +41,23 @@ async function expectTitleClear(canvasElement: HTMLElement, title: string) {
 }
 
 export const Default: Story = {}
+
+/** Compact: no description text; a small icon in the footer says there is one. */
+export const Compact: Story = {
+  args: {
+    description: undefined,
+    footer: (
+      <span className="flex items-center text-fg-faint" title="Has a description">
+        <AlignLeft size={11} strokeWidth={1.75} aria-label="Has a description" />
+      </span>
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.getByTitle('Has a description')).toBeInTheDocument()
+    await expect(canvas.queryByText(/Drag handles/)).toBeNull()
+  },
+}
 export const Minimal: Story = { args: { code: undefined, description: undefined, tags: [], assignee: undefined } }
 export const Warning: Story = { args: { tags: [{ label: 'Blocked', tone: 'danger' }, { label: 'Needs art', tone: 'warn' }] } }
 

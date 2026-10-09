@@ -3,6 +3,7 @@ import { emit } from '@tauri-apps/api/event'
 import { expect, spyOn, userEvent, waitFor, within } from 'storybook/test'
 import type { TranscriptItem } from '../bindings'
 import completeJson from '../fixtures/transcripts/complete.json'
+import { CARD_DENSITY_KEY } from '../lib/cardDensity'
 import { AppStory } from '../mocks/AppStory'
 import { dirtyMain, seedBatches, seedDemo } from '../mocks/backend'
 import type { MockBackend } from '../mocks/backend'
@@ -50,6 +51,57 @@ export const Board: Story = {
     // Dash waits on Movement, which isn't complete.
     const queued = page().getByRole('region', { name: 'Queued' })
     await expect(within(queued).getByText('after Movement')).toBeInTheDocument()
+  },
+}
+
+/**
+ * Compact cards (the default) show an icon for a prompt, no text; Detailed
+ * shows the first line instead. A card with no prompt has neither. The choice
+ * is kept for next time.
+ */
+export const BoardCardSize: Story = {
+  args: {
+    path: '/projects/fighter',
+    seed: (b) => {
+      seedDemo(b)
+      localStorage.removeItem(CARD_DENSITY_KEY)
+      b.cards.find((c) => c.id === 'c7')!.prompt = ''
+    },
+  },
+  play: async () => {
+    const card = async (title: string) => (await page().findByText(title)).closest('article') as HTMLElement
+    const line = 'Add a dash on Shift with an 8-frame i-frame window.'
+    const compact = await page().findByRole('radio', { name: 'Compact' })
+    await expect(compact).toBeChecked()
+    await expect(within(await card('Dash ability')).getByTitle('Has a description')).toBeInTheDocument()
+    await expect(page().queryByText(line)).toBeNull()
+    await expect(within(await card('Main menu')).queryByTitle('Has a description')).toBeNull()
+
+    await userEvent.click(page().getByRole('radio', { name: 'Detailed' }))
+    await expect(await page().findByText(line)).toBeInTheDocument()
+    await expect(within(await card('Dash ability')).queryByTitle('Has a description')).toBeNull()
+    await expect(localStorage.getItem(CARD_DENSITY_KEY)).toBe('detailed')
+
+    await userEvent.click(page().getByRole('radio', { name: 'Compact' }))
+    await waitFor(() => expect(page().queryByText(line)).toBeNull())
+    await expect(within(await card('Dash ability')).getByTitle('Has a description')).toBeInTheDocument()
+    localStorage.removeItem(CARD_DENSITY_KEY)
+  },
+}
+
+/** Detailed was picked last time: the board opens that way. */
+export const BoardCardSizeRemembered: Story = {
+  args: {
+    path: '/projects/fighter',
+    seed: (b) => {
+      seedDemo(b)
+      localStorage.setItem(CARD_DENSITY_KEY, 'detailed')
+    },
+  },
+  play: async () => {
+    await expect(await page().findByText('Add a dash on Shift with an 8-frame i-frame window.')).toBeInTheDocument()
+    await expect(page().getByRole('radio', { name: 'Detailed' })).toBeChecked()
+    localStorage.removeItem(CARD_DENSITY_KEY)
   },
 }
 
