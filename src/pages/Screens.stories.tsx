@@ -329,6 +329,88 @@ export const Checkpoints: Story = {
   },
 }
 
+/** Ask, idle: nothing to ask until there's a question. */
+export const Ask: Story = {
+  args: { path: '/projects/fighter/ask' },
+  play: async () => {
+    await expect(await page().findByRole('link', { name: 'Ask', current: 'page' })).toBeInTheDocument()
+    await expect(page().getByRole('button', { name: 'Ask' })).toBeDisabled()
+  },
+}
+
+async function askQuestion(question = 'How does the runner pick a worktree?') {
+  await userEvent.type(await page().findByLabelText('Question'), question)
+  await userEvent.click(page().getByRole('button', { name: 'Ask' }))
+}
+
+/** Ask, answered: the answer comes back as markdown, citing files. */
+export const AskAnswered: Story = {
+  args: { path: '/projects/fighter/ask' },
+  play: async () => {
+    await askQuestion()
+    const answer = await page().findByRole('region', { name: 'Answer' })
+    await expect(within(answer).getByText('How does the runner pick a worktree?', { selector: 'em' })).toBeInTheDocument()
+    await expect(within(answer).getByText('Assets/Scripts/Runner.cs:42', { exact: false })).toBeInTheDocument()
+    await expect(page().getByRole('button', { name: 'Ask' })).toBeEnabled()
+  },
+}
+
+/** Ask, working: the agent is reading; Cancel is on offer. */
+export const AskLoading: Story = {
+  args: {
+    path: '/projects/fighter/ask',
+    seed: (b) => {
+      seedDemo(b)
+      b.draftDelay = 60_000
+    },
+  },
+  play: async () => {
+    await askQuestion()
+    await expect(await page().findByText('Reading the repository.')).toBeInTheDocument()
+    await expect(page().getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
+    await expect(page().getByLabelText('Question')).toBeDisabled()
+  },
+}
+
+/** Ask, cancelled while working: the agent is stopped and the page says so. */
+export const AskCancelled: Story = {
+  args: {
+    path: '/projects/fighter/ask',
+    seed: (b) => {
+      seedDemo(b)
+      b.draftDelay = 60_000
+    },
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    await askQuestion()
+    await userEvent.click(await page().findByRole('button', { name: 'Cancel' }))
+    await expect(await page().findByText('Cancelled.')).toBeInTheDocument()
+    await waitFor(() => expect(backend!.cancelledQuestions).toHaveLength(1))
+    await expect(page().queryByText('Reading the repository.')).toBeNull()
+    await expect(page().getByRole('button', { name: 'Ask' })).toBeEnabled()
+  },
+}
+
+/** Ask, failing: the error shows inline and the question can go again. */
+export const AskFails: Story = {
+  args: {
+    path: '/projects/fighter/ask',
+    seed: (b) => {
+      seedDemo(b)
+      b.askError = "Claude didn't answer: an error during execution."
+    },
+  },
+  play: async () => {
+    await askQuestion()
+    await expect(await page().findByText("Claude didn't answer: an error during execution.")).toBeInTheDocument()
+    await expect(page().getByRole('button', { name: 'Ask' })).toBeEnabled()
+    await expect(page().queryByRole('region', { name: 'Answer' })).toBeNull()
+  },
+}
+
 export const ProjectSettings: Story = { args: { path: '/projects/fighter/settings' } }
 
 const sections = () => within(page().getByRole('navigation', { name: 'Sections' }))

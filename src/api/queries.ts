@@ -208,6 +208,18 @@ export function useCancelCardDraft() {
   return useMutation({ mutationFn: (requestId: string) => unwrap(commands.cancelCardDraft(requestId)) })
 }
 
+/** Ask: an agent reads the repository and answers a question, in markdown. Read-only. */
+export function useAskProject(projectId: string) {
+  return useMutation({
+    mutationFn: ({ question, requestId }: { question: string; requestId: string }) =>
+      unwrap(commands.askProject(projectId, question, requestId)),
+  })
+}
+
+export function useCancelQuestion() {
+  return useMutation({ mutationFn: (requestId: string) => unwrap(commands.cancelQuestion(requestId)) })
+}
+
 /** Several new cards, one after another so their numbers follow the given order. */
 export function useCreateCards(projectId: string) {
   const qc = useQueryClient()

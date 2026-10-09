@@ -8,7 +8,7 @@
 //! Nothing is saved here: the drafts go back to the UI, which creates the
 //! cards the person picks.
 //!
-//! The Profile Maker asks its agent the same way (`tracked`, `ask`).
+//! The Profile Maker and Ask ask their agents the same way (`tracked`, `ask`).
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
@@ -25,10 +25,11 @@ use crate::error::{AppError, AppResult};
 use crate::models::*;
 use crate::{prompt, run_store, runner, store};
 
-/// Writing a card is a short job; it doesn't need the project's full effort.
+/// Writing a card (or a profile, or an answer) is a short job; it doesn't
+/// need the project's full effort.
 const EFFORT: &str = "medium";
 
-/// Drafts in flight (cards or profiles), by the id the UI gave them, so
+/// Drafts in flight (cards, profiles, questions), by the id the UI gave them, so
 /// Cancel can stop one.
 #[derive(Default)]
 struct Draft {
@@ -106,18 +107,19 @@ fn write(
         (project, cards, checkpoint)
     };
     let text = prompt::draft_prompt(&project, &cards, checkpoint.as_ref(), request);
-    let result = ask(app, &project, &prompt::draft_schema(), &prompt::card_maker_rules(), &text, request_id)?;
+    let result = ask(app, &project, Some(&prompt::draft_schema()), &prompt::card_maker_rules(), &text, request_id)?;
     parse_drafts(&result["structured_output"])
         .ok_or_else(|| AppError::Other(format!("The Card Maker didn't write a card: {}.", failure(&result))))
 }
 
-/// One read-only `claude -p` in the project's repository, answering through
-/// `schema`. Returns its `result` event; the answer is `structured_output`.
-/// Call inside `tracked`, so Cancel can reach it.
+/// One read-only `claude -p` in the project's repository. With a `schema`
+/// it answers through `--json-schema` and the answer is the `result` event's
+/// `structured_output`; without one, it answers in markdown, in `result`.
+/// Returns the `result` event. Call inside `tracked`, so Cancel can reach it.
 pub(crate) fn ask(
     app: &AppHandle,
     project: &Project,
-    schema: &str,
+    schema: Option<&str>,
     rules: &str,
     text: &str,
     request_id: &str,
@@ -128,19 +130,7 @@ pub(crate) fn ask(
     let remaining = runner::budget_remaining(&state, project)?;
     let claude = runner::resolve_claude(&settings)?;
 
-    let mut cmd = Command::new(&claude);
-    cmd.current_dir(&project.repo_path)
-        .args(["-p", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json"])
-        .args(["--model", &project.default_model, "--effort", EFFORT])
-        .args(["--json-schema", schema])
-        .args(["--append-system-prompt", rules])
-        // Reading only: whatever would ask permission is refused.
-        .args(["--permission-mode", "dontAsk", "--strict-mcp-config", "--no-session-persistence"]);
-    if let Some(cap) = remaining {
-        cmd.args(["--max-budget-usd", &format!("{cap:.4}")]);
-    }
-    // Variadic, so it goes last.
-    cmd.args(["--disallowedTools", "Bash", "PowerShell", "Edit", "Write", "NotebookEdit"]);
+    let mut cmd = read_only_command(&claude, project, schema, rules, remaining);
     runner::set_billing_env(&mut cmd, api_key.as_deref());
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
@@ -150,6 +140,32 @@ pub(crate) fn ask(
     }
 
     run(cmd, &claude, text, request_id, &mut |_| {})
+}
+
+/// The `claude -p` that `ask` runs: in the repository, reading only. Whatever
+/// would ask permission is refused, and edits and the shell are off outright.
+pub fn read_only_command(
+    claude: &Path,
+    project: &Project,
+    schema: Option<&str>,
+    rules: &str,
+    budget_cap: Option<f64>,
+) -> Command {
+    let mut cmd = Command::new(claude);
+    cmd.current_dir(&project.repo_path)
+        .args(["-p", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json"])
+        .args(["--model", &project.default_model, "--effort", EFFORT]);
+    if let Some(schema) = schema {
+        cmd.args(["--json-schema", schema]);
+    }
+    cmd.args(["--append-system-prompt", rules])
+        .args(["--permission-mode", "dontAsk", "--strict-mcp-config", "--no-session-persistence"]);
+    if let Some(cap) = budget_cap {
+        cmd.args(["--max-budget-usd", &format!("{cap:.4}")]);
+    }
+    // Variadic, so it goes last.
+    cmd.args(["--disallowedTools", "Bash", "PowerShell", "Edit", "Write", "NotebookEdit"]);
+    cmd
 }
 
 /// Why a `result` event carries no usable answer, for an error message.

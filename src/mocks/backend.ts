@@ -80,7 +80,7 @@ export class MockBackend {
   private resolutions = new Map<string, () => void>()
   /** Folders that are git repositories; any path containing "nogit" isn't, until initialised. */
   initialised = new Set<string>()
-  /** How long the Card Maker and Profile Maker take to answer, in ms. */
+  /** How long the Card Maker, Profile Maker and Ask take to answer, in ms. */
   draftDelay = 600
   /** When set, the Profile Maker fails with this. */
   profileDraftError: string | null = null
@@ -88,6 +88,12 @@ export class MockBackend {
   cancelledDrafts: string[] = []
   /** Profile drafts in flight, so Cancel can stop one. */
   private profileDrafts = new Map<string, () => void>()
+  /** When set, Ask fails with this. */
+  askError: string | null = null
+  /** Questions cancelled, by request id. */
+  cancelledQuestions: string[] = []
+  /** Questions in flight, so Cancel can stop one. */
+  private questions = new Map<string, () => void>()
   runProfiles: RunProfile[] = []
   profileRuns: ProfileRun[] = []
   profileOutput = new Map<string, OutputLine[]>()
@@ -409,6 +415,28 @@ export class MockBackend {
       this.profileDrafts.delete(requestId as string)
       return null
     },
+    // Ask: a short answer that names the question and cites a file or two.
+    ask_project: ({ question, requestId }: Args) => {
+      const text = String(question ?? '').trim()
+      if (!text) this.fail('Type a question first.')
+      return new Promise<string>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.questions.delete(requestId as string)
+          if (this.askError) reject({ kind: 'internal', message: this.askError } satisfies ErrorPayload)
+          else resolve(answerQuestion(text))
+        }, this.draftDelay)
+        this.questions.set(requestId as string, () => {
+          clearTimeout(timer)
+          reject({ kind: 'invalid', message: 'Cancelled.' } satisfies ErrorPayload)
+        })
+      })
+    },
+    cancel_question: ({ requestId }: Args) => {
+      this.cancelledQuestions.push(requestId as string)
+      this.questions.get(requestId as string)?.()
+      this.questions.delete(requestId as string)
+      return null
+    },
     delete_run_profile: ({ id }: Args) => {
       for (const r of this.profileRuns.filter((r) => r.profileId === id && r.endedAt === null)) this.endProfileRun(r, 'stopped')
       this.runProfiles = this.runProfiles.filter((p) => p.id !== id)
@@ -671,6 +699,19 @@ function draftCard(request: string): DraftCard {
     acceptance: ['Works in Play mode', 'No new console errors'],
     tags: [],
   }
+}
+
+function answerQuestion(question: string): string {
+  return [
+    `You asked: *${question}*`,
+    '',
+    'Each card gets its own worktree, made when its agent starts:',
+    '',
+    '1. `startRun` checks out the card branch in a fresh folder (`Assets/Scripts/Runner.cs:42`).',
+    '2. The folder is named after the card code, so a rerun reuses it (`Assets/Scripts/Worktrees.cs:17`).',
+    '',
+    'Nothing here changes the main checkout.',
+  ].join('\n')
 }
 
 function draftProfile(hint: string): RunProfileInput {

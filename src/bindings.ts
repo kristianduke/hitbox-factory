@@ -162,6 +162,13 @@ export const commands = {
 	 */
 	draftRunProfile: (projectId: string, hint: string, requestId: string) => typedError<RunProfileInput, ErrorPayload>(__TAURI_INVOKE("draft_run_profile", { projectId, hint, requestId })),
 	cancelProfileDraft: (requestId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_profile_draft", { requestId })),
+	/**
+	 *  Ask: answer a question about the project by reading its repository, in
+	 *  markdown. Read-only; nothing is saved. `request_id` is the UI's own, for
+	 *  `cancel_question`.
+	 */
+	askProject: (projectId: string, question: string, requestId: string) => typedError<string, ErrorPayload>(__TAURI_INVOKE("ask_project", { projectId, question, requestId })),
+	cancelQuestion: (requestId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_question", { requestId })),
 };
 
 /** Events */
