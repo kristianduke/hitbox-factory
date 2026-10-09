@@ -711,8 +711,7 @@ function answerQuestion(question: string): string {
     '2. The folder is named after the card code, so a rerun reuses it (`Assets/Scripts/Worktrees.cs:17`).',
     '',
     'Nothing here changes the main checkout.',
-  ].join('
-')
+  ].join('\n')
 }
 
 function draftProfile(hint: string): RunProfileInput {
