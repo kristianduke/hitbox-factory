@@ -12,6 +12,7 @@ import { Checklist, ChecklistProgress } from '../ui/Checklist'
 import type { ChecklistItem } from '../ui/Checklist'
 import { OverlaySection } from '../ui/Overlay'
 import { SelectField } from '../ui/SelectField'
+import { dragTo, pickUp } from '../../mocks/drag'
 import { watchAdded } from '../../mocks/watchAdded'
 
 interface Task {
@@ -517,6 +518,61 @@ export const KeyboardMoveWithRules: Story = {
     await userEvent.keyboard(' ')
     const doing = canvas.getByRole('region', { name: 'In progress' })
     await waitFor(() => expect(within(doing).getByText('Import sprite sheet')).toBeInTheDocument())
+  },
+}
+
+/**
+ * Mouse drops by a column's edges land in that column: its header, its foot,
+ * a pixel in from either side. Mid-drag the card already shows there, and
+ * that's where it stays. Done starts empty.
+ */
+export const PointerDropAtEdges: Story = {
+  render: (args) => <LateBoard {...args} />,
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    const edges = (r: DOMRect) => [
+      { edge: 'top', x: r.left + r.width / 2, y: r.top + 4 },
+      { edge: 'bottom', x: r.left + r.width / 2, y: r.bottom - 4 },
+      { edge: 'left', x: r.left + 3, y: r.top + r.height / 2 },
+      { edge: 'right', x: r.right - 3, y: r.top + r.height / 2 },
+    ]
+    for (const i of [0, 1, 2, 3]) {
+      for (const name of ['Done', 'In progress']) {
+        const column = canvas.getByRole('region', { name })
+        const { x, y } = edges(column.getBoundingClientRect())[i]
+        const hand = pickUp(cardEl(canvasElement, 'Frame data table'))
+        await hand.moveTo(x, y)
+        await expect(within(column).getByText('Frame data table')).toBeInTheDocument()
+        await hand.drop()
+        await new Promise((r) => setTimeout(r, 300))
+        await expect(within(column).getByText('Frame data table')).toBeInTheDocument()
+      }
+    }
+    await expect(args.onMove).toHaveBeenCalledTimes(8)
+  },
+}
+
+/** A mouse over a column the card can't enter: the card waits back home, and dropping there changes nothing. */
+export const PointerOverBlockedColumn: Story = {
+  render: (args) => <RulesBoard {...args} />,
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    const backlog = canvas.getByRole('region', { name: 'Backlog' })
+    const review = canvas.getByRole('region', { name: 'Review' })
+    const r = review.getBoundingClientRect()
+    const hand = pickUp(cardEl(backlog, 'Export to JSON'))
+    await hand.moveTo(r.left + r.width / 2, r.top + r.height / 2)
+    await expect(review).toHaveAttribute('aria-disabled', 'true')
+    await expect(within(backlog).getByText('Export to JSON')).toBeInTheDocument()
+    await hand.drop()
+    await expect(within(backlog).getByText('Export to JSON')).toBeInTheDocument()
+    await expect(args.onMove).not.toHaveBeenCalled()
+
+    // And an allowed column still takes it, by the mouse too.
+    const doing = canvas.getByRole('region', { name: 'In progress' })
+    const d = doing.getBoundingClientRect()
+    await dragTo(cardEl(backlog, 'Export to JSON'), d.right - 3, d.bottom - 4)
+    await waitFor(() => expect(within(doing).getByText('Export to JSON')).toBeInTheDocument())
   },
 }
 

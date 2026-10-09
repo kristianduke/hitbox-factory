@@ -11,6 +11,7 @@ import {
   useSensors,
 } from '@dnd-kit/core'
 import type {
+  ClientRect,
   CollisionDetection,
   DragEndEvent,
   DragOverEvent,
@@ -184,8 +185,21 @@ export function KanbanBoard<T extends { id: string }>({
     return !col || !blockedRef.current.has(col)
   }
 
-  const collisionDetection: CollisionDetection = (args) =>
-    closestCorners({ ...args, droppableContainers: args.droppableContainers.filter((c) => reachable(c.id)) })
+  // A pointer drag targets the column under the pointer, by x alone, so its
+  // header, its Add row and the gutter beside it all count; then the nearest
+  // spot in that column. Corners alone flip-flop: a card straddling two
+  // columns hops into one, the cards in both shift, the other side is now
+  // nearer, and it hops back, over and over, landing wherever the last hop
+  // left it. Columns don't move during a drag, so judging by them can't loop.
+  // A keyboard drag has no pointer, and its moves are one step at a time.
+  const collisionDetection: CollisionDetection = (args) => {
+    const open = args.droppableContainers.filter((c) => reachable(c.id))
+    if (!args.pointerCoordinates) return closestCorners({ ...args, droppableContainers: open })
+    const under = columnAt(draftRef.current ?? columns, args.droppableRects, args.pointerCoordinates.x)
+    // Over a column it can't enter, the card waits back where it started.
+    const target = under && !blockedRef.current.has(under) ? under : fromColumnRef.current
+    return closestCorners({ ...args, droppableContainers: open.filter((c) => columnOfDroppable(c.id) === target) })
+  }
 
   const keyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
     const all = args.context.droppableContainers
@@ -619,6 +633,26 @@ function carry<T extends { id: string }>(
 function cancelDrag() {
   document.addEventListener('keydown', (e) => e.stopPropagation(), { once: true })
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))
+}
+
+/** The column at `x`, or the nearest one across when `x` falls between columns or off the board. */
+function columnAt<T extends { id: string }>(
+  columns: KanbanColumnData<T>[],
+  rects: Map<UniqueIdentifier, ClientRect>,
+  x: number,
+): string | null {
+  let best: string | null = null
+  let bestDistance = Infinity
+  for (const c of columns) {
+    const rect = rects.get(c.id)
+    if (!rect) continue
+    const distance = Math.max(rect.left - x, 0, x - rect.right)
+    if (distance < bestDistance) {
+      best = c.id
+      bestDistance = distance
+    }
+  }
+  return best
 }
 
 function findItem<T extends { id: string }>(columns: KanbanColumnData<T>[], id: string): T | null {
