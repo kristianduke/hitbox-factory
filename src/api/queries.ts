@@ -194,7 +194,7 @@ export function useDeleteCard(projectId: string) {
 }
 
 /**
- * The Card Maker: an agent writes a card from a short description (and maybe
+ * Generate: an agent writes a card from a short description (and maybe
  * a split into several). Nothing is saved; `useCreateCards` saves the pick.
  */
 export function useDraftCards(projectId: string) {

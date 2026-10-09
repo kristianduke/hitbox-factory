@@ -83,7 +83,32 @@ export const CardDetail: Story = {
   },
 }
 
-export const BodyOnly: Story = { args: { size: 'md', children: body, description: 'Opened from the Backlog.' } }
+/** The title and the close button share a centre line, with or without an eyebrow and description. */
+async function expectTitleCentred() {
+  const page = within(document.body)
+  const dialog = page.getByRole('dialog')
+  const title = within(dialog).getByRole('heading', { level: 2 }).getBoundingClientRect()
+  const close = within(dialog).getByRole('button', { name: 'Close' }).getBoundingClientRect()
+  const centre = (r: DOMRect) => r.top + r.height / 2
+  await expect(Math.abs(centre(title) - centre(close))).toBeLessThan(1)
+}
+
+export const BodyOnly: Story = {
+  args: { size: 'md', children: body, description: 'Opened from the Backlog.' },
+  play: expectTitleCentred,
+}
+
+/** Just a title, the way Generate and the confirm dialogs use it. */
+export const TitleOnly: Story = {
+  args: {
+    size: 'sm',
+    eyebrow: undefined,
+    title: 'Generate',
+    children: <p className="text-sm text-fg-secondary">A plain title lines up with the close button.</p>,
+    footer: <Button variant="primary">Done</Button>,
+  },
+  play: expectTitleCentred,
+}
 
 /** Header and footer stay pinned; only the body scrolls. */
 export const LongContent: Story = {
