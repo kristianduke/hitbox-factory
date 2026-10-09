@@ -201,6 +201,26 @@ export const AgentsGrid: Story = {
   },
 }
 
+/** A tile with changes opens the card diff over the grid; a tile without has no button. */
+export const AgentsGridChanges: Story = {
+  args: { path: '/agents?view=grid', seed: seedBusy },
+  play: async () => {
+    const pause = await page().findByRole('article', { name: 'FGT-4 Pause menu' })
+    const dash = page().getByRole('article', { name: 'FGT-3 Dash ability' })
+    const open = await within(pause).findByRole('button', { name: 'Changes' })
+    await expect(within(dash).queryByRole('button', { name: 'Changes' })).toBeNull()
+    await userEvent.click(open)
+    const diff = await page().findByRole('dialog', { name: /Changes: Pause menu/ })
+    await expect(within(diff).getByText('Updating while the agent works.')).toBeInTheDocument()
+    await expect(within(diff).getByRole('navigation', { name: 'Changed files' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+    await expect(within(pause).getByText('Working…')).toBeInTheDocument()
+    await userEvent.click(within(pause).getByRole('button', { name: 'Open in list' }))
+    await expect(await page().findByRole('heading', { name: 'Pause menu', level: 2 })).toBeInTheDocument()
+  },
+}
+
 /** Grid view with nobody working. */
 export const AgentsGridEmpty: Story = {
   args: {
