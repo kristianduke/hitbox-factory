@@ -842,6 +842,24 @@ pub fn push_project(state: State<AppState>, project_id: String) -> AppResult<cra
     Ok(crate::github::remote_info(repo, &project.base_branch))
 }
 
+// -------------------------------------------------------------------- docs
+
+/// The project's docs tree, from the main checkout. Empty without a docs folder.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_docs(state: State<AppState>, project_id: String) -> AppResult<Vec<crate::docs::DocNode>> {
+    let project = store::get_project(&*state.db()?, &project_id)?;
+    crate::docs::tree(Path::new(&project.repo_path))
+}
+
+/// One docs page, by its path in the docs folder.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn read_doc(state: State<AppState>, project_id: String, path: String) -> AppResult<crate::docs::DocPage> {
+    let project = store::get_project(&*state.db()?, &project_id)?;
+    crate::docs::read(Path::new(&project.repo_path), &path)
+}
+
 // ----------------------------------------------------------------- updates
 
 #[tauri::command(async)]

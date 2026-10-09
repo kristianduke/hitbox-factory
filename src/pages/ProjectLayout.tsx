@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowLeft, Flag, KanbanSquare, MessageCircleQuestion, Package, Settings, X } from 'lucide-react'
+import { ArrowLeft, BookOpen, Flag, KanbanSquare, MessageCircleQuestion, Package, Settings, X } from 'lucide-react'
 import { Outlet, useLocation, useParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import {
@@ -49,7 +49,7 @@ export function ProjectLayout() {
     )
 
   const base = `/projects/${projectId}`
-  const here = ['checkpoints', 'batches', 'ask', 'settings'].find((s) => pathname.endsWith(`/${s}`)) ?? 'board'
+  const here = ['checkpoints', 'batches', 'docs', 'ask', 'settings'].find((s) => pathname.endsWith(`/${s}`)) ?? 'board'
 
   const runList = runs.data ?? []
   const live = runList.filter((r) => r.endedAt === null)
@@ -81,6 +81,9 @@ export function ProjectLayout() {
         </Tab>
         <Tab to={`${base}/batches`} active={here === 'batches'} icon={Package}>
           {BATCH.Many}
+        </Tab>
+        <Tab to={`${base}/docs`} active={here === 'docs'} icon={BookOpen}>
+          Docs
         </Tab>
         <Tab to={`${base}/ask`} active={here === 'ask'} icon={MessageCircleQuestion}>
           Ask

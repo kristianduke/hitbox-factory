@@ -1,5 +1,6 @@
 //! What an agent is told. Pure text assembly; the runner gathers the data.
 
+use crate::docs::DOCS_DIR;
 use crate::models::{AgentQuestion, Card, CardDiff, Checkpoint, FileChange, Project, RunProfile};
 
 /// The `--json-schema` for the agent's final report. Mirrors `AgentReport`.
@@ -30,8 +31,9 @@ pub const REPORT_SCHEMA: &str = r#"{
   "required": ["status", "summary", "questions"]
 }"#;
 
-/// Appended to Claude Code's own system prompt for every run.
-pub fn working_rules(project: &Project, branch: &str) -> String {
+/// Appended to Claude Code's own system prompt for every run. `has_docs`:
+/// the card's worktree has a docs folder.
+pub fn working_rules(project: &Project, branch: &str, has_docs: bool) -> String {
     format!(
         "You are an engineer working through a planned task (a \"card\") in Hitbox Factory, an app that hands \
 cards to agents and has people review the results. Nobody is watching live: work autonomously.
@@ -42,6 +44,7 @@ How to work:
 - Commit your work on this branch with clear messages as you reach sensible points, and before you finish.
   Never push, never switch branches, never touch other branches.
 - Follow the project's existing conventions; read the surrounding code before adding to it.
+{docs}
 
 When to stop and ask (status `needs_input`):
 - A decision that shapes the design and isn't yours to make (architecture, data formats, UX choices with real trade-offs).
@@ -51,6 +54,18 @@ Ask specific questions, offer concrete options where there are obvious ones, and
 Small, reversible choices are yours; make them and mention them in the summary.
 
 When done (status `complete`): summarise what changed, and in `testingNotes` tell the person how to check it{unity}.",
+        docs = if has_docs {
+            format!(
+                "- The project's docs are markdown pages in `{DOCS_DIR}/` (the app shows them in its Docs tab). Read the \
+pages relevant to your card for context. When your change makes a page wrong, or adds something worth documenting \
+that no page covers, update or add pages there on this branch. Subfolders group pages; start each page with a `# Title`."
+            )
+        } else {
+            format!(
+                "- If the card asks for docs, write them as markdown pages in `{DOCS_DIR}/` at the repository root (the \
+app shows them in its Docs tab), each starting with a `# Title`."
+            )
+        },
         unity = if project.brief.to_lowercase().contains("unity") || project.allowed_tools.iter().any(|t| t.contains("dotnet")) {
             " (for Unity: which scene or prefab to open, what to press, what should happen)"
         } else {
@@ -233,6 +248,8 @@ you turn it into a card the agent can work from without asking.
 How to work:
 - You can read the repository (Read, Glob, Grep) to ground the card: name the files, systems and conventions involved. \
 Keep it brief, a handful of lookups. Don't change anything.
+- If there's a `docs/` folder, its markdown pages describe the project: check the relevant ones. When the request \
+changes something a page documents, say in the card which page to update.
 - Stay true to the request. Don't add features the person didn't ask for; note open decisions in the prompt instead \
 of making them up.
 - A good card is one coherent piece of work an agent can finish in one session and a person can test in one pass.
@@ -463,6 +480,8 @@ where something lives, or why something goes wrong; you investigate and explain.
 
 How to work:
 - Read the code (Read, Glob, Grep) to ground every answer. Don't guess at what the code does when you can look.
+- If there's a `docs/` folder, its markdown pages describe the project and are a good way in. Check what they say \
+against the code; when they disagree, say so.
 - Cite the files you rely on as `path:line`, with paths relative to the repository root.
 - You are here to explain, not to change anything. Don't edit files or run commands. If a fix is needed, describe it.
 - If the code doesn't settle the question, say what you found and what is still unclear.

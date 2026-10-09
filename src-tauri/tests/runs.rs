@@ -152,7 +152,7 @@ fn initial_prompt_has_everything_the_agent_needs() {
     assert!(!p.contains("More detail."), "prior summaries are trimmed to their first paragraph");
     assert!(!p.contains("## Attachments"), "no attachments, no section");
 
-    let rules = prompt::working_rules(&project, "factory/fgt-1");
+    let rules = prompt::working_rules(&project, "factory/fgt-1", false);
     assert!(rules.contains("factory/fgt-1") && rules.contains("needs_input") && rules.contains("Unity"));
 
     // The schema is valid JSON with the fields AgentReport reads.

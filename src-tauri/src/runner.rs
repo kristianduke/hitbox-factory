@@ -156,7 +156,7 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
         .args(["-p", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json"])
         .args(["--model", &model, "--effort", &effort])
         .args(["--json-schema", prompt::REPORT_SCHEMA])
-        .args(["--append-system-prompt", &prompt::working_rules(&project, &branch)]);
+        .args(["--append-system-prompt", &prompt::working_rules(&project, &branch, crate::docs::has_docs(&worktree))]);
     if let Some(session) = &resume {
         cmd.args(["--resume", session]);
     }

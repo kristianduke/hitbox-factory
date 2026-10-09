@@ -25,6 +25,8 @@ export const keys = {
   checkpoints: (projectId: string) => ['projects', projectId, 'checkpoints'] as const,
   cards: (projectId: string) => ['projects', projectId, 'cards'] as const,
   batches: (projectId: string) => ['projects', projectId, 'batches'] as const,
+  docs: (projectId: string) => ['projects', projectId, 'docs'] as const,
+  doc: (projectId: string, path: string) => ['projects', projectId, 'docs', path] as const,
 }
 
 // ---------------------------------------------------------------- projects
@@ -310,5 +312,21 @@ export function useMoveCards(projectId: string) {
       qc.invalidateQueries({ queryKey: keys.cards(projectId) })
       qc.invalidateQueries({ queryKey: keys.summaries })
     },
+  })
+}
+
+// -------------------------------------------------------------------- docs
+
+/** The project's docs tree: `docs/` in the project folder (main). Empty without one. */
+export function useDocs(projectId: string) {
+  return useQuery({ queryKey: keys.docs(projectId), queryFn: () => unwrap(commands.listDocs(projectId)) })
+}
+
+/** One docs page, by its path in the docs folder. Off while there's none to read. */
+export function useDoc(projectId: string, path: string | null) {
+  return useQuery({
+    queryKey: keys.doc(projectId, path ?? ''),
+    queryFn: () => unwrap(commands.readDoc(projectId, path!)),
+    enabled: path !== null,
   })
 }

@@ -590,6 +590,72 @@ export const AskFails: Story = {
   },
 }
 
+/** The docs page tree and the open page, once the tree has loaded. */
+const docsTree = async () => within(await page().findByRole('navigation', { name: 'Pages' }))
+const docsPage = () => within(page().getByRole('article', { name: 'Page' }))
+
+/** Docs: the page tree, folders and all, with the first page (the README) open. */
+export const Docs: Story = {
+  args: { path: '/projects/fighter/docs' },
+  play: async () => {
+    await expect(await page().findByRole('link', { name: 'Docs', current: 'page' })).toBeInTheDocument()
+    const tree = await docsTree()
+    await expect(tree.getByText('gameplay')).toBeInTheDocument()
+    await expect(tree.getAllByRole('button').map((b) => b.textContent)).toEqual(['Fighter', 'Hitboxes', 'Movement', 'Building'])
+    await expect(tree.getByRole('button', { name: 'Fighter' })).toHaveAttribute('aria-current', 'page')
+    await expect(await docsPage().findByText(/These pages cover how the game is put together/)).toBeInTheDocument()
+  },
+}
+
+/** Picking a page in the tree opens it, rendered as markdown, and marks it in the tree. */
+export const DocsPickPage: Story = {
+  args: { path: '/projects/fighter/docs' },
+  play: async () => {
+    const tree = await docsTree()
+    await userEvent.click(tree.getByRole('button', { name: 'Movement' }))
+    await expect(await docsPage().findByRole('table')).toBeInTheDocument()
+    await expect(docsPage().getByText('docs/gameplay/movement.md')).toBeInTheDocument()
+    await expect(docsPage().getByText('PlayerController')).toBeInTheDocument()
+    await expect(tree.getByRole('button', { name: 'Movement' })).toHaveAttribute('aria-current', 'page')
+    await expect(tree.getByRole('button', { name: 'Fighter' })).not.toHaveAttribute('aria-current')
+  },
+}
+
+/** Docs, linked to a page: it opens straight away. */
+export const DocsLinkedPage: Story = {
+  args: { path: '/projects/fighter/docs?page=tools/build.md' },
+  play: async () => {
+    const tree = await docsTree()
+    await expect(await docsPage().findByText('Builds/')).toBeInTheDocument()
+    await expect(tree.getByRole('button', { name: 'Building' })).toHaveAttribute('aria-current', 'page')
+  },
+}
+
+/** Docs, none yet: says where pages go, not an error. */
+export const DocsEmpty: Story = {
+  args: { path: '/projects/tools/docs' },
+  play: async () => {
+    await expect(await page().findByText('No docs yet')).toBeInTheDocument()
+    await expect(page().getByText('C:\\Projects\\LevelTools')).toBeInTheDocument()
+    await expect(page().queryByRole('navigation', { name: 'Pages' })).toBeNull()
+  },
+}
+
+/** Docs, unreadable: the error shows in place of the tree. */
+export const DocsError: Story = {
+  args: {
+    path: '/projects/fighter/docs',
+    seed: (b) => {
+      seedDemo(b)
+      b.docsError = 'Access is denied. (os error 5)'
+    },
+  },
+  play: async () => {
+    await expect(await page().findByText(/Couldn’t read the docs: Access is denied/)).toBeInTheDocument()
+    await expect(page().queryByRole('navigation', { name: 'Pages' })).toBeNull()
+  },
+}
+
 export const ProjectSettings: Story = { args: { path: '/projects/fighter/settings' } }
 
 const sections = () => within(page().getByRole('navigation', { name: 'Sections' }))

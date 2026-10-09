@@ -180,6 +180,10 @@ export const commands = {
 	 */
 	askProject: (projectId: string, question: string, requestId: string) => typedError<string, ErrorPayload>(__TAURI_INVOKE("ask_project", { projectId, question, requestId })),
 	cancelQuestion: (requestId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_question", { requestId })),
+	/**  The project's docs tree, from the main checkout. Empty without a docs folder. */
+	listDocs: (projectId: string) => typedError<DocNode[], ErrorPayload>(__TAURI_INVOKE("list_docs", { projectId })),
+	/**  One docs page, by its path in the docs folder. */
+	readDoc: (projectId: string, path: string) => typedError<DocPage, ErrorPayload>(__TAURI_INVOKE("read_doc", { projectId, path })),
 };
 
 /** Events */
@@ -444,6 +448,24 @@ export type DiffSource =
 "main" | 
 /**  Nothing to show: never started, or merged before diffs were recorded. */
 "none";
+
+/**  A page or a folder of pages in the docs tree. */
+export type DocNode = {
+	/**  Relative to the docs folder, with forward slashes: `guides/setup.md`. */
+	path: string,
+	/**  A page's first `# heading`, else its file name; a folder's name. */
+	title: string,
+	isFolder: boolean,
+	/**  A folder's pages and folders; empty for a page. */
+	children: DocNode[],
+};
+
+/**  One page, to read. */
+export type DocPage = {
+	path: string,
+	title: string,
+	markdown: string,
+};
 
 /**  A card the Card Maker wrote from a person's request; not saved yet. */
 export type DraftCard = {
