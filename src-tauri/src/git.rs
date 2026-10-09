@@ -283,10 +283,20 @@ pub fn discard_main(repo: &Path, base: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// The newest stash entry's commit, if there is one: compared before and
+/// after, it says whether something was stashed.
+pub fn stash_top(repo: &Path) -> Option<String> {
+    run(repo, &["rev-parse", "-q", "--verify", "refs/stash"]).ok().filter(|s| !s.is_empty())
+}
+
+/// Whether git knows who the user is (`user.email` is set).
+pub fn has_identity(dir: &Path) -> bool {
+    run(dir, &["config", "user.email"]).is_ok_and(|e| !e.is_empty())
+}
+
 /// The user's own identity if git has one; otherwise the app's, as for merges.
 fn identity_args(dir: &Path) -> Vec<&'static str> {
-    let has_identity = run(dir, &["config", "user.email"]).is_ok_and(|e| !e.is_empty());
-    if has_identity {
+    if has_identity(dir) {
         vec![]
     } else {
         vec!["-c", "user.name=Hitbox Factory", "-c", "user.email=factory@localhost"]

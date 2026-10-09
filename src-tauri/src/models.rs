@@ -735,6 +735,28 @@ pub struct CardDiff {
     pub uncommitted: bool,
 }
 
+/// What the AI resolution did with the project folder's uncommitted changes.
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MainResolution {
+    /// The agent's own account, in a sentence or two.
+    pub summary: String,
+    /// Commits it made on the base branch, newest first.
+    pub commits: Vec<DiffCommit>,
+    /// It set changes aside on the stash.
+    pub stashed: bool,
+    /// What's still uncommitted afterwards; no files: clean.
+    pub left: CardDiff,
+}
+
+/// A step the AI resolution is taking (`Bash: git commit -m …`), as it goes.
+#[derive(Serialize, Deserialize, Type, Clone, Debug, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct MainResolutionStep {
+    pub request_id: String,
+    pub step: String,
+}
+
 // ------------------------------------------------------------ run profiles
 
 #[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq, Default)]
