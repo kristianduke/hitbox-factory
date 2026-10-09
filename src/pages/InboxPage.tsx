@@ -1,15 +1,16 @@
-import { HelpCircle, Inbox, ScanEye } from 'lucide-react'
+import { CircleAlert, HelpCircle, Inbox, ScanEye } from 'lucide-react'
 import { useProjects } from '../api/queries'
 import { useAttentionCards } from '../api/runs'
-import type { Card } from '../bindings'
+import type { AttentionCard } from '../bindings'
 import { formatAgo } from '../components/agent/format'
+import { isAsking } from '../components/agent/waiting'
 import { Badge } from '../components/ui/Badge'
 import { Skeleton } from '../components/ui/Loading'
 import { Page, PageHeader } from './Page'
 
 /**
- * Everything waiting on you, across projects: agents with questions, and
- * finished work to test. Oldest waits aren't hidden behind newer ones, the
+ * Everything waiting on you, across projects: agents with questions or runs
+ * that ended early, and finished work to test. Oldest waits aren't hidden behind newer ones, the
  * list is newest first, but every card is here until you act on it.
  */
 export function InboxPage() {
@@ -17,8 +18,8 @@ export function InboxPage() {
   const projects = useProjects()
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? ''
   const list = cards.data ?? []
-  const asking = list.filter((c) => c.status === 'needs_input')
-  const toTest = list.filter((c) => c.status === 'review')
+  const waiting = list.filter((a) => a.card.status === 'needs_input')
+  const toTest = list.filter((a) => a.card.status === 'review')
 
   return (
     <Page className="max-w-4xl!">
@@ -36,17 +37,17 @@ export function InboxPage() {
         </div>
       ) : (
         <div className="flex flex-col gap-8">
-          {asking.length > 0 && (
-            <Group title="Needs an answer" count={asking.length}>
-              {asking.map((c) => (
-                <Row key={c.id} card={c} project={projectName(c.projectId)} />
+          {waiting.length > 0 && (
+            <Group title="Needs input" count={waiting.length}>
+              {waiting.map((a) => (
+                <Row key={a.card.id} item={a} project={projectName(a.card.projectId)} />
               ))}
             </Group>
           )}
           {toTest.length > 0 && (
             <Group title="Ready to test" count={toTest.length}>
-              {toTest.map((c) => (
-                <Row key={c.id} card={c} project={projectName(c.projectId)} />
+              {toTest.map((a) => (
+                <Row key={a.card.id} item={a} project={projectName(a.card.projectId)} />
               ))}
             </Group>
           )}
@@ -67,8 +68,18 @@ function Group({ title, count, children }: { title: string; count: number; child
   )
 }
 
-function Row({ card, project }: { card: Card; project: string }) {
-  const asking = card.status === 'needs_input'
+function Row({ item: { card, waiting }, project }: { item: AttentionCard; project: string }) {
+  const needsInput = card.status === 'needs_input'
+  const asking = needsInput && isAsking(waiting)
+  const stopped = needsInput && !asking
+  // What it waits on, in a line: the agent's first question, or why its run ended.
+  const questions = waiting?.report?.questions ?? []
+  const detail = asking
+    ? (questions[0]?.question ?? waiting?.report?.summary ?? '')
+    : stopped
+      ? (waiting?.body ?? 'The run ended without finishing.')
+      : ''
+  const more = questions.length > 1 ? ` (+${questions.length - 1} more)` : ''
   return (
     <li>
       <a
@@ -77,6 +88,8 @@ function Row({ card, project }: { card: Card; project: string }) {
       >
         {asking ? (
           <HelpCircle size={16} strokeWidth={1.75} className="shrink-0 text-warn" aria-hidden="true" />
+        ) : stopped ? (
+          <CircleAlert size={16} strokeWidth={1.75} className="shrink-0 text-warn" aria-hidden="true" />
         ) : (
           <ScanEye size={16} strokeWidth={1.75} className="shrink-0 text-fg-muted" aria-hidden="true" />
         )}
@@ -85,11 +98,17 @@ function Row({ card, project }: { card: Card; project: string }) {
             <span className="font-mono text-[11px] text-fg-faint">{card.code}</span>
             <span className="truncate text-sm text-fg">{card.title}</span>
           </p>
+          {detail && <p className="truncate text-xs text-fg-secondary">{firstLine(detail) + (asking ? more : '')}</p>}
           <p className="text-xs text-fg-faint">{project}</p>
         </div>
-        <Badge tone={asking ? 'warn' : 'neutral'}>{asking ? 'Answer' : 'Test'}</Badge>
+        <Badge tone={needsInput ? 'warn' : 'neutral'}>{asking ? 'Answer' : stopped ? 'Stopped' : 'Test'}</Badge>
         <span className="w-20 shrink-0 text-right text-[11px] text-fg-faint">{formatAgo(card.updatedAt)}</span>
       </a>
     </li>
   )
+}
+
+/** The first line of some markdown, for a one-line preview. */
+function firstLine(text: string) {
+  return text.trim().split('\n')[0].replace(/[`*_]/g, '')
 }

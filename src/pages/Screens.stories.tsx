@@ -135,6 +135,9 @@ export const CardNeedsInput: Story = {
     // Only a new card can be handed to Generate.
     await expect(within(dialog).queryByRole('button', { name: 'Generate' })).toBeNull()
     const option = await within(dialog).findByRole('button', { name: /^Local JSON/ })
+    // The question sits right by the box that answers it.
+    await expect(within(dialog).getByText('Question')).toBeInTheDocument()
+    await expect(within(dialog).queryByRole('region', { name: 'Why it stopped' })).toBeNull()
     await userEvent.click(option)
     // One question: the option alone, not the agent's whole question pasted back.
     const answer = within(dialog).getByLabelText('Your answer') as HTMLTextAreaElement
@@ -142,6 +145,23 @@ export const CardNeedsInput: Story = {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Answer & resume' }))
     await waitFor(() => expect(within(dialog).getAllByText('Running').length).toBeGreaterThan(0))
     await expect(within(dialog).getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+  },
+}
+
+/** Needs input after a failed run: why it stopped, and a box to resume, not to answer. */
+export const CardNeedsInputFailed: Story = {
+  args: { path: '/projects/fighter?card=c8' },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Story intro/ })
+    const why = await within(dialog).findByRole('region', { name: 'Why it stopped' })
+    await expect(within(why).getByText(/reached the card's budget/)).toBeInTheDocument()
+    await expect(within(dialog).queryByLabelText('Your answer')).toBeNull()
+    const box = within(dialog).getByLabelText('Your message')
+    await expect(box).toHaveAttribute('placeholder', 'Resume with a message.')
+    await expect(within(dialog).queryByRole('button', { name: 'Answer & resume' })).toBeNull()
+    await userEvent.type(box, 'Budget raised, carry on.')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(within(dialog).getAllByText('Running').length).toBeGreaterThan(0))
   },
 }
 
@@ -677,7 +697,7 @@ export const CrumbFollowsProject: Story = {
     await expect(await page().findByRole('heading', { name: 'Usage' })).toBeInTheDocument()
     await expect(bar().getByText('Fighter')).toBeInTheDocument()
     await userEvent.click(page().getByRole('link', { name: /^Inbox/ }))
-    await expect(await page().findByRole('region', { name: 'Needs an answer' })).toBeInTheDocument()
+    await expect(await page().findByRole('region', { name: 'Needs input' })).toBeInTheDocument()
     await expect(bar().getByText('Fighter')).toBeInTheDocument()
     await userEvent.click(page().getByRole('button', { name: 'Settings' }))
     await expect(await page().findByText(/claude\.exe/)).toBeInTheDocument()
@@ -749,7 +769,7 @@ export const ProjectsRemembersFromSettings: Story = {
     await userEvent.click(page().getByRole('button', { name: 'Settings' }))
     await expect(await page().findByText(/claude\.exe/)).toBeInTheDocument()
     await userEvent.click(page().getByRole('link', { name: /^Inbox/ }))
-    await expect(await page().findByRole('region', { name: 'Needs an answer' })).toBeInTheDocument()
+    await expect(await page().findByRole('region', { name: 'Needs input' })).toBeInTheDocument()
     await userEvent.click(sections().getByRole('link', { name: 'Projects' }))
     await expect(await page().findByRole('button', { name: 'Delete project' })).toBeInTheDocument()
   },
@@ -801,9 +821,16 @@ export const Inbox: Story = {
   args: { path: '/inbox' },
   play: async () => {
     await expect(await page().findByRole('link', { name: 'Inbox: 3 cards need you' })).toBeInTheDocument()
-    const answer = page().getByRole('region', { name: 'Needs an answer' })
+    const answer = page().getByRole('region', { name: 'Needs input' })
     await expect(within(answer).getByText('Save system')).toBeInTheDocument()
     await expect(within(answer).getByText('Story intro')).toBeInTheDocument()
+    // Each says what it waits on: a question, or why its run stopped.
+    const asking = within(answer).getByText('Save system').closest('a')!
+    await expect(within(asking).getByText('Answer')).toBeInTheDocument()
+    await expect(within(asking).getByText(/\?/)).toBeInTheDocument()
+    const failed = within(answer).getByText('Story intro').closest('a')!
+    await expect(within(failed).getByText('Stopped')).toBeInTheDocument()
+    await expect(within(failed).getByText(/reached the card's budget/)).toBeInTheDocument()
     const test = page().getByRole('region', { name: 'Ready to test' })
     await expect(within(test).getByText('Hello file')).toBeInTheDocument()
   },
