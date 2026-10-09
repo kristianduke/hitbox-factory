@@ -5,6 +5,7 @@ import {
   Archive,
   ArrowRight,
   CheckCheck,
+  CircleAlert,
   Copy,
   HelpCircle,
   ListPlus,
@@ -22,9 +23,10 @@ import {
 import { useParams, useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { useBatches, useCards, useCheckpoints, useDeleteCard, useMoveCard, useMoveCards, useProject } from '../api/queries'
-import { cardRunsQuery, isMainDirty, useRunActions, useRuns, useStopRun } from '../api/runs'
+import { cardRunsQuery, isMainDirty, useAttentionCards, useRunActions, useRuns, useStopRun } from '../api/runs'
 import type { Card, CardStatus, Run, StartOutcome } from '../bindings'
 import { FollowUpsButton } from '../components/agent/FollowUpsButton'
+import { isAsking } from '../components/agent/waiting'
 import { KanbanBoard } from '../components/kanban/KanbanBoard'
 import type { KanbanColumnData } from '../components/kanban/KanbanBoard'
 import { KanbanCard } from '../components/kanban/KanbanCard'
@@ -74,6 +76,12 @@ export function BoardPage() {
   const remove = useDeleteCard(projectId)
   const { start, approve } = useRunActions(projectId)
   const stop = useStopRun()
+  // Needs input cards whose agent asked, by the Inbox's rule; the rest of them stopped.
+  const attention = useAttentionCards()
+  const askingIds = useMemo(
+    () => new Set((attention.data ?? []).filter((a) => isAsking(a.waiting)).map((a) => a.card.id)),
+    [attention.data],
+  )
   const qc = useQueryClient()
   const toast = useToast()
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -453,8 +461,8 @@ export function BoardPage() {
                   </span>
                 )
               }
-              corner={<StatusMark status={card.status} starting={starting.has(card.id)} />}
               tags={[{ label: kind.label, tone: kind.tone }, ...card.tags.map((t) => ({ label: t.label, tone: t.tone ?? undefined }))]}
+              corner={<StatusMark status={card.status} asking={askingIds.has(card.id)} starting={starting.has(card.id)} />}
               footer={
                 <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-faint">
                   {cp && track && (
@@ -659,14 +667,18 @@ const DEP_NOTE: Record<CardStatus, string> = {
   done: '',
 }
 
-/** What the card is waiting on, at a glance: an agent, you, or nothing. */
-function StatusMark({ status, starting }: { status: CardStatus; starting: boolean }) {
+/** What the card is waiting on, at a glance: an agent, your answer, a stopped run, or nothing. */
+function StatusMark({ status, asking, starting }: { status: CardStatus; asking: boolean; starting: boolean }) {
   if (starting) return <Mark tone="accent" icon={Working} text="starting" />
   switch (status) {
     case 'running':
       return <Mark tone="accent" icon={Working} />
     case 'needs_input':
-      return <Mark tone="warn" icon={HelpCircle} text="needs you" />
+      return asking ? (
+        <Mark tone="warn" icon={HelpCircle} text="asked" />
+      ) : (
+        <Mark tone="warn" icon={CircleAlert} text="stopped" />
+      )
     default:
       return null
   }
