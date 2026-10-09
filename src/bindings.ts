@@ -483,6 +483,17 @@ export type DraftCard = {
 	details: string,
 	acceptance: string[],
 	tags: string[],
+	/**  Existing cards it waits on. */
+	dependsOn: DraftDependency[],
+	/**  Earlier cards of the same split it waits on, by position in the split (from 0). */
+	dependsOnSplit: number[],
+};
+
+/**  An existing card a draft waits on. */
+export type DraftDependency = {
+	id: string,
+	/**  `HB-12`. */
+	code: string,
 };
 
 export type EnvVar = {

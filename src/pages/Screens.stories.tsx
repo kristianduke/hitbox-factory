@@ -902,6 +902,86 @@ export const GenerateSplit: Story = {
   },
 }
 
+const generateArgs = {
+  path: '/projects/fighter',
+  onBackend: (b: MockBackend) => {
+    backend = b
+  },
+}
+
+async function writeSplit(request: string) {
+  await openGenerate()
+  const maker = await page().findByRole('dialog', { name: 'Generate' })
+  await userEvent.type(within(maker).getByLabelText('What should the card do?'), request)
+  await userEvent.click(within(maker).getByRole('button', { name: 'Write card' }))
+  await within(maker).findByRole('button', { name: 'Split into 2' })
+  return maker
+}
+
+/** Generate, split where order matters: the later card waits on the earlier one, shown before creating and wired after. */
+export const GenerateSplitChained: Story = {
+  args: generateArgs,
+  play: async () => {
+    const maker = await writeSplit('a pause menu and a settings screen')
+    await expect(within(maker).getByText('Card 1 of this split')).toBeInTheDocument()
+    await userEvent.click(within(maker).getByRole('button', { name: 'Split into 2' }))
+    await expect(await page().findByText('FGT-9, FGT-10 created.')).toBeInTheDocument()
+    const [first, second] = ['A pause menu', 'A settings screen'].map((t) => backend!.cards.find((c) => c.title === t)!)
+    await expect(first.dependsOn).toEqual([])
+    await expect(second.dependsOn).toEqual([first.id])
+
+    // The card editor shows it.
+    await waitFor(() => expect(page().getByText('A settings screen')).toBeInTheDocument())
+    await userEvent.click(page().getByText('A settings screen'))
+    const editor = await page().findByRole('dialog', { name: /A settings screen/ })
+    await expect(within(editor).getByRole('button', { name: 'Remove FGT-9' })).toBeInTheDocument()
+  },
+}
+
+/** Generate, split: a suggested dependency can be removed before creating. */
+export const GenerateSplitRemoveDependency: Story = {
+  args: generateArgs,
+  play: async () => {
+    const maker = await writeSplit('a pause menu and a settings screen')
+    await userEvent.click(within(maker).getByRole('button', { name: 'Remove Card 1 of this split' }))
+    await expect(within(maker).queryByText('Card 1 of this split')).toBeNull()
+    await userEvent.click(within(maker).getByRole('button', { name: 'Split into 2' }))
+    await expect(await page().findByText('FGT-9, FGT-10 created.')).toBeInTheDocument()
+    await expect(backend!.cards.find((c) => c.title === 'A settings screen')!.dependsOn).toEqual([])
+  },
+}
+
+/** Generate, split on an existing card: the first card waits on it by code; removing it leaves the rest. */
+export const GenerateSplitOnExistingCard: Story = {
+  args: generateArgs,
+  play: async () => {
+    const maker = await writeSplit('after FGT-2: a pause menu and a settings screen')
+    await expect(within(maker).getAllByText('FGT-2')).toHaveLength(2)
+    // The one-card fallback waits on it too; drop that one.
+    await userEvent.click(within(maker).getAllByRole('button', { name: 'Remove FGT-2' })[1])
+    await userEvent.click(within(maker).getByRole('button', { name: 'Split into 2' }))
+    await expect(await page().findByText('FGT-9, FGT-10 created.')).toBeInTheDocument()
+    const [first, second] = ['pause menu', 'A settings screen'].map((t) => backend!.cards.find((c) => c.title.endsWith(t))!)
+    await expect(first.dependsOn).toEqual(['c2'])
+    await expect(second.dependsOn).toEqual([first.id])
+  },
+}
+
+/** Generate, one card naming an existing card: it waits on it, and the editor shows so. */
+export const GenerateOneCardOnExistingCard: Story = {
+  args: generateArgs,
+  play: async () => {
+    await openGenerate()
+    const maker = await page().findByRole('dialog', { name: 'Generate' })
+    await userEvent.type(within(maker).getByLabelText('What should the card do?'), 'a dash trail after FGT-2')
+    await userEvent.click(within(maker).getByRole('button', { name: 'Write card' }))
+    await expect(await page().findByText('FGT-9 created.')).toBeInTheDocument()
+    const editor = await page().findByRole('dialog', { name: /dash trail/i })
+    await expect(within(editor).getByRole('button', { name: 'Remove FGT-2' })).toBeInTheDocument()
+    await expect(backend!.cards.find((c) => c.code === 'FGT-9')?.dependsOn).toEqual(['c2'])
+  },
+}
+
 /** Generate, split offered but declined: Cancel makes nothing. */
 export const GenerateSplitCancelled: Story = {
   args: { path: '/projects/fighter' },

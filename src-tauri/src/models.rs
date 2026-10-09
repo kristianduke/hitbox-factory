@@ -350,6 +350,19 @@ pub struct DraftCard {
     pub details: String,
     pub acceptance: Vec<String>,
     pub tags: Vec<String>,
+    /// Existing cards it waits on.
+    pub depends_on: Vec<DraftDependency>,
+    /// Earlier cards of the same split it waits on, by position in the split (from 0).
+    pub depends_on_split: Vec<i32>,
+}
+
+/// An existing card a draft waits on.
+#[derive(Serialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftDependency {
+    pub id: String,
+    /// `HB-12`.
+    pub code: String,
 }
 
 /// What the Card Maker came back with: the request as one card, and, when it

@@ -269,13 +269,20 @@ export function useCancelQuestion() {
   return useMutation({ mutationFn: (requestId: string) => unwrap(commands.cancelQuestion(requestId)) })
 }
 
-/** Several new cards, one after another so their numbers follow the given order. */
+/**
+ * Several new cards, one after another so their numbers follow the given order.
+ * `after` lists earlier cards in the same list (by position) that a card waits
+ * on, added to its `dependsOn` once those exist.
+ */
 export function useCreateCards(projectId: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async (inputs: NewCard[]) => {
+    mutationFn: async (inputs: { input: NewCard; after?: number[] }[]) => {
       const created: Card[] = []
-      for (const input of inputs) created.push(await unwrap(commands.createCard(projectId, input)))
+      for (const { input, after = [] } of inputs) {
+        const dependsOn = [...(input.dependsOn ?? []), ...after.filter((i) => i < created.length).map((i) => created[i].id)]
+        created.push(await unwrap(commands.createCard(projectId, { ...input, dependsOn })))
+      }
       return created
     },
     // Settled, not success: a failure part-way still leaves some created.

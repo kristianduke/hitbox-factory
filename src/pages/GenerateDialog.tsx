@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ListChecks, Sparkles } from 'lucide-react'
+import { ListChecks, Sparkles, X } from 'lucide-react'
 import { errorMessage } from '../api/client'
 import { useCancelCardDraft, useCreateCards, useDraftCards } from '../api/queries'
 import type { Card, CardDrafts, DraftCard, NewCard } from '../bindings'
@@ -61,8 +61,19 @@ function Maker({
 
   function save(drafts: DraftCard[]) {
     create.mutate(
-      drafts.map((d) => toNewCard(d, checkpointId)),
+      drafts.map((d) => ({ input: toNewCard(d, checkpointId), after: d.dependsOnSplit })),
       { onSuccess: onCreated },
+    )
+  }
+
+  /** Drop one suggested dependency from a draft before it's created. */
+  function edit(where: 'card' | number, change: (d: DraftCard) => DraftCard) {
+    setOffer((o) =>
+      o && {
+        ...o,
+        card: where === 'card' ? change(o.card) : o.card,
+        split: o.split.map((d, i) => (i === where ? change(d) : d)),
+      },
     )
   }
 
@@ -135,13 +146,21 @@ function Maker({
             <ol className="flex flex-col gap-2">
               {offer.split.map((d, i) => (
                 <li key={i}>
-                  <DraftRow draft={d} index={i + 1} />
+                  <DraftRow
+                    draft={d}
+                    index={i + 1}
+                    onRemoveCard={(id) => edit(i, (c) => ({ ...c, dependsOn: c.dependsOn.filter((x) => x.id !== id) }))}
+                    onRemoveSibling={(n) => edit(i, (c) => ({ ...c, dependsOnSplit: c.dependsOnSplit.filter((x) => x !== n) }))}
+                  />
                 </li>
               ))}
             </ol>
           </OverlaySection>
           <OverlaySection title="Or one card">
-            <DraftRow draft={offer.card} />
+            <DraftRow
+              draft={offer.card}
+              onRemoveCard={(id) => edit('card', (c) => ({ ...c, dependsOn: c.dependsOn.filter((x) => x.id !== id) }))}
+            />
           </OverlaySection>
         </>
       ) : (
@@ -172,7 +191,17 @@ function Maker({
 }
 
 /** A drafted card at a glance: kind, title, the start of its prompt. */
-function DraftRow({ draft, index }: { draft: DraftCard; index?: number }) {
+function DraftRow({
+  draft,
+  index,
+  onRemoveCard,
+  onRemoveSibling,
+}: {
+  draft: DraftCard
+  index?: number
+  onRemoveCard: (id: string) => void
+  onRemoveSibling?: (position: number) => void
+}) {
   const kind = kindOf(draft.kind)
   const priority = priorityOf(draft.priority)
   const firstLine = draft.prompt.split('\n').find((l) => l.trim())
@@ -203,8 +232,36 @@ function DraftRow({ draft, index }: { draft: DraftCard; index?: number }) {
             </span>
           )}
         </p>
+        {(draft.dependsOn.length > 0 || draft.dependsOnSplit.length > 0) && (
+          <ul aria-label="Waits on" className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-muted">
+            {draft.dependsOn.map((d) => (
+              <Waits key={d.id} label={d.code} onRemove={() => onRemoveCard(d.id)} mono />
+            ))}
+            {onRemoveSibling &&
+              draft.dependsOnSplit.map((n) => (
+                <Waits key={`split-${n}`} label={`Card ${n + 1} of this split`} onRemove={() => onRemoveSibling(n)} />
+              ))}
+          </ul>
+        )}
       </div>
     </div>
+  )
+}
+
+/** One thing a draft waits on, with a way to drop it. */
+function Waits({ label, onRemove, mono }: { label: string; onRemove: () => void; mono?: boolean }) {
+  return (
+    <li className="flex items-center gap-1 border border-line bg-fill pl-1.5">
+      <span className={mono ? 'font-mono' : undefined}>{label}</span>
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label={`Remove ${label}`}
+        className="flex h-5 w-5 items-center justify-center opacity-70 transition hover:bg-fill-hover hover:opacity-100"
+      >
+        <X size={10} strokeWidth={2} aria-hidden="true" />
+      </button>
+    </li>
   )
 }
 
@@ -219,5 +276,6 @@ function toNewCard(d: DraftCard, checkpointId: string | null): NewCard {
     acceptance: d.acceptance.map((text) => ({ id: crypto.randomUUID(), text, done: false })),
     tags: d.tags.map((label) => ({ label, tone: null })),
     checkpointId,
+    dependsOn: d.dependsOn.map((x) => x.id),
   }
 }
