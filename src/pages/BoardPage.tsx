@@ -21,8 +21,9 @@ import {
 import { useParams, useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { useBatches, useCards, useCheckpoints, useDeleteCard, useMoveCard, useMoveCards, useProject } from '../api/queries'
-import { cardRunsQuery, isMainDirty, useRunActions, useStopRun } from '../api/runs'
-import type { Card, CardStatus } from '../bindings'
+import { cardRunsQuery, isMainDirty, useRunActions, useRuns, useStopRun } from '../api/runs'
+import type { Card, CardStatus, Run } from '../bindings'
+import { FollowUpsButton } from '../components/agent/FollowUpsButton'
 import { KanbanBoard } from '../components/kanban/KanbanBoard'
 import type { KanbanColumnData } from '../components/kanban/KanbanBoard'
 import { KanbanCard } from '../components/kanban/KanbanCard'
@@ -143,6 +144,18 @@ export function BoardPage() {
   const all = useMemo(() => cards.data ?? [], [cards.data])
   const tracks = useMemo(() => tracksOf(cps), [cps])
   const checkpointById = useMemo(() => new Map(cps.map((c) => [c.id, c])), [cps])
+
+  // What each card's latest finished run left for later, by card id.
+  const runs = useRuns(projectId)
+  const followUpsByCard = useMemo(() => {
+    const latest = new Map<string, Run>()
+    for (const r of runs.data ?? []) {
+      if (!r.report || r.endedAt === null) continue
+      const seen = latest.get(r.cardId)
+      if (!seen || r.endedAt > seen.endedAt!) latest.set(r.cardId, r)
+    }
+    return new Map([...latest].map(([id, r]) => [id, r.report!.followUps]))
+  }, [runs.data])
 
   // Batched cards are off the board, but `all` keeps them: they still count as done for gates.
   const visible = all.filter(
@@ -382,6 +395,10 @@ export function BoardPage() {
                       {card.attachments.length}
                     </span>
                   )}
+                  <FollowUpsButton
+                    followUps={followUpsByCard.get(card.id) ?? []}
+                    onGenerate={(f) => setMaking(`From ${card.code} (${card.title}): ${f}`)}
+                  />
                   {!gate.open && (
                     <Badge tone="warn" icon={Lock} className="normal-case tracking-normal">
                       after {gate.waitingOn.name}

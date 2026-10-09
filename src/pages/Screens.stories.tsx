@@ -969,6 +969,32 @@ export const BoardDropNoFlash: Story = {
   },
 }
 
+/** A done card whose run left things for later shows a count; the list hands one to Generate, prefilled and not run. */
+export const BoardFollowUps: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const card = (await page().findByText('Walk and run')).closest('[role="button"]') as HTMLElement
+    // Only the cards with something left show the control.
+    await expect(await within(card).findByRole('button', { name: '2 left for later' })).toBeInTheDocument()
+    await expect(page().getAllByRole('button', { name: /left for later/ })).toHaveLength(1)
+
+    await userEvent.click(within(card).getByRole('button', { name: '2 left for later' }))
+    // Opening the list leaves the card shut.
+    await expect(page().queryByRole('dialog')).toBeNull()
+    const menu = await page().findByRole('menu', { name: 'Left for later' })
+    await expect(within(menu).getAllByRole('menuitem')).toHaveLength(2)
+    await userEvent.click(within(menu).getByRole('menuitem', { name: /footstep sounds/ }))
+
+    const maker = await page().findByRole('dialog', { name: 'Generate' })
+    await expect(within(maker).getByLabelText('What should the card do?')).toHaveValue(
+      'From FGT-1 (Walk and run): Walking has no footstep sounds yet.',
+    )
+    // Nothing is written until Write card is pressed.
+    await expect(within(maker).getByRole('button', { name: 'Write card' })).toBeEnabled()
+    await expect(page().queryByText(/created\./)).toBeNull()
+  },
+}
+
 /** Right click a card on the board; the menu lists only what that card can do. */
 async function cardMenu(title: string) {
   const card = (await page().findByText(title)).closest('[role="button"]') as HTMLElement
