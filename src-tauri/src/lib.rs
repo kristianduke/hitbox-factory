@@ -18,6 +18,7 @@ pub mod scheduler;
 pub mod secrets;
 pub mod store;
 pub mod stream;
+mod tray;
 mod updates;
 
 use std::sync::Mutex;
@@ -151,6 +152,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(builder.invoke_handler())
+        .on_window_event(tray::on_close_requested)
         .setup(move |app| {
             builder.mount_events(app);
 
@@ -179,6 +181,7 @@ pub fn run() {
             scheduler::kick();
             // Plan usage for the Usage and Agents screens, before any run reports it.
             plan_usage::spawn(app.handle().clone());
+            tray::create(app)?;
             Ok(())
         })
         .build(tauri::generate_context!())

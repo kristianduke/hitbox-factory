@@ -764,11 +764,14 @@ export type Settings = {
 	claudePath: string,
 	/**  Agents across all projects at once. */
 	maxConcurrent: number,
+	/**  Closing the window hides it to the tray; agents keep running. */
+	closeToTray: boolean,
 };
 
 export type SettingsPatch = {
 	claudePath?: string | null,
 	maxConcurrent?: number | null,
+	closeToTray?: boolean | null,
 };
 
 /**

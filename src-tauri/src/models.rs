@@ -596,6 +596,8 @@ pub struct Settings {
     pub claude_path: String,
     /// Agents across all projects at once.
     pub max_concurrent: i32,
+    /// Closing the window hides it to the tray; agents keep running.
+    pub close_to_tray: bool,
 }
 
 #[derive(Deserialize, Type, Debug, Default)]
@@ -605,6 +607,8 @@ pub struct SettingsPatch {
     pub claude_path: Option<String>,
     #[serde(default)]
     pub max_concurrent: Option<i32>,
+    #[serde(default)]
+    pub close_to_tray: Option<bool>,
 }
 
 // ----------------------------------------------------------------- events
