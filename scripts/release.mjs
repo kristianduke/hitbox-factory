@@ -22,6 +22,8 @@
 //
 // In the feed folder: <product>_<version>_x64-setup.exe (+ .sig) and latest.json. The feed goes up last, so
 // nobody is offered a file that isn't there yet. Local copies go to src-tauri/target/release-feed/.
+// After a successful upload, the version bump (tauri.conf.json, Cargo.toml, Cargo.lock) is committed as
+// "Release <version>"; nothing else is committed.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -239,3 +241,18 @@ for (const [name, type] of files) await put(name, type)
 const check = await fetchFeedFile('latest.json', readToken)
 if (!check?.ok) fail(`Uploaded, but the feed can't be read back the way the app reads it (${check?.status}).`)
 console.log(`\n✓ ${productName} ${version} is out.`)
+
+// --- commit the version bump ------------------------------------------------------------------------------------
+
+// Factory merges approved cards into this folder, and refuses while tracked files have uncommitted changes, so a
+// version bump left lying around would block every approval. Commit just the version files, nothing else.
+const versionFiles = ['src-tauri/tauri.conf.json', 'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock']
+const git = (...a) => spawnSync('git', a, { encoding: 'utf8' })
+if (git('rev-parse', '--is-inside-work-tree').stdout.trim() === 'true') {
+  const changed = git('status', '--porcelain', '--', ...versionFiles).stdout.trim()
+  if (changed) {
+    const done = git('commit', '-m', `Release ${version}`, '--', ...versionFiles)
+    if (done.status === 0) console.log(`✓ Committed the version bump as "Release ${version}".`)
+    else console.warn(`! Released, but committing the version bump failed; commit it by hand:\n${done.stderr.trim()}`)
+  }
+}
