@@ -77,6 +77,10 @@ export class MockBackend {
   profileOutput = new Map<string, OutputLine[]>()
   /** `cardId:profileId` for every setup that has run. */
   setups = new Set<string>()
+  /** Cards whose agent hasn't written anything yet: their diff is empty. */
+  untouched = new Set<string>()
+  /** How many times the card diff has been asked for. */
+  diffCalls = 0
   /** Scripted output still to come, per run, so Stop can cancel it. */
   private profileTimers = new Map<string, ReturnType<typeof setTimeout>[]>()
   private nextPort = 5173
@@ -250,9 +254,10 @@ export class MockBackend {
     },
     card_diff: ({ cardId }: Args) => {
       const c = this.card(cardId)
+      this.diffCalls++
       const real = cardDiffJson as unknown as CardDiff
       if (c.status === 'done') return { ...real, source: 'merged', branch: null, uncommitted: false }
-      if (c.branch) return { ...real, branch: c.branch }
+      if (c.branch && !this.untouched.has(c.id)) return { ...real, branch: c.branch }
       return { ...real, source: 'none', files: [], commits: [], additions: 0, deletions: 0, uncommitted: false }
     },
     usage_records: ({ since }: Args) => this.usage.filter((u) => u.startedAt >= (since as number)),
