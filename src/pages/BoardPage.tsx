@@ -659,7 +659,7 @@ function StatusMark({ status, starting }: { status: CardStatus; starting: boolea
   if (starting) return <Mark tone="accent" icon={Working} text="starting" />
   switch (status) {
     case 'running':
-      return <Mark tone="accent" icon={Working} text="working" />
+      return <Mark tone="accent" icon={Working} />
     case 'needs_input':
       return <Mark tone="warn" icon={HelpCircle} text="needs you" />
     default:
@@ -667,7 +667,7 @@ function StatusMark({ status, starting }: { status: CardStatus; starting: boolea
   }
 }
 
-/** Icon and word in the tone's text colour, no chip behind them. */
+/** Icon and optional word in the tone's text colour, no chip behind them. */
 function Mark({
   tone,
   icon: Icon,
@@ -675,7 +675,7 @@ function Mark({
 }: {
   tone: 'accent' | 'warn'
   icon: React.ComponentType<{ size?: number }>
-  text: string
+  text?: string
 }) {
   return (
     <span
@@ -691,5 +691,5 @@ function Mark({
 }
 
 function Working({ size }: { size?: number }) {
-  return <LoaderCircle size={size} strokeWidth={2} className="animate-spin" />
+  return <LoaderCircle size={size} strokeWidth={2} className="animate-spin" role="img" aria-label="Working" />
 }
