@@ -12,7 +12,8 @@
     "desktop:build": "tauri build",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "dev:port": "node scripts/dev-port.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

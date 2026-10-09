@@ -22,7 +22,9 @@ export default defineConfig(() => ({
   clearScreen: false,
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {
-    port: 1420,
+    // PORT lets a run profile start a card's worktree build beside the main one
+    // (its devUrl comes in through TAURI_CONFIG); otherwise Tauri's fixed 1420.
+    port: Number(process.env.PORT) || 1420,
     strictPort: true,
     host: host || false,
     hmr: host ? {
