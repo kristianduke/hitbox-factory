@@ -5,7 +5,15 @@ import type { TranscriptItem } from '../bindings'
 import completeJson from '../fixtures/transcripts/complete.json'
 import { CARD_DENSITY_KEY } from '../lib/cardDensity'
 import { AppStory } from '../mocks/AppStory'
-import { dirtyMain, makeCard, seedBatches, seedDemo, seedRelease, seedReleaseNotes } from '../mocks/backend'
+import {
+  dirtyMain,
+  makeCard,
+  seedAskConversations,
+  seedBatches,
+  seedDemo,
+  seedRelease,
+  seedReleaseNotes,
+} from '../mocks/backend'
 import type { MockBackend } from '../mocks/backend'
 import { dragTo, pickUp } from '../mocks/drag'
 import { watchAdded } from '../mocks/watchAdded'
@@ -521,12 +529,13 @@ export const Checkpoints: Story = {
   },
 }
 
-/** Ask, idle: an empty thread and nothing to send until there's a question. */
+/** Ask, nothing saved yet: a fresh, empty conversation and nothing to send until there's a question. */
 export const Ask: Story = {
   args: { path: '/projects/fighter/ask' },
   play: async () => {
     await expect(await page().findByRole('link', { name: 'Ask', current: 'page' })).toBeInTheDocument()
-    await expect(page().getByText(/An agent reads the repository to answer/)).toBeInTheDocument()
+    await expect(await page().findByText(/An agent reads the repository to answer/)).toBeInTheDocument()
+    await expect(await conversations().findByText('No saved conversations yet.')).toBeInTheDocument()
     await expect(page().queryByRole('list', { name: 'Conversation' })).toBeNull()
     await expect(page().getByRole('button', { name: 'Send' })).toBeDisabled()
   },
@@ -538,6 +547,7 @@ async function askQuestion(question = 'How does the runner pick a worktree?') {
 }
 
 const thread = () => within(page().getByRole('list', { name: 'Conversation' }))
+const conversations = () => within(page().getByRole('navigation', { name: 'Conversations' }))
 
 /** Ask, answered: the question and its markdown answer, citing files, in the thread. */
 export const AskAnswered: Story = {
@@ -549,6 +559,9 @@ export const AskAnswered: Story = {
     await expect(within(answer).getByText('Assets/Scripts/Runner.cs:42', { exact: false })).toBeInTheDocument()
     await expect((page().getByLabelText('Question') as HTMLTextAreaElement).value).toBe('')
     await expect(page().getByRole('button', { name: 'Send' })).toBeDisabled()
+    // Saved, and listed as the open conversation.
+    const row = await conversations().findByRole('button', { name: 'How does the runner pick a worktree?' })
+    await expect(row).toHaveAttribute('aria-current', 'page')
   },
 }
 
@@ -654,7 +667,7 @@ export const AskKeptAway: Story = {
     await userEvent.clear(page().getByLabelText('Question'))
     await askQuestion('Second question?')
     await waitFor(() => expect(page().getAllByRole('region', { name: 'Answer' })).toHaveLength(2))
-    await expect(backend!.askedWithSession).toEqual([null, 'ask-fighter'])
+    await expect(backend!.askedWithSession).toEqual([null, `session-${backend!.askConversations[0].id}`])
   },
 }
 
@@ -716,8 +729,8 @@ export const AskPerProject: Story = {
   },
 }
 
-/** Ask, New chat: the thread clears and the next question starts a new session. */
-export const AskNewChat: Story = {
+/** Ask, New conversation: the thread clears, the next question starts a new session, and both are listed. */
+export const AskNewConversation: Story = {
   args: {
     path: '/projects/fighter/ask',
     onBackend: (b) => {
@@ -727,11 +740,127 @@ export const AskNewChat: Story = {
   play: async () => {
     await askQuestion('First question?')
     await page().findByRole('region', { name: 'Answer' })
-    await userEvent.click(page().getByRole('button', { name: 'New chat' }))
+    await userEvent.click(page().getByRole('button', { name: 'New conversation' }))
     await expect(page().queryByRole('list', { name: 'Conversation' })).toBeNull()
+    await expect(conversations().getByRole('button', { name: 'First question?' })).not.toHaveAttribute('aria-current')
     await askQuestion('Fresh question?')
     await page().findByRole('region', { name: 'Answer' })
     await expect(backend!.askedWithSession).toEqual([null, null])
+    await waitFor(() =>
+      expect(conversations().getAllByRole('button', { name: /question\?$/ }).map((b) => b.textContent)).toEqual([
+        'Fresh question?',
+        'First question?',
+      ]),
+    )
+  },
+}
+
+/** Ask, saved conversations: the one asked in last opens with its turns; the panel lists this project's, newest first. */
+export const AskSaved: Story = {
+  args: { path: '/projects/fighter/ask', seed: seedAskConversations },
+  play: async () => {
+    await expect(await page().findByText('Where are hitboxes drawn?', { selector: 'ol p' })).toBeInTheDocument()
+    await expect(thread().getByText('HitboxGizmos.cs:12', { exact: false })).toBeInTheDocument()
+    await expect(thread().getByText("Claude didn't answer: an error during execution.")).toBeInTheDocument()
+    await expect(thread().getByText('Cancelled.')).toBeInTheDocument()
+    const rows = conversations().getAllByRole('button', { name: /\?$/ })
+    await expect(rows.map((r) => r.textContent)).toEqual([
+      'Where are hitboxes drawn?',
+      'Which file handles input?',
+      'How does the runner pick a worktree?',
+    ])
+    await expect(rows[0]).toHaveAttribute('aria-current', 'page')
+    await expect(conversations().queryByText('How are levels exported?')).toBeNull()
+  },
+}
+
+/** Ask, opening a saved conversation: its turns show, and a new question continues its session. */
+export const AskSwitch: Story = {
+  args: {
+    path: '/projects/fighter/ask',
+    seed: seedAskConversations,
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    await page().findByText('Where are hitboxes drawn?', { selector: 'ol p' })
+    const row = conversations().getByRole('button', { name: 'Which file handles input?' })
+    await userEvent.click(row)
+    await expect(await thread().findByText('Which file handles input?', { selector: 'p' })).toBeInTheDocument()
+    await expect(thread().queryByText('Where are hitboxes drawn?')).toBeNull()
+    await expect(row).toHaveAttribute('aria-current', 'page')
+    await askQuestion('And the gamepad?')
+    await waitFor(() => expect(page().getAllByRole('region', { name: 'Answer' })).toHaveLength(2))
+    await expect(backend!.askedWithSession).toEqual(['session-ask-input'])
+    // Asked in last, so it moves to the top.
+    await waitFor(() =>
+      expect(conversations().getAllByRole('button', { name: /\?$/ })[0]).toHaveTextContent('Which file handles input?'),
+    )
+  },
+}
+
+/** Ask, switching with a question in flight: it's stopped, as New conversation stops it. */
+export const AskSwitchStops: Story = {
+  args: {
+    path: '/projects/fighter/ask',
+    seed: (b) => {
+      seedAskConversations(b)
+      b.draftDelay = 60_000
+    },
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    await page().findByText('Where are hitboxes drawn?', { selector: 'ol p' })
+    await askQuestion('Still there?')
+    await expect(await page().findByText('Reading the repository.')).toBeInTheDocument()
+    await userEvent.click(conversations().getByRole('button', { name: 'Which file handles input?' }))
+    await expect(await thread().findByText('Which file handles input?', { selector: 'p' })).toBeInTheDocument()
+    await waitFor(() => expect(backend!.cancelledQuestions).toHaveLength(1))
+    await expect(page().getByRole('button', { name: 'Send' })).toBeInTheDocument()
+  },
+}
+
+/** Ask, deleting the open conversation on hover: it's gone from the list and storage; the next newest opens. */
+export const AskDelete: Story = {
+  args: {
+    path: '/projects/fighter/ask',
+    seed: seedAskConversations,
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    await page().findByText('Where are hitboxes drawn?', { selector: 'ol p' })
+    const row = conversations().getByRole('button', { name: 'Where are hitboxes drawn?' }).closest('li')!
+    await userEvent.hover(row)
+    const remove = within(row).getByRole('button', { name: 'Delete “Where are hitboxes drawn?”' })
+    await expect(remove).toHaveClass('opacity-0', 'group-hover/row:opacity-100')
+    await userEvent.click(remove)
+    await waitFor(() => expect(conversations().queryByText('Where are hitboxes drawn?')).toBeNull())
+    await expect(backend!.askConversations.some((c) => c.id === 'ask-hitboxes')).toBe(false)
+    await expect(backend!.askTurns.has('ask-hitboxes')).toBe(false)
+    await expect(await thread().findByText('Which file handles input?', { selector: 'p' })).toBeInTheDocument()
+    await expect(conversations().getByRole('button', { name: 'Which file handles input?' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+  },
+}
+
+/** Ask, deleting the last conversation: a fresh, empty one opens. */
+export const AskDeleteLast: Story = {
+  args: { path: '/projects/tools/ask', seed: seedAskConversations },
+  play: async () => {
+    await page().findByText('How are levels exported?', { selector: 'ol p' })
+    const row = conversations().getByRole('button', { name: 'How are levels exported?' }).closest('li')!
+    await userEvent.hover(row)
+    await userEvent.click(within(row).getByRole('button', { name: 'Delete “How are levels exported?”' }))
+    await expect(await conversations().findByText('No saved conversations yet.')).toBeInTheDocument()
+    await expect(page().getByText(/An agent reads the repository to answer/)).toBeInTheDocument()
+    await expect(page().queryByRole('list', { name: 'Conversation' })).toBeNull()
   },
 }
 
