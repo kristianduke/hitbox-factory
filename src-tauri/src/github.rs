@@ -372,12 +372,10 @@ pub fn push(repo: &Path, branch: &str) -> AppResult<()> {
         let helper = format!("credential.helper=!\"{}\" auth git-credential", gh_path().to_string_lossy().replace('\\', "/"));
         cmd.args(["-c", "credential.helper=", "-c", &helper]);
     }
-    let out = cmd
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .args(["push", "--set-upstream", "origin", branch])
-        .output()?;
+    let args = ["push", "--set-upstream", "origin", branch];
+    let out = cmd.env("GIT_TERMINAL_PROMPT", "0").args(args).output()?;
     if !out.status.success() {
-        return Err(AppError::Invalid(String::from_utf8_lossy(&out.stderr).trim().to_string()));
+        return Err(git::failure(&args, &out));
     }
     Ok(())
 }

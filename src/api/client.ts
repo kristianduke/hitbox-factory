@@ -24,7 +24,6 @@ export async function unwrap<T>(call: Promise<Result<T>>): Promise<T> {
 
 /** A message for any thrown thing, for toasts and inline errors. */
 export function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message
-  if (typeof error === 'string') return error
-  return 'Something went wrong.'
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  return message.trim() || 'Something went wrong.'
 }

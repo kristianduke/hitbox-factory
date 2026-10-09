@@ -369,6 +369,9 @@ pub fn approve(app: &AppHandle, card_id: &str) -> AppResult<()> {
         return Ok(());
     };
     let worktree = PathBuf::from(worktree);
+    // A dev server running from the worktree would hold its files open, or
+    // rewrite them while they're committed.
+    crate::profile_runner::stop_card(app, card_id);
 
     // A folder git no longer knows (left by an approval that merged but
     // couldn't delete it) has nothing to commit.
@@ -378,8 +381,6 @@ pub fn approve(app: &AppHandle, card_id: &str) -> AppResult<()> {
     let message = format!("Merge {}: {}", card.code, card.title);
     match git::merge_into_base(repo, &project.base_branch, &branch, &message)? {
         outcome @ (git::MergeOutcome::Merged | git::MergeOutcome::NothingToMerge) => {
-            // A dev server running from the worktree would hold its files open.
-            crate::profile_runner::stop_card(app, card_id);
             let merged = finish_approval(&state.db, repo, &project, card_id, &branch, &worktree, &outcome)?;
             card_changed(app, &project.id, card_id);
             // Done can complete a checkpoint, and open the gate after it.

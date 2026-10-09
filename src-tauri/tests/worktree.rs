@@ -178,3 +178,47 @@ fn finds_the_merge_of_an_already_merged_branch() {
     assert_eq!(git::merge_commit_for(&r.repo, "main", &branch).unwrap(), Some(merge));
     assert_eq!(git::merge_commit_for(&r.repo, "main", "factory/gone-1").unwrap(), None, "no such branch");
 }
+
+/// HF-37: a dev build run from the worktree rewrote files with nothing new in
+/// them but line endings and timestamps. Status lists them, staging them comes
+/// to nothing, and approving must still go through.
+#[test]
+fn leftovers_with_no_real_changes_commit_nothing() {
+    let r = Repo::new();
+    // Checkouts get CRLF whatever this machine's git says, as on Windows.
+    sh(&r.repo, &["config", "core.autocrlf", "true"]);
+    let wt = r.worktree("fgt-7");
+    let branch = git::card_branch("FGT-7", "g");
+    git::ensure_worktree(&r.repo, &wt, &branch, "main").unwrap();
+    assert_eq!(std::fs::read(wt.join("Player.cs")).unwrap(), b"class Player {}\r\n");
+    std::fs::write(wt.join("Dash.cs"), "class Dash {}\n").unwrap();
+    assert!(git::commit_leftovers(&wt, "work").unwrap());
+
+    // The churn: LF where the checkout wrote CRLF, and a file rewritten as it was.
+    std::fs::write(wt.join("Player.cs"), "class Player {}\n").unwrap();
+    std::fs::write(wt.join("Dash.cs"), std::fs::read(wt.join("Dash.cs")).unwrap()).unwrap();
+    assert!(!sh(&wt, &["status", "--porcelain"]).is_empty(), "status sees a change");
+
+    assert!(!git::commit_leftovers(&wt, "FGT-7: leftovers").unwrap(), "but there's nothing to commit");
+    assert_eq!(git::commits_ahead(&r.repo, "main", &branch).unwrap(), 1);
+    assert!(matches!(git::merge_into_base(&r.repo, "main", &branch, "Merge FGT-7").unwrap(), MergeOutcome::Merged));
+}
+
+/// A git failure always says something: stdout when stderr is empty, else
+/// which command failed.
+#[test]
+fn git_failures_are_never_blank() {
+    let r = Repo::new();
+    // "nothing to commit" goes to stdout only.
+    let args = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "empty"];
+    let out = git(&r.repo).args(args).output().unwrap();
+    assert!(!out.status.success() && out.stderr.is_empty());
+    assert!(git::failure(&args, &out).to_string().contains("nothing to commit"));
+
+    // A diff that finds a change exits 1 and prints nothing at all.
+    std::fs::write(r.repo.join("Player.cs"), "class Player { }\n").unwrap();
+    let args = ["-c", "core.autocrlf=false", "diff", "--quiet"];
+    let out = git(&r.repo).args(args).output().unwrap();
+    assert!(!out.status.success() && out.stdout.is_empty() && out.stderr.is_empty());
+    assert_eq!(git::failure(&args, &out).to_string(), "“git diff” failed without saying why.");
+}
