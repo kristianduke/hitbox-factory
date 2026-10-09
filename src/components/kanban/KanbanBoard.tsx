@@ -99,9 +99,11 @@ export interface KanbanBoardProps<T extends { id: string }> {
  * Controlled. While a drag is in flight the board works on a private draft
  * (so cards visibly hop between columns under the pointer), and only reports
  * the result through `onChange` once it's dropped. Escape cancels and throws
- * the draft away. After a drop the draft stays up until `columns` catch up, so
- * a parent that updates a beat later (an optimistic mutation) doesn't flash
- * the card back in its old column, and the drop animation lands on the new spot.
+ * the draft away. If `columns` change mid-drag the draft follows them; if the
+ * held card itself moved or went, the drag cancels. After a drop the draft
+ * stays up until `columns` catch up, so a parent that updates a beat later (an
+ * optimistic mutation) doesn't flash the card back in its old column, and the
+ * drop animation lands on the new spot.
  *
  * Pointer-event drag (dnd-kit), not HTML5 drag-and-drop: Tauri on Windows
  * intercepts HTML5 drag events for its own file drop handling. Keyboard works
@@ -135,6 +137,24 @@ export function KanbanBoard<T extends { id: string }>({
   const [landing, setLanding] = useState<KanbanMove | null>(null)
 
   const board = draft ?? columns
+
+  // `columns` changed mid-drag (a run moved a card, a refetch landed). If the
+  // held card itself moved or went, the drag no longer means anything: cancel
+  // it. Otherwise carry its spot over onto the fresh columns, so the board and
+  // the drop both work from what's there now.
+  useEffect(() => {
+    const current = draftRef.current
+    const id = activeId
+    if (!id || !current || !startRef.current || startRef.current === columns) return
+    const item = findItem(columns, id)
+    if (!item || columnOf(columns, id) !== fromColumnRef.current) {
+      cancelDrag()
+      return
+    }
+    startRef.current = columns
+    blockedRef.current = new Set(columns.filter((c) => !allowed(item, c.id)).map((c) => c.id))
+    commitDraft(carry(columns, current, id))
+  }, [columns])
 
   // Hand back to `columns` once they have the card where it was dropped, or
   // after a moment if they never do (a parent that ignored the move).
@@ -216,11 +236,10 @@ export function KanbanBoard<T extends { id: string }>({
     const to = columnOf(current, over.id)
     if (!from || !to || from === to) return
 
-    const source = current.find((c) => c.id === from)!
-    const target = current.find((c) => c.id === to)!
-    const item = source.items.find((i) => i.id === active.id)!
+    const target = current.find((c) => c.id === to)
+    const item = findItem(current, String(active.id))
     // Judged against where the drag began, not where the card is passing through.
-    if (!allowed(item, to)) return
+    if (!target || !item || !allowed(item, to)) return
 
     let index = target.items.length
     const overIndex = target.items.findIndex((i) => i.id === over.id)
@@ -251,8 +270,8 @@ export function KanbanBoard<T extends { id: string }>({
     if (!next || !over || !fromColumnId) return
 
     const to = columnOf(next, active.id)
-    if (!to) return
-    const column = next.find((c) => c.id === to)!
+    const column = next.find((c) => c.id === to)
+    if (!to || !column) return
     const oldIndex = column.items.findIndex((i) => i.id === active.id)
     let toIndex = oldIndex
     const overIndex = column.items.findIndex((i) => i.id === over.id)
@@ -264,8 +283,8 @@ export function KanbanBoard<T extends { id: string }>({
     }
 
     // A drop back where it started isn't a change.
-    const original = start.find((c) => c.id === fromColumnId)!
-    if (to === fromColumnId && original.items[toIndex]?.id === active.id) return
+    const original = start.find((c) => c.id === fromColumnId)
+    if (to === fromColumnId && original?.items[toIndex]?.id === active.id) return
 
     const move = { itemId: String(active.id), fromColumnId, toColumnId: to, toIndex }
     if (onChange(next, move) === false) return
@@ -529,6 +548,40 @@ function columnOf<T extends { id: string }>(
 ): string | null {
   if (columns.some((c) => c.id === id)) return String(id)
   return columns.find((c) => c.items.some((i) => i.id === id))?.id ?? null
+}
+
+/**
+ * `columns` with the item `id` put where `draft` has it: the same column,
+ * after the same neighbour (or at the same index, if that neighbour has gone).
+ */
+function carry<T extends { id: string }>(
+  columns: KanbanColumnData<T>[],
+  draft: KanbanColumnData<T>[],
+  id: string,
+): KanbanColumnData<T>[] {
+  const to = columnOf(draft, id)
+  const item = findItem(columns, id)
+  if (!to || !item || !columns.some((c) => c.id === to)) return columns
+  const there = draft.find((c) => c.id === to)?.items ?? []
+  const at = there.findIndex((i) => i.id === id)
+  const before = there[at - 1]?.id
+  return columns.map((c) => {
+    const items = c.items.filter((i) => i.id !== id)
+    if (c.id !== to) return items.length === c.items.length ? c : { ...c, items }
+    const after = before ? items.findIndex((i) => i.id === before) + 1 : 0
+    items.splice(after > 0 ? after : Math.min(at, items.length), 0, item)
+    return { ...c, items }
+  })
+}
+
+/**
+ * Cancels the drag in flight. dnd-kit has no call for it, but its sensors all
+ * cancel on Escape (listening on the document), so send one there. It goes no
+ * further: page-level Escape handlers (clearing a selection) aren't meant to hear it.
+ */
+function cancelDrag() {
+  document.addEventListener('keydown', (e) => e.stopPropagation(), { once: true })
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))
 }
 
 function findItem<T extends { id: string }>(columns: KanbanColumnData<T>[], id: string): T | null {
