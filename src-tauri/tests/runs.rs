@@ -191,3 +191,42 @@ fn usage_and_project_spend() {
     assert!((run_store::project_spend(&db, &project.id).unwrap() - 0.35).abs() < 1e-9);
     assert!(run_store::usage_records(&db, f64::MAX).unwrap().is_empty(), "since filters by start time");
 }
+
+#[test]
+fn attention_cards_say_what_they_wait_for() {
+    let db = open_in_memory().unwrap();
+    let (_, card) = setup(&db);
+    let r = run(&db, &card);
+    run_store::set_card_status(&db, &card.id, CardStatus::NeedsInput).unwrap();
+    run_store::add_thread(
+        &db,
+        &card.id,
+        Some(&r.id),
+        ThreadKind::System,
+        "You stopped the agent.",
+        None,
+    )
+    .unwrap();
+
+    let list = list_attention_cards(&db).unwrap();
+    let waiting = list[0].waiting.as_ref().expect("a reason");
+    assert_eq!(
+        (waiting.kind, waiting.body.as_str()),
+        (ThreadKind::System, "You stopped the agent.")
+    );
+
+    // Your answer after it doesn't hide why the card stopped.
+    run_store::add_thread(&db, &card.id, None, ThreadKind::Answer, "Go on.", None).unwrap();
+    assert_eq!(
+        list_attention_cards(&db).unwrap()[0]
+            .waiting
+            .as_ref()
+            .unwrap()
+            .kind,
+        ThreadKind::System
+    );
+
+    // Review cards carry no reason.
+    run_store::set_card_status(&db, &card.id, CardStatus::Review).unwrap();
+    assert!(list_attention_cards(&db).unwrap()[0].waiting.is_none());
+}

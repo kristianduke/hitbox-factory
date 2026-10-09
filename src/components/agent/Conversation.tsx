@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Bot, Info, Send, User } from 'lucide-react'
+import { Bot, ChevronRight, CircleAlert, Info, Send, User } from 'lucide-react'
 import type { ThreadEntry } from '../../bindings'
 import { cx } from '../../lib/cx'
 import { Button } from '../ui/Button'
@@ -7,14 +7,21 @@ import { fieldClass } from '../ui/Field'
 import { Markdown } from '../ui/Markdown'
 import { AgentReport } from './AgentReport'
 import { formatAgo } from './format'
+import { isAsking, whyWaiting } from './waiting'
 
 export type ComposerMode = 'answer' | 'review'
 
-const composerCopy: Record<ComposerMode, { label: string; placeholder: string; submit: string }> = {
+const composerCopy: Record<ComposerMode | 'resume', { label: string; placeholder: string; submit: string }> = {
   answer: {
     label: 'Your answer',
     placeholder: 'Answer the agent’s questions.',
     submit: 'Answer & resume',
+  },
+  // Needs input without questions: the run ended early.
+  resume: {
+    label: 'Your message',
+    placeholder: 'Resume with a message.',
+    submit: 'Resume',
   },
   review: {
     label: 'What needs fixing',
@@ -30,6 +37,11 @@ const composerCopy: Record<ComposerMode, { label: string; placeholder: string; s
  * `composer` adds a reply box at the foot, for answering questions, or for
  * sending work back from Review. Clicking one of a question's options drops it
  * into the answer.
+ *
+ * In `answer` mode (a card in Needs input) what it waits on sits right above
+ * the reply box, with older entries folded away: the agent's questions, or,
+ * when the run ended without finishing, why. Then the box offers to resume
+ * rather than answer.
  */
 export function Conversation({
   thread,
@@ -42,8 +54,13 @@ export function Conversation({
   now?: number
 }) {
   const [text, setText] = useState('')
+  const [showEarlier, setShowEarlier] = useState(false)
   const boxRef = useRef<HTMLTextAreaElement>(null)
-  const copy = composer ? composerCopy[composer.mode] : null
+  const waiting = composer?.mode === 'answer' ? whyWaiting(thread) : null
+  const asking = isAsking(waiting)
+  const copy = composer ? composerCopy[composer.mode === 'answer' && !asking ? 'resume' : composer.mode] : null
+  const split = waiting ? thread.indexOf(waiting) : 0
+  const earlier = thread.slice(0, split)
   // Options are only pickable on the latest report, and only while answering.
   const lastReport = [...thread].reverse().find((e) => e.kind === 'report')
 
@@ -63,14 +80,30 @@ export function Conversation({
         <p className="text-xs text-fg-faint">Nothing yet. Start the card to see the agent’s reports.</p>
       )}
 
-      {thread.map((e) => (
-        <Entry
-          key={e.id}
-          entry={e}
-          now={now}
-          onPickOption={composer?.mode === 'answer' && e.id === lastReport?.id ? pick : undefined}
-        />
-      ))}
+      {earlier.length > 0 && (
+        <button
+          type="button"
+          aria-expanded={showEarlier}
+          onClick={() => setShowEarlier((v) => !v)}
+          className="flex items-center gap-1 self-start text-xs text-fg-faint transition-colors hover:text-fg-muted"
+        >
+          <ChevronRight size={13} strokeWidth={1.75} aria-hidden="true" className={cx('transition-transform', showEarlier && 'rotate-90')} />
+          {showEarlier ? 'Hide earlier' : `${earlier.length} earlier`}
+        </button>
+      )}
+
+      {(showEarlier ? thread : thread.slice(split)).map((e) =>
+        e === waiting && !asking ? (
+          <Stopped key={e.id} entry={e} now={now} />
+        ) : (
+          <Entry
+            key={e.id}
+            entry={e}
+            now={now}
+            onPickOption={composer?.mode === 'answer' && e.id === lastReport?.id ? pick : undefined}
+          />
+        ),
+      )}
 
       {composer && copy && (
         <form
@@ -111,6 +144,20 @@ export function Conversation({
         </form>
       )}
     </div>
+  )
+}
+
+/** Why a run ended without finishing, on a card waiting on you. */
+function Stopped({ entry: e, now }: { entry: ThreadEntry; now?: number }) {
+  return (
+    <section aria-label="Why it stopped" className="border border-warn-line bg-warn-fill p-3">
+      <div className="mb-2 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-warn">
+        <CircleAlert size={12} strokeWidth={1.75} aria-hidden="true" />
+        Stopped before finishing
+        <span className="ml-auto font-normal tracking-normal text-fg-faint normal-case">{formatAgo(e.createdAt, now)}</span>
+      </div>
+      <Markdown>{e.body}</Markdown>
+    </section>
   )
 }
 

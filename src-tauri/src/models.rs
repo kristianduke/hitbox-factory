@@ -651,6 +651,16 @@ pub struct ThreadEntry {
     pub created_at: f64,
 }
 
+/// A card waiting on a person, for the Inbox.
+#[derive(Serialize, Deserialize, Type, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AttentionCard {
+    pub card: Card,
+    /// In Needs input, what put it there: the agent's report with its
+    /// questions, or the app's note on why the run ended.
+    pub waiting: Option<ThreadEntry>,
+}
+
 /// App-wide settings.
 #[derive(Serialize, Deserialize, Type, Clone, Debug)]
 #[serde(rename_all = "camelCase")]

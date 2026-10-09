@@ -47,6 +47,7 @@ import budgetJson from '../fixtures/transcripts/budget_exceeded.json'
 import completeJson from '../fixtures/transcripts/complete.json'
 import needsInputJson from '../fixtures/transcripts/needs_input.json'
 import cardDiffJson from '../fixtures/diffs/card.json'
+import { whyWaiting } from '../components/agent/waiting'
 import { waitingOn, waitingOnCard } from '../domain'
 
 type Args = Record<string, unknown>
@@ -429,7 +430,13 @@ export class MockBackend {
       return null
     },
     list_attention_cards: () =>
-      this.cards.filter((c) => c.status === 'needs_input' || c.status === 'review').sort((a, b) => b.updatedAt - a.updatedAt),
+      this.cards
+        .filter((c) => c.status === 'needs_input' || c.status === 'review')
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .map((card) => ({
+          card,
+          waiting: card.status === 'needs_input' ? whyWaiting(this.thread.filter((e) => e.cardId === card.id)) : null,
+        })),
     delete_card: ({ id }: Args) => {
       this.cards = this.cards.filter((c) => c.id !== id)
       for (const c of this.cards) c.dependsOn = c.dependsOn.filter((d) => d !== id)
