@@ -16,9 +16,9 @@ import type { KanbanCardDraft } from '../components/kanban/KanbanCardEditor'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Checklist, ChecklistProgress } from '../components/ui/Checklist'
+import { MarkdownField } from '../components/ui/MarkdownField'
 import { Overlay, OverlayField, OverlaySection } from '../components/ui/Overlay'
 import { SelectField } from '../components/ui/SelectField'
-import { TextAreaField } from '../components/ui/TextAreaField'
 import { TextField } from '../components/ui/TextField'
 import { useToast } from '../components/ui/Toast'
 import { EFFORTS, KINDS, MODELS, PRIORITIES, effortLabel, modelLabel, statusTitle, tagsInUse, trackColour, tracksOf } from '../domain'
@@ -325,6 +325,7 @@ export function CardEditor({
         fields={{ status: false, assignee: false }}
         tagSuggestions={tagSuggestions}
         descriptionLabel="Prompt"
+        descriptionEmpty="No prompt"
         descriptionPlaceholder="What should the agent build? Be specific about behaviour, scope, and where it lives in the codebase."
         onSave={save}
         onDelete={card ? () => remove.mutate(card.id, { onError: (e) => toast.error(errorMessage(e)) }) : undefined}
@@ -413,11 +414,13 @@ export function CardEditor({
       >
         {({ draft, update }) => (
           <>
-            <TextAreaField
+            <MarkdownField
               label="Details"
               value={draft.details}
               onChange={(details) => update({ details })}
               placeholder="Supporting context: design notes, references, constraints, related systems."
+              empty="No details"
+              editing={isNew}
               rows={4}
             />
             <OverlaySection title="Acceptance criteria" actions={<ChecklistProgress items={draft.acceptance} />}>

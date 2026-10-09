@@ -28,20 +28,23 @@ function Harness({
   onSave,
   onHandOff,
   tagSuggestions,
+  isNew = false,
 }: {
   onSave: (d: KanbanCardDraft) => void
   /** Shows a footer action that takes the live draft elsewhere. */
   onHandOff?: (d: KanbanCardDraft) => void
   tagSuggestions?: Tag[]
+  isNew?: boolean
 }) {
-  const [card, setCard] = useState(initial)
+  const [card, setCard] = useState(isNew ? { ...initial, title: '', description: '', columnId: 'backlog' } : initial)
   return (
     <>
       <Button onClick={() => setCard((c) => ({ ...c, columnId: 'needs_input' }))}>Agent finishes (outside change)</Button>
       <KanbanCardEditor
         open
         card={card}
-        code="FGT-2"
+        code={isNew ? undefined : 'FGT-2'}
+        isNew={isNew}
         columns={columns}
         tagSuggestions={tagSuggestions}
         onSave={onSave}
@@ -82,6 +85,7 @@ export const FollowsOutsideChanges: Story = {
 export const KeepsEditsThroughOutsideChanges: Story = {
   play: async () => {
     const dialog = await page().findByRole('dialog', { name: /Save system/ })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Edit Description' }))
     await userEvent.type(within(dialog).getByLabelText('Description'), ' Local JSON only.')
     await userEvent.click(page().getByRole('button', { name: /Agent finishes/ }))
     await expect(within(dialog).getByLabelText('Description')).toHaveValue('Add a save system. Local JSON only.')
@@ -94,6 +98,7 @@ export const FooterActionGetsDraft: Story = {
   args: { onHandOff: fn() },
   play: async ({ args }) => {
     const dialog = await page().findByRole('dialog', { name: /Save system/ })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Edit Description' }))
     await userEvent.type(within(dialog).getByLabelText('Description'), ' Local JSON only.')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Hand off' }))
     await expect(args.onHandOff).toHaveBeenCalledWith(
@@ -116,5 +121,43 @@ export const SuggestsTags: Story = {
     await expect(offered()).toEqual(['Player'])
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
     await expect(args.onSave).toHaveBeenCalledWith(expect.objectContaining({ tags: [{ label: 'Input', tone: 'accent' }] }))
+  },
+}
+
+/** An existing card shows its description as markdown until you choose to edit it. */
+export const DescriptionAsMarkdown: Story = {
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Save system/ })
+    await expect(within(dialog).getByText('Add a save system.')).toBeInTheDocument()
+    await expect(within(dialog).queryByRole('textbox', { name: 'Description' })).toBeNull()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Edit Description' }))
+    const box = within(dialog).getByRole('textbox', { name: 'Description' })
+    await expect(box).toHaveFocus()
+    await expect(box).toHaveValue('Add a save system.')
+  },
+}
+
+/** Edits made in edit mode save with the card. */
+export const EditDescriptionAndSave: Story = {
+  play: async ({ args }) => {
+    const dialog = await page().findByRole('dialog', { name: /Save system/ })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Edit Description' }))
+    await userEvent.type(within(dialog).getByLabelText('Description'), '{Enter}{Enter}- Local JSON only')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Done editing Description' }))
+    await expect(within(dialog).getByRole('listitem')).toHaveTextContent('Local JSON only')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await expect(args.onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ description: 'Add a save system.\n\n- Local JSON only' }),
+    )
+  },
+}
+
+/** A new card starts with the description as a text box. */
+export const NewCard: Story = {
+  args: { isNew: true },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: 'New card' })
+    await expect(within(dialog).getByRole('textbox', { name: 'Description' })).toBeInTheDocument()
+    await expect(within(dialog).queryByRole('button', { name: 'Edit Description' })).toBeNull()
   },
 }
