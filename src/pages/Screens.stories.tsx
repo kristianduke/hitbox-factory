@@ -1022,6 +1022,9 @@ async function dropReviewOnDone() {
   card.focus()
   await userEvent.keyboard(' ')
   await userEvent.keyboard('{ArrowRight}')
+  // Approving is an action: Done lights up whole, and the card stays in Review until it's confirmed.
+  await expect(column('Done')).toHaveAttribute('data-drop-zone', 'true')
+  await expect(within(column('Review')).getByText('Hello file')).toBeInTheDocument()
   await userEvent.keyboard(' ')
   return page().findByRole('dialog', { name: 'Merge FGT-6?' })
 }
@@ -1533,12 +1536,17 @@ export const BoardDragToQueuedEdge: Story = {
   },
 }
 
-/** Carries `title` over Running (it shows there mid-drag, as any drop target does) and lets go. */
+/**
+ * Carries `title` over Running and lets go. Starting is an action, not a
+ * placement: the whole column lights up as a drop zone and no gap opens in
+ * it, while the card waits back home.
+ */
 async function dropOnRunning(title: string, onDrop?: () => void) {
   const hand = pickUp(await boardCard(title))
   const r = column('Running').getBoundingClientRect()
   await hand.moveTo(r.left + r.width / 2, r.bottom - 40)
-  await expect(within(column('Running')).getByText(title)).toBeInTheDocument()
+  await expect(column('Running')).toHaveAttribute('data-drop-zone', 'true')
+  await expect(within(column('Running')).queryByText(title)).toBeNull()
   onDrop?.()
   await hand.drop()
 }

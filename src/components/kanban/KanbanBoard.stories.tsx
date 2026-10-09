@@ -693,6 +693,79 @@ export const RefusedMove: Story = {
   },
 }
 
+/**
+ * Dropping on In progress is an action here (like starting a card), not a
+ * placement: mid-drag the whole column lights up and no gap opens in it, the
+ * card waits back home, and the drop puts it at the foot. Other columns still
+ * open a gap.
+ */
+export const ZoneDrop: Story = {
+  render: (args) => <ZoneBoard {...args} />,
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    const backlog = canvas.getByRole('region', { name: 'Backlog' })
+    const doing = canvas.getByRole('region', { name: 'In progress' })
+    const review = canvas.getByRole('region', { name: 'Review' })
+    const order = (col: HTMLElement) => [...col.querySelectorAll('[role="button"]')].map((el) => el.textContent ?? '')
+    const before = order(doing)
+
+    // Over a normal column, a gap opens as usual.
+    const hand = pickUp(cardEl(backlog, 'Export to JSON'))
+    const rv = review.getBoundingClientRect()
+    await hand.moveTo(rv.left + rv.width / 2, rv.top + rv.height / 2)
+    await expect(within(review).getByText('Export to JSON')).toBeInTheDocument()
+    await expect(review).not.toHaveAttribute('data-drop-zone')
+
+    // Over the zone, over its first card even: the column lights up and keeps its order.
+    const first = cardEl(doing, 'Hurtbox editor').getBoundingClientRect()
+    await hand.moveTo(first.left + first.width / 2, first.top + 10)
+    await expect(doing).toHaveAttribute('data-drop-zone', 'true')
+    await expect(order(doing)).toEqual(before)
+    await expect(within(backlog).getByText('Export to JSON')).toBeInTheDocument()
+    await expect(within(review).queryByText('Export to JSON')).toBeNull()
+    await hand.drop()
+
+    await expect(args.onMove).toHaveBeenCalledWith({
+      itemId: 'HB-103',
+      fromColumnId: 'backlog',
+      toColumnId: 'doing',
+      toIndex: 2,
+    })
+    await expect(doing).not.toHaveAttribute('data-drop-zone')
+    await expect(order(doing).slice(0, 2)).toEqual(before)
+    await expect(order(doing)[2]).toContain('Export to JSON')
+    await expectGhostOn(cardEl(doing, 'Export to JSON'))
+
+    // The keyboard reaches it too, with the same highlight.
+    cardEl(backlog, 'Frame data table').focus()
+    await userEvent.keyboard(' ')
+    await userEvent.keyboard('{ArrowRight}')
+    await expect(doing).toHaveAttribute('data-drop-zone', 'true')
+    await expect(within(backlog).getByText('Frame data table')).toBeInTheDocument()
+    await userEvent.keyboard(' ')
+    await expect(args.onMove).toHaveBeenLastCalledWith(
+      expect.objectContaining({ itemId: 'HB-102', toColumnId: 'doing', toIndex: 3 }),
+    )
+    await expect(order(doing)[3]).toContain('Frame data table')
+  },
+}
+
+function ZoneBoard({ onMove }: { onMove: (move: KanbanMove) => void }) {
+  const [columns, setColumns] = useState(initial)
+  return (
+    <KanbanBoard
+      columns={columns}
+      isZoneDrop={(_item, _from, to) => to === 'doing'}
+      onChange={(cols, move) => {
+        setColumns(cols)
+        onMove(move)
+      }}
+      renderCard={(t) => <KanbanCard code={t.id} title={t.title} />}
+      className="h-[32rem]"
+    />
+  )
+}
+
 const cardEl = (root: HTMLElement, title: string) =>
   [...root.querySelectorAll<HTMLElement>('[role="button"]')].find((el) => el.textContent?.includes(title))!
 
