@@ -8,7 +8,7 @@ import type { Tag } from './components/ui/TagInput'
 /** Board columns, in order. Status is the column. */
 export const STATUSES: { id: CardStatus; title: string; accent?: string; hint: string }[] = [
   { id: 'backlog', title: 'Backlog', hint: 'Planned, not yet handed to an agent.' },
-  { id: 'queued', title: 'Queued', accent: 'var(--color-fg-faint)', hint: 'Waiting for a free agent, or for its checkpoint to open.' },
+  { id: 'queued', title: 'Queued', accent: 'var(--color-fg-faint)', hint: 'Waiting for a free agent, its checkpoint, or cards it depends on.' },
   { id: 'running', title: 'Running', accent: 'var(--color-accent)', hint: 'An agent is working on it.' },
   { id: 'needs_input', title: 'Needs input', accent: 'var(--color-warn)', hint: 'The agent stopped with questions, or the run failed.' },
   { id: 'review', title: 'Review', accent: '#60a5fa', hint: 'The agent says it’s done. Test it.' },
@@ -149,6 +149,40 @@ export function gateFor(
     cur = prev
   }
   return { open: true }
+}
+
+/**
+ * The cards `card` depends on that aren't Done yet, in card order. Batched
+ * cards stay Done, so they count. Mirrors the scheduler's `waiting_on`.
+ */
+export function waitingOn<C extends { id: string; number: number; status: CardStatus }>(
+  card: { dependsOn: string[] },
+  cards: C[],
+): C[] {
+  return cards.filter((c) => card.dependsOn.includes(c.id) && c.status !== 'done').sort((a, b) => a.number - b.number)
+}
+
+/** Why Start now queued a card: the cards it waits on, or the agent limit. */
+export const queuedMessage = (code: string, waitingOn: string[]) =>
+  waitingOn.length ? `${code} queued. Waits on ${waitingOn.join(', ')}.` : `${code} queued. Agent limit reached.`
+
+/**
+ * Ids of every card that waits on `cardId`, directly or further down. Making
+ * `cardId` depend on any of them would close a loop, which the store refuses.
+ */
+export function waitingOnCard(cardId: string, cards: { id: string; dependsOn: string[] }[]): Set<string> {
+  const found = new Set<string>()
+  const todo = [cardId]
+  while (todo.length) {
+    const cur = todo.pop()!
+    for (const c of cards) {
+      if (c.dependsOn.includes(cur) && !found.has(c.id)) {
+        found.add(c.id)
+        todo.push(c.id)
+      }
+    }
+  }
+  return found
 }
 
 /**

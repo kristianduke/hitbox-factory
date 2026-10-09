@@ -863,9 +863,12 @@ export type SettingsPatch = {
 
 /**
  *  What Start now did: started an agent, or queued the card because the
- *  project or the app was at its agent limit.
+ *  project or the app was at its agent limit, or because cards it depends on
+ *  aren't Done yet.
  */
-export type StartOutcome = { kind: "started"; run: Run } | { kind: "queued" };
+export type StartOutcome = { kind: "started"; run: Run } | { kind: "queued"; 
+/**  Codes of the unfinished cards it waits on; empty when it's the agent limit. */
+waitingOn: string[] };
 
 /**  Card counts per status, for a project's tile. */
 export type StatusCounts = {

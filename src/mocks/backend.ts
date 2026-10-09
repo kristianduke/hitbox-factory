@@ -42,6 +42,7 @@ import budgetJson from '../fixtures/transcripts/budget_exceeded.json'
 import completeJson from '../fixtures/transcripts/complete.json'
 import needsInputJson from '../fixtures/transcripts/needs_input.json'
 import cardDiffJson from '../fixtures/diffs/card.json'
+import { waitingOn, waitingOnCard } from '../domain'
 
 type Args = Record<string, unknown>
 
@@ -167,6 +168,19 @@ export class MockBackend {
       const done = this.cards.filter((x) => x.projectId === c.projectId && x.status === 'done')
       Object.assign(c, { batchId: null, position: Math.max(-1, ...done.map((x) => x.position)) + 1 })
     }
+  }
+
+  /** As the store: other cards in the same project, never in a loop. Repeats collapse. */
+  private checkDependencies(card: Card, ids: string[]) {
+    const wanted = [...new Set(ids)]
+    for (const id of wanted) {
+      if (id === card.id) this.fail("A card can't depend on itself.")
+      const dep = this.cards.find((c) => c.id === id) ?? this.fail('A card it depends on no longer exists.', 'not_found')
+      if (dep.projectId !== card.projectId) this.fail('A card can only depend on cards in the same project.')
+      if (waitingOnCard(card.id, this.cards).has(id)) this.fail(`${dep.code} already waits on this card, so that would make a loop.`)
+    }
+    const number = (id: string) => this.cards.find((c) => c.id === id)!.number
+    return wanted.sort((a, b) => number(a) - number(b))
   }
 
   private setStatus(card: Card, status: CardStatus) {
@@ -306,6 +320,7 @@ export class MockBackend {
       const number = this.cards.filter((c) => c.projectId === projectId).length + 1
       const card = makeCard({ id: this.id('card'), projectId: projectId as string, number, title: i.title, prompt: i.prompt ?? '' })
       Object.assign(card, stripUndefined(i), { status: 'backlog', position: this.cards.filter((c) => c.status === 'backlog').length })
+      card.dependsOn = this.checkDependencies(card, i.dependsOn ?? [])
       this.cards.push(card)
       return card
     },
@@ -324,7 +339,9 @@ export class MockBackend {
     cancel_card_draft: () => null,
     update_card: ({ id, patch }: Args) => {
       const c = this.card(id)
-      Object.assign(c, stripUndefined(patch as object), { updatedAt: Date.now() })
+      const p = patch as Partial<Card>
+      const dependsOn = p.dependsOn ? this.checkDependencies(c, p.dependsOn) : c.dependsOn
+      Object.assign(c, stripUndefined(p), { dependsOn, updatedAt: Date.now() })
       return c
     },
     move_card: ({ id, status, index }: Args) => {
@@ -397,6 +414,7 @@ export class MockBackend {
       this.cards.filter((c) => c.status === 'needs_input' || c.status === 'review').sort((a, b) => b.updatedAt - a.updatedAt),
     delete_card: ({ id }: Args) => {
       this.cards = this.cards.filter((c) => c.id !== id)
+      for (const c of this.cards) c.dependsOn = c.dependsOn.filter((d) => d !== id)
       return null
     },
     list_runs: ({ projectId }: Args) =>
@@ -412,11 +430,17 @@ export class MockBackend {
       const c = this.card(cardId)
       if (!['backlog', 'queued', 'needs_input'].includes(c.status))
         this.fail('Only cards in Backlog, Queued or Needs input can be started.')
+      // Cards it depends on aren't done: queued, to start once they are.
+      const waits = waitingOn(c, this.cards).map((d) => d.code)
+      if (waits.length && c.status !== 'needs_input') {
+        this.setStatus(c, 'queued')
+        return { kind: 'queued', waitingOn: waits }
+      }
       // The same agent limits as the scheduler: no slot queues the card instead.
       if (!this.hasSlot(c.projectId)) {
         if (c.status === 'needs_input') this.fail('Agent limit reached. Try again when an agent finishes.')
         this.setStatus(c, 'queued')
-        return { kind: 'queued' }
+        return { kind: 'queued', waitingOn: [] }
       }
       return { kind: 'started', run: this.startRun(c, c.sessionId ? 'answer' : 'initial') }
     },
@@ -815,6 +839,7 @@ export function makeCard(c: Partial<Card> & Pick<Card, 'id' | 'projectId' | 'num
     acceptance: [],
     tags: [],
     checkpointId: null,
+    dependsOn: [],
     batchId: null,
     model: null,
     effort: null,
@@ -992,6 +1017,8 @@ export function seedDemo(b: MockBackend) {
   card(2, 'Jump with coyote time', 'queued', { checkpointId: 'movement', priority: 'urgent', prompt: 'Jump on Space with 0.1s coyote time.', tags: [{ label: 'Player' }, { label: 'Input', tone: 'accent' }] })
   card(3, 'Dash ability', 'queued', {
     checkpointId: 'combat',
+    // Builds on Walk (done) and Jump (still queued): waits on FGT-2.
+    dependsOn: ['c1', 'c2'],
     priority: 'high',
     model: 'opus',
     tags: [{ label: 'player' }, { label: 'input', tone: 'accent' }],

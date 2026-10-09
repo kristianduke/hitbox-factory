@@ -385,23 +385,23 @@ fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
 #[specta::specta]
 pub fn start_card(app: AppHandle, state: State<AppState>, card_id: String) -> AppResult<StartOutcome> {
     let _slots = crate::scheduler::start_lock();
-    let (card, has_slot, deps_done) = {
+    let (card, has_slot, waiting_on) = {
         let db = state.db()?;
         let card = store::get_card(&db, &card_id)?;
         let project = store::get_project(&db, &card.project_id)?;
         let settings = run_store::get_settings(&db)?;
         let has_slot = crate::scheduler::has_slot(settings.max_concurrent, &project, &state.runner.running_by_project());
         let cards = store::list_cards(&db, &card.project_id)?;
-        let deps_done = crate::scheduler::waiting_on(&card, &cards).is_empty();
-        (card, has_slot, deps_done)
+        let waiting_on: Vec<String> = crate::scheduler::waiting_on(&card, &cards).iter().map(|c| c.code.clone()).collect();
+        (card, has_slot, waiting_on)
     };
     if !matches!(card.status, CardStatus::Backlog | CardStatus::Queued | CardStatus::NeedsInput) {
         return Err(AppError::Invalid("Only cards in Backlog, Queued or Needs input can be started.".into()));
     }
-    if !deps_done && card.status != CardStatus::NeedsInput {
+    if !waiting_on.is_empty() && card.status != CardStatus::NeedsInput {
         run_store::set_card_status(&*state.db()?, &card_id, CardStatus::Queued)?;
         runner::card_changed(&app, &card.project_id, &card_id);
-        return Ok(StartOutcome::Queued);
+        return Ok(StartOutcome::Queued { waiting_on });
     }
     if !has_slot {
         if card.status == CardStatus::NeedsInput {
@@ -410,7 +410,7 @@ pub fn start_card(app: AppHandle, state: State<AppState>, card_id: String) -> Ap
         run_store::set_card_status(&*state.db()?, &card_id, CardStatus::Queued)?;
         runner::card_changed(&app, &card.project_id, &card_id);
         crate::scheduler::kick();
-        return Ok(StartOutcome::Queued);
+        return Ok(StartOutcome::Queued { waiting_on: vec![] });
     }
     let resumable = card.session_id.is_some() && card.worktree_path.as_deref().is_some_and(|p| Path::new(p).exists());
     let instruction = if resumable {
