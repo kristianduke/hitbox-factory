@@ -166,13 +166,13 @@ fn an_approve_step_waits_then_continues() {
     std::thread::sleep(Duration::from_millis(300));
     assert!(!dir.join("after.txt").exists(), "ran on without an answer");
 
-    answer(&app, &run.id, true).unwrap();
+    answer(&app, &run.id, true, None).unwrap();
     let run = ended(&app, &run.id);
     assert_eq!(run.status, ProfileRunStatus::Exited);
     assert_eq!(statuses(&run), [StepStatus::Done; 3]);
     assert!(dir.join("after.txt").exists());
     // Nothing waiting any more.
-    assert!(matches!(answer(&app, &run.id, true), Err(AppError::Invalid(_))));
+    assert!(matches!(answer(&app, &run.id, true, None), Err(AppError::Invalid(_))));
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn cancel_at_an_approve_step_ends_the_run_cancelled() {
     let run = start(&app, &dir, vec![cmd("build", "echo built"), approve("check"), cmd("after", "echo after> after.txt")], None);
     wait(&app, &run.id, |r| r.status == ProfileRunStatus::AwaitingApproval);
 
-    answer(&app, &run.id, false).unwrap();
+    answer(&app, &run.id, false, None).unwrap();
     let run = ended(&app, &run.id);
     assert_eq!(run.status, ProfileRunStatus::Cancelled);
     assert_eq!(run.error, None);

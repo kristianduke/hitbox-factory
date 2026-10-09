@@ -20,9 +20,9 @@ export function ProfileRunPanel({ run, onRunAgain }: { run: ProfileRun; onRunAga
       onOpenUrl={(url) => void openUrl(url)}
       onRunAgain={onRunAgain}
       answering={answer.isPending}
-      onAnswer={(proceed) =>
+      onAnswer={(proceed, edited) =>
         answer.mutate(
-          { runId: run.id, proceed },
+          { runId: run.id, proceed, edited },
           { onError: (e) => toast.error(`Couldn’t ${proceed ? 'continue' : 'cancel'}: ${errorMessage(e)}`) },
         )
       }

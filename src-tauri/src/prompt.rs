@@ -323,14 +323,16 @@ pub const PROFILE_SCHEMA: &str = r#"{
     "name": { "type": "string", "description": "Short, saying what it runs: \"Dev server\", \"Game\", \"Tests\"." },
     "steps": {
       "type": "array",
-      "description": "The commands that run it, in order. Usually one. Each must succeed before the next starts; only the last may keep running.",
+      "description": "What it does, in order. Usually one command. Each must succeed before the next starts; only the last may keep running.",
       "items": {
         "type": "object",
         "properties": {
-          "name": { "type": "string", "description": "Short and lowercase: letters, digits and dashes, like \"build\" or \"dev\"." },
-          "command": { "type": "string", "description": "The command line, from the working folder. $PORT wherever it takes a port." }
+          "kind": { "type": "string", "enum": ["command", "approve", "claude"], "description": "command runs a command line; approve pauses for the person to check (and maybe edit) the step before; claude asks Claude Code a prompt, and its answer is the step's result." },
+          "name": { "type": "string", "description": "Short and lowercase: letters, digits and dashes, like \"build\" or \"dev\". Later steps refer to it." },
+          "command": { "type": "string", "description": "For a command step: the command line, from the working folder. $PORT wherever it takes a port. Empty otherwise." },
+          "prompt": { "type": "string", "description": "For a claude step: what to ask. Empty otherwise." }
         },
-        "required": ["name", "command"]
+        "required": ["kind", "name", "command", "prompt"]
       }
     },
     "workingDir": { "type": "string", "description": "The folder to run it in, relative to the repository root, with forward slashes. Empty for the root." },
@@ -364,9 +366,20 @@ How a profile runs:
 `.env.local`. Only files the repository expects to exist (a README step, an .env example, a config that reads them).
 - `setupCommand` runs once per worktree, before its first run: installing dependencies, with the package manager the \
 lockfile belongs to (`npm ci`, `pnpm install`, `cargo fetch`).
-- `steps` run one after another from `workingDir` through {shell}. Each must exit 0 before the next starts; the last \
-keeps running until the person stops it. Usually one step. Add one before it only when every run needs it (a build \
-the run uses, say).
+- `steps` run one after another from `workingDir`. Each must succeed before the next starts; the last may keep \
+running until the person stops it. Usually one command step. Add one before it only when every run needs it (a build \
+the run uses, say). Step kinds:
+  - `command`: a command line through {shell}. Must exit 0. Its result is what it prints.
+  - `claude`: Claude Code answers `prompt`, reading the repository (and git history) without changing anything. Its \
+result is the answer.
+  - `approve`: pauses for the person to check the step before, and maybe edit its result, before carrying on.
+- A later step uses an earlier step's result by name: `{{{{name}}}}` is the text, `{{{{name.file}}}}` the path of a \
+file holding it. In a command, prefer `{{{{name.file}}}}`: the text may run to many lines.
+- Only reach for claude and approve steps when asked for something like them. For example, a \"Release\" profile: \
+command `check` runs `npm run check`; claude `notes` asks \"Write release notes from git log since the last commit \
+titled Release. One short line per user-facing change, no em dashes, skip internal changes.\"; approve `edit-notes` \
+lets the person edit the notes; command `release` runs `npm run release -- --bump patch --notes-file \
+{{{{notes.file}}}}`.
 - Each run gets a free port. `$PORT` in the command, the environment variables and the URL is replaced with it, and \
 PORT is set in the environment. Two cards can run the same profile at once, so anything that listens must listen on \
 $PORT, passed the way the tool takes it (`npm run dev -- --port $PORT`, `--port=$PORT`, or a variable the app reads), \
@@ -405,7 +418,7 @@ pub fn profile_prompt(project: &Project, profiles: &[RunProfile], hint: &str) ->
                 .iter()
                 .filter_map(|s| match s {
                     ProfileStep::Command { command, .. } => Some(format!("`{command}`")),
-                    ProfileStep::Approve { .. } => None,
+                    ProfileStep::Approve { .. } | ProfileStep::Claude { .. } => None,
                 })
                 .collect();
             p.push_str(&format!("- {}: {}\n", r.name, commands.join(", then ")));
@@ -493,6 +506,32 @@ fn change_word(change: FileChange) -> &'static str {
         FileChange::Deleted => "deleted",
         FileChange::Renamed => "renamed",
     }
+}
+
+// ------------------------------------------------------------- claude steps
+
+/// Appended to Claude Code's system prompt for a run profile's Claude step.
+pub fn claude_step_rules(allow_edits: bool) -> String {
+    let changes = if allow_edits {
+        "You may edit files in this folder when the prompt asks for it. You can't run commands, but for reading git \
+history (`git log`, `git show`, `git diff`, `git status`)."
+    } else {
+        "Don't change anything: you can read files and git history (`git log`, `git show`, `git diff`, `git status`), \
+and nothing else."
+    };
+    format!(
+        "You are one step of a run profile in Hitbox Factory: a queue of steps (commands, prompts like this one, and \
+pauses for a person to check) run in order on a project's code. Your answer is this step's result. Later steps \
+receive it as it stands, often written to a file and passed to a command: release notes, a commit message, a \
+changelog entry.
+
+How to work:
+- Read the repository as the prompt needs (Read, Glob, Grep). {changes}
+- Answer with the result itself and nothing else: no preamble, no sign-off, no notes on how you got it, and no code \
+fence around the whole answer unless the prompt asks for one.
+- If you can't do what the prompt asks, say why in one line.
+- Plain, concrete language. No em dashes."
+    )
 }
 
 // ---------------------------------------------------------------------- ask

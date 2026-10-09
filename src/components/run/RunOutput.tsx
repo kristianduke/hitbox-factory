@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Ban, Check, Circle, ExternalLink, Hand, LoaderCircle, Minus, Play, RotateCcw, Square, X } from 'lucide-react'
-import type { OutputLine, ProfileRun, StepStatus } from '../../bindings'
+import type { OutputLine, ProfileRun, StepRun, StepStatus } from '../../bindings'
 import { cx } from '../../lib/cx'
+import { formatCost } from '../agent/format'
 import { StatusDot } from '../ui/Badge'
 import type { BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { fieldClass } from '../ui/Field'
 
 /** What a run is doing, in a word or two, and its colour. */
 export function runState(run: ProfileRun): { label: string; tone: BadgeTone; live: boolean } {
@@ -69,7 +71,9 @@ function currentPick(run: ProfileRun, hasSetup: boolean): Pick {
  *
  * A run of several steps lists them with how far each got, and shows the
  * output of one: the step under way, or the one you pick. An approve step
- * shows the step before it, with Continue and Cancel while it waits.
+ * shows the step before it, with Continue and Cancel while it waits, and
+ * that step's result to edit before going on. A Claude step's output is its
+ * answer, and its tab carries the cost.
  */
 export function RunOutput({
   run,
@@ -88,8 +92,11 @@ export function RunOutput({
   stopping?: boolean
   onOpenUrl?: (url: string) => void
   onRunAgain?: () => void
-  /** Continue (`true`) or Cancel a run waiting at an approve step. */
-  onAnswer?: (proceed: boolean) => void
+  /**
+   * Continue (`true`) or Cancel a run waiting at an approve step. `edited`:
+   * the previous step's result, if it was changed.
+   */
+  onAnswer?: (proceed: boolean, edited?: string) => void
   answering?: boolean
   className?: string
 }) {
@@ -105,7 +112,8 @@ export function RunOutput({
   // An approve step has no output of its own: it's there to look at the one before.
   const from: number | null | undefined = shown === 'setup' ? null : shownStep?.step.kind === 'approve' ? shown - 1 : shown
   const visible = !several ? lines : from === undefined || (from !== null && from < 0) ? [] : lines.filter((l) => l.step === from)
-  const waiting = run.steps.find((s) => s.status === 'awaiting_approval')
+  const waitingAt = run.steps.findIndex((s) => s.status === 'awaiting_approval')
+  const waiting = waitingAt >= 0 ? run.steps[waitingAt] : undefined
 
   useLayoutEffect(() => {
     const el = scroller.current
@@ -152,25 +160,14 @@ export function RunOutput({
       </header>
       {run.error && <p className="border-b border-line bg-danger-fill px-3 py-2 text-xs text-danger">{run.error}</p>}
       {waiting && (
-        <div
-          role="group"
-          aria-label="Approval"
-          className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-warn-line bg-warn-fill px-3 py-2"
-        >
-          <p className="min-w-0 flex-1 text-xs text-warn">
-            <span className="font-mono">{waiting.step.name}</span>: check the output, then continue.
-          </p>
-          {onAnswer && (
-            <div className="flex shrink-0 gap-2">
-              <Button size="sm" variant="ghost" icon={Ban} disabled={answering} onClick={() => onAnswer(false)}>
-                Cancel
-              </Button>
-              <Button size="sm" variant="primary" icon={Play} loading={answering} onClick={() => onAnswer(true)}>
-                Continue
-              </Button>
-            </div>
-          )}
-        </div>
+        <Approval
+          // A fresh edit for each pause.
+          key={`${run.id}:${waitingAt}`}
+          step={waiting}
+          before={run.steps[waitingAt - 1]}
+          onAnswer={onAnswer}
+          answering={answering}
+        />
       )}
       {several && (
         <div role="tablist" aria-label="Steps" className="flex flex-wrap gap-1 border-b border-line px-2 py-1.5">
@@ -181,6 +178,7 @@ export function RunOutput({
               label={s.step.name}
               status={s.status}
               exitCode={s.exitCode}
+              cost={s.costUsd}
               selected={shown === i}
               onSelect={() => setPicked(i)}
             />
@@ -218,10 +216,70 @@ export function RunOutput({
   )
 }
 
+/**
+ * The bar over a run paused at an approve step: Continue and Cancel, and the
+ * result of the step before (when it has one) to edit first. Continue sends
+ * the edit only if there is one.
+ */
+function Approval({
+  step,
+  before,
+  onAnswer,
+  answering,
+}: {
+  step: StepRun
+  before?: StepRun
+  onAnswer?: (proceed: boolean, edited?: string) => void
+  answering: boolean
+}) {
+  const result = before?.result ?? null
+  const [text, setText] = useState(result ?? '')
+  const edited = result !== null && text !== result
+  return (
+    <div role="group" aria-label="Approval" className="flex flex-col gap-2 border-b border-warn-line bg-warn-fill px-3 py-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p className="min-w-0 flex-1 text-xs text-warn">
+          <span className="font-mono">{step.step.name}</span>:{' '}
+          {result === null ? 'check the output, then continue.' : 'check the result, edit it if needed, then continue.'}
+        </p>
+        {onAnswer && (
+          <div className="flex shrink-0 gap-2">
+            <Button size="sm" variant="ghost" icon={Ban} disabled={answering} onClick={() => onAnswer(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              icon={Play}
+              loading={answering}
+              onClick={() => (edited ? onAnswer(true, text) : onAnswer(true))}
+            >
+              Continue
+            </Button>
+          </div>
+        )}
+      </div>
+      {result !== null && before && (
+        <textarea
+          aria-label={`Result of ${before.step.name}`}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          readOnly={!onAnswer}
+          rows={6}
+          spellCheck={false}
+          className={cx(fieldClass, 'field-sizing-content max-h-72 min-h-24 resize-y bg-canvas/80 font-mono text-xs leading-relaxed')}
+        />
+      )}
+      {edited && <p className="text-[11px] text-fg-muted">Edited. The steps after get this text.</p>}
+    </div>
+  )
+}
+
 function StepTab({
   label,
   status,
   exitCode = null,
+  cost = null,
   selected,
   onSelect,
 }: {
@@ -229,12 +287,15 @@ function StepTab({
   /** None for setup. */
   status?: StepStatus
   exitCode?: number | null
+  /** A Claude step's. */
+  cost?: number | null
   selected: boolean
   onSelect: () => void
 }) {
   const look = status ? stepLook[status] : null
   const Icon = look?.icon
-  const detail = look && (status === 'failed' && exitCode !== null ? `Failed, exit code ${exitCode}` : look.label)
+  const state = look && (status === 'failed' && exitCode !== null ? `Failed, exit code ${exitCode}` : look.label)
+  const detail = state && cost !== null ? `${state}, ${formatCost(cost)}` : state
   return (
     <button
       type="button"
@@ -250,6 +311,7 @@ function StepTab({
     >
       {Icon && <Icon size={12} strokeWidth={2} className={cx(look.colour, status === 'running' && 'animate-spin')} />}
       {label}
+      {cost !== null && <span className="text-fg-faint">{formatCost(cost)}</span>}
     </button>
   )
 }

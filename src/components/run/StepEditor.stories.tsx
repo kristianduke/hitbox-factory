@@ -98,3 +98,73 @@ export const Steps: Story = {
     await expect(args.onChange).toHaveBeenLastCalledWith([cmd('build', 'npm run build'), cmd('serve', 'npm run preview -- --port $PORT')])
   },
 }
+
+const notes = (r: Partial<Extract<ProfileStep, { kind: 'claude' }>> = {}): ProfileStep => ({
+  kind: 'claude',
+  name: 'step-2',
+  prompt: '',
+  model: 'sonnet',
+  budgetUsd: null,
+  allowEdits: false,
+  ...r,
+})
+
+/**
+ * A Claude step: its prompt (which can use an earlier step's result), the
+ * model, a budget and whether it may edit files. A budget that isn't a
+ * positive number shows on the step. Switching type and back keeps it all.
+ */
+export const ClaudeStep: Story = {
+  args: { initial: [cmd('version', 'git describe --tags')] },
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'Add step' }))
+    await userEvent.click(c.getByRole('combobox', { name: 'Step 2 type' }))
+    await userEvent.click(await within(document.body).findByRole('option', { name: /^Claude/ }))
+    await expect(c.queryByLabelText('Step 2 command')).toBeNull()
+    await expect(args.onChange).toHaveBeenLastCalledWith([cmd('version', 'git describe --tags'), notes()])
+    // How to use what an earlier step made.
+    await expect(c.getByText('{{name.file}}')).toBeInTheDocument()
+    await expect(c.getByText('Reads the code and git history only.', { exact: false })).toBeInTheDocument()
+
+    // `{{` types one brace.
+    await userEvent.type(c.getByLabelText('Step 2 prompt'), 'Release notes since {{{{version}}')
+    await expect(c.getByRole('radio', { name: 'Sonnet' })).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(c.getByRole('radio', { name: 'Opus' }))
+    await userEvent.type(c.getByLabelText('Step 2 budget'), 'lots')
+    await expect(c.getByText('Dollars, more than 0.')).toBeInTheDocument()
+    await expect(c.getByLabelText('Step 2 budget')).toHaveAttribute('aria-invalid', 'true')
+    await userEvent.clear(c.getByLabelText('Step 2 budget'))
+    await userEvent.type(c.getByLabelText('Step 2 budget'), '0.5')
+    await expect(c.queryByText('Dollars, more than 0.')).toBeNull()
+    await userEvent.click(c.getByRole('switch', { name: 'Step 2 may edit files' }))
+    await expect(c.getByText('May edit files in the run’s folder.', { exact: false })).toBeInTheDocument()
+    const claude = notes({ prompt: 'Release notes since {{version}}', model: 'opus', budgetUsd: 0.5, allowEdits: true })
+    await expect(args.onChange).toHaveBeenLastCalledWith([cmd('version', 'git describe --tags'), claude])
+
+    // A command for a moment, then back: nothing lost.
+    await userEvent.click(c.getByRole('combobox', { name: 'Step 2 type' }))
+    await userEvent.click(await within(document.body).findByRole('option', { name: /^Command/ }))
+    await expect(c.getByLabelText('Step 2 command')).toHaveValue('')
+    await userEvent.click(c.getByRole('combobox', { name: 'Step 2 type' }))
+    await userEvent.click(await within(document.body).findByRole('option', { name: /^Claude/ }))
+    await expect(args.onChange).toHaveBeenLastCalledWith([cmd('version', 'git describe --tags'), claude])
+  },
+}
+
+/** A saved Claude step opens with its settings. */
+export const ClaudeStepSaved: Story = {
+  args: {
+    initial: [
+      cmd('check', 'npm run check'),
+      notes({ name: 'notes', prompt: 'Write release notes from git log.', model: 'opus', budgetUsd: 1.25 }),
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByLabelText('Step 2 prompt')).toHaveValue('Write release notes from git log.')
+    await expect(c.getByRole('radio', { name: 'Opus' })).toHaveAttribute('aria-checked', 'true')
+    await expect(c.getByLabelText('Step 2 budget')).toHaveValue('1.25')
+    await expect(c.getByRole('switch', { name: 'Step 2 may edit files' })).toHaveAttribute('aria-checked', 'false')
+  },
+}

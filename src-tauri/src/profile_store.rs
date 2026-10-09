@@ -205,7 +205,11 @@ fn clean(input: RunProfileInput) -> AppResult<Clean> {
     })
 }
 
-/// Steps as stored: at least one, names trimmed and unique, commands not empty.
+/// The models a Claude step may run on.
+pub const CLAUDE_MODELS: [&str; 2] = ["sonnet", "opus"];
+
+/// Steps as stored: at least one, names trimmed and unique, commands and
+/// prompts not empty.
 fn clean_steps(steps: Vec<ProfileStep>) -> AppResult<Vec<ProfileStep>> {
     if steps.is_empty() {
         return Err(AppError::Invalid("A profile needs at least one step.".into()));
@@ -221,6 +225,20 @@ fn clean_steps(steps: Vec<ProfileStep>) -> AppResult<Vec<ProfileStep>> {
                 ProfileStep::Command { name: name.trim().to_string(), command }
             }
             ProfileStep::Approve { name } => ProfileStep::Approve { name: name.trim().to_string() },
+            ProfileStep::Claude { name, prompt, model, budget_usd, allow_edits } => {
+                let prompt = prompt.trim().to_string();
+                if prompt.is_empty() {
+                    return Err(AppError::Invalid(format!("Step {} needs a prompt.", i + 1)));
+                }
+                let model = model.trim().to_lowercase();
+                if !CLAUDE_MODELS.contains(&model.as_str()) {
+                    return Err(AppError::Invalid(format!("Step {} runs on Sonnet or Opus.", i + 1)));
+                }
+                if budget_usd.is_some_and(|b| !(b > 0.0)) {
+                    return Err(AppError::Invalid(format!("Step {}'s budget must be more than $0.", i + 1)));
+                }
+                ProfileStep::Claude { name: name.trim().to_string(), prompt, model, budget_usd, allow_edits }
+            }
         };
         let name = step.name();
         if name.is_empty() {

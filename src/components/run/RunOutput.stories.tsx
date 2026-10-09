@@ -23,7 +23,7 @@ const run = (r: Partial<ProfileRun> = {}): ProfileRun => ({
   url: 'http://localhost:5174',
   ready: true,
   status: 'running',
-  steps: [{ step: { kind: 'command', name: 'run', command: 'npm run dev -- --port $PORT' }, status: 'running', exitCode: null }],
+  steps: [{ step: { kind: 'command', name: 'run', command: 'npm run dev -- --port $PORT' }, status: 'running', exitCode: null, result: null, costUsd: null }],
   exitCode: null,
   error: null,
   startedAt: Date.now() - 60_000,
@@ -141,6 +141,8 @@ const step = (name: string, status: StepRun['status'], command: string | null = 
   step: command === null ? { kind: 'approve', name } : { kind: 'command', name, command },
   status,
   exitCode,
+  result: null,
+  costUsd: null,
 })
 
 const out = (rows: [number | null, OutputLine['stream'], string][]): OutputLine[] =>
@@ -263,5 +265,74 @@ export const Cancelled: Story = {
     await expect(c.queryByRole('group', { name: 'Approval' })).toBeNull()
     await expect(c.getByRole('tab', { name: /check, Cancelled/ })).toHaveAttribute('aria-selected', 'true')
     await expect(c.getByRole('button', { name: 'Run again' })).toBeInTheDocument()
+  },
+}
+
+const notesAnswer = 'Rematch button on the results screen.\nThe round timer no longer pauses after a KO.'
+
+/**
+ * Paused after a Claude step: its answer (and cost) on show, and in a box to
+ * edit before going on. Continue sends the edit only when there is one.
+ */
+export const ApproveWithResult: StoryObj<{ onAnswer: (proceed: boolean, edited?: string) => void }> = {
+  args: { onAnswer: fn() },
+  render: (args) => (
+    <RunOutput
+      className="w-[40rem]"
+      run={run({
+        profileName: 'Release',
+        url: null,
+        ready: false,
+        status: 'awaiting_approval',
+        exitCode: 0,
+        steps: [
+          { ...step('check', 'done', 'npm run check', 0), result: 'All checks passed.' },
+          {
+            step: { kind: 'claude', name: 'notes', prompt: 'Write release notes from git log.', model: 'sonnet', budgetUsd: null, allowEdits: false },
+            status: 'done',
+            exitCode: null,
+            result: notesAnswer,
+            costUsd: 0.0412,
+          },
+          step('edit-notes', 'awaiting_approval', null),
+          step('release', 'waiting', 'npm run release -- --bump patch --notes-file {{notes.file}}'),
+        ],
+      })}
+      lines={out([
+        [0, 'system', 'check: npm run check  (port 5174)'],
+        [0, 'stdout', 'All checks passed.'],
+        [1, 'system', 'notes: asking Claude (Sonnet, reading only)'],
+        [1, 'system', 'Bash: git log --oneline'],
+        [1, 'stdout', 'Rematch button on the results screen.'],
+        [1, 'stdout', 'The round timer no longer pauses after a KO.'],
+        [1, 'system', 'Cost $0.04.'],
+        [2, 'system', 'edit-notes: waiting for Continue or Cancel.'],
+      ])}
+      onAnswer={args.onAnswer}
+      onStop={fn()}
+    />
+  ),
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    // The answer and its cost, to check.
+    await expect(c.getByRole('tab', { name: 'notes, Done, $0.04' })).toBeInTheDocument()
+    await expect(within(c.getByRole('log')).getByText('The round timer no longer pauses after a KO.')).toBeInTheDocument()
+    const approval = c.getByRole('group', { name: 'Approval' })
+    await expect(within(approval).getByText(/check the result, edit it if needed/)).toBeInTheDocument()
+    const box = within(approval).getByLabelText('Result of notes')
+    await expect(box).toHaveValue(notesAnswer)
+
+    // Unchanged: Continue alone.
+    await userEvent.click(within(approval).getByRole('button', { name: 'Continue' }))
+    await expect(args.onAnswer).toHaveBeenLastCalledWith(true)
+
+    // Edited: Continue with the new text.
+    await userEvent.clear(box)
+    await userEvent.type(box, 'Rematch button.{Enter}No more paused timers.')
+    await expect(within(approval).getByText(/Edited\. The steps after get this text\./)).toBeInTheDocument()
+    await userEvent.click(within(approval).getByRole('button', { name: 'Continue' }))
+    await expect(args.onAnswer).toHaveBeenLastCalledWith(true, 'Rematch button.\nNo more paused timers.')
+    await userEvent.click(within(approval).getByRole('button', { name: 'Cancel' }))
+    await expect(args.onAnswer).toHaveBeenLastCalledWith(false)
   },
 }

@@ -577,11 +577,12 @@ pub fn stop_profile_run(app: AppHandle, run_id: String) -> AppResult<()> {
 }
 
 /// Answer a profile run waiting at an approve step: `proceed` is Continue,
-/// otherwise Cancel (the run ends cancelled).
+/// with `edited` as the previous step's result if given; otherwise Cancel
+/// (the run ends cancelled).
 #[tauri::command(async)]
 #[specta::specta]
-pub fn answer_profile_step(app: AppHandle, run_id: String, proceed: bool) -> AppResult<()> {
-    profile_runner::answer(&app, &run_id, proceed)
+pub fn answer_profile_step(app: AppHandle, run_id: String, proceed: bool, edited: Option<String>) -> AppResult<()> {
+    profile_runner::answer(&app, &run_id, proceed, edited)
 }
 
 /// This session's profile runs, newest first: one card's, or all of them.

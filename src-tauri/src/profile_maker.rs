@@ -70,33 +70,47 @@ struct RawProfile {
 #[derive(Deserialize)]
 struct RawStep {
     #[serde(default)]
+    kind: String,
+    #[serde(default)]
     name: String,
     #[serde(default)]
     command: String,
+    #[serde(default)]
+    prompt: String,
 }
 
 /// The agent's answer, tidied into something the editor (and then the
 /// store's rules) will take: no name or command is no draft; a path outside
 /// the repository, a PORT variable, or a duplicate is dropped rather than
-/// failing the whole draft. Step names are made valid and unique. An answer
-/// with one `command` instead of `steps` is one command step.
+/// failing the whole draft, and so is a step with nothing to run. Step names
+/// are made valid and unique. A Claude step reads only, on Sonnet, with no
+/// budget of its own. An answer with one `command` instead of `steps` is one
+/// command step.
 pub fn parse_profile(v: &Value) -> Option<RunProfileInput> {
     let raw: RawProfile = serde_json::from_value(v.clone()).ok()?;
     let name = raw.name.trim().to_string();
     let mut steps: Vec<ProfileStep> = Vec::new();
     let mut raw_steps = raw.steps;
     if raw_steps.is_empty() {
-        raw_steps.push(RawStep { name: "run".into(), command: raw.command });
+        raw_steps.push(RawStep { kind: "command".into(), name: "run".into(), command: raw.command, prompt: String::new() });
     }
     for step in raw_steps {
-        let command = step.command.trim().to_string();
-        if command.is_empty() {
-            continue;
-        }
+        let (command, prompt) = (step.command.trim().to_string(), step.prompt.trim().to_string());
+        let kind = match step.kind.trim() {
+            "approve" => "approve",
+            "claude" if !prompt.is_empty() => "claude",
+            _ if !command.is_empty() => "command",
+            _ => continue,
+        };
         let name = step_name(&step.name, &steps);
-        steps.push(ProfileStep::Command { name, command });
+        steps.push(match kind {
+            "approve" => ProfileStep::Approve { name },
+            "claude" => ProfileStep::Claude { name, prompt, model: "sonnet".into(), budget_usd: None, allow_edits: false },
+            _ => ProfileStep::Command { name, command },
+        });
     }
-    if name.is_empty() || steps.is_empty() {
+    // Something to run, not just pauses.
+    if name.is_empty() || steps.iter().all(|s| matches!(s, ProfileStep::Approve { .. })) {
         return None;
     }
 

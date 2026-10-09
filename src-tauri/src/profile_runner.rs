@@ -15,6 +15,12 @@
 //! app exits. Output is kept in memory per step (the last few thousand lines
 //! each) and streamed as events; none of it outlives the app.
 //!
+//! Every finished step has a result: what a command printed, or a Claude
+//! step's answer. A later step refers to an earlier one by name: `{{name}}`
+//! is the text, `{{name.file}}` the path of a file holding it (safer in a
+//! shell command). An approve step may edit the result before it. The files
+//! live in the app's data folder, one folder per run, and go when it ends.
+//!
 //! Past `start` and `start_main`, a run works through a `Host`: the app, or
 //! a test standing in for it.
 //!
@@ -25,7 +31,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -37,12 +43,15 @@ use crate::commands::AppState;
 use crate::error::{AppError, AppResult};
 use crate::models::*;
 use crate::runner::RunJob;
-use crate::{profile_store, store};
+use crate::stream::StreamParser;
+use crate::{ask, card_maker, profile_store, prompt, run_store, runner, store};
 
 /// Output kept per step (and for setup); older lines fall off the top.
 const MAX_LINES: usize = 5000;
 /// One line's limit: a minified bundle printed whole isn't worth keeping.
 const MAX_LINE_CHARS: usize = 4000;
+/// A command's result (its stdout) stops growing here.
+const MAX_RESULT_BYTES: usize = 1_000_000;
 
 /// Profile runs this session, live and ended, by id.
 #[derive(Default)]
@@ -58,11 +67,15 @@ struct Live {
     /// Every step's processes and whatever they start. Dropped (so all of it
     /// ends) when the run ends or is stopped.
     job: Option<RunJob>,
-    /// Held while an approve step waits: send true to Continue, false to
-    /// Cancel. Stop drops it, which wakes the run up stopped.
-    approval: Option<mpsc::Sender<bool>>,
+    /// Held while an approve step waits for Continue or Cancel. Stop drops
+    /// it, which wakes the run up stopped.
+    approval: Option<mpsc::Sender<Answer>>,
     /// Output by where it came from: `[0]` files and setup, then one per step.
     output: Vec<VecDeque<OutputLine>>,
+    /// What each command step has printed to stdout so far, a line at a time.
+    stdout: Vec<String>,
+    /// Each step's result, once it has finished (and as edited).
+    results: Vec<Option<String>>,
     /// The step under way, or the last one that was: where the app's own
     /// notes go.
     current: Option<usize>,
@@ -131,6 +144,23 @@ pub trait Host: Clone + Send + Sync + 'static {
     /// The profile's setup has run in `folder`: a card's worktree, or (no
     /// card) the main folder.
     fn setup_ran(&self, _profile_id: &str, _card_id: Option<&str>, _folder: &str) {}
+    /// The `claude -p` for a Claude step in `folder`, billed to the project and
+    /// capped at the step's budget or what the project's has left, whichever is
+    /// lower. Refuses once the project's budget is spent.
+    fn claude(
+        &self,
+        _project_id: &str,
+        _folder: &Path,
+        _model: &str,
+        _budget_usd: Option<f64>,
+        _allow_edits: bool,
+    ) -> AppResult<Command> {
+        Err(AppError::Invalid("Claude Code isn't available here.".into()))
+    }
+    /// Where runs keep their results' files, a folder per run.
+    fn results_dir(&self) -> PathBuf {
+        std::env::temp_dir().join("hitbox-factory-step-results")
+    }
 }
 
 impl Host for AppHandle {
@@ -160,11 +190,60 @@ impl Host for AppHandle {
             };
         }
     }
+
+    fn claude(
+        &self,
+        project_id: &str,
+        folder: &Path,
+        model: &str,
+        budget_usd: Option<f64>,
+        allow_edits: bool,
+    ) -> AppResult<Command> {
+        let state = self.state::<AppState>();
+        let (project, settings) = {
+            let db = state.db()?;
+            (store::get_project(&db, project_id)?, run_store::get_settings(&db)?)
+        };
+        let api_key = runner::api_key_for(&project)?;
+        let remaining = runner::budget_remaining(&state, &project)?;
+        let claude = runner::resolve_claude(&settings)?;
+        let rules = prompt::claude_step_rules(allow_edits);
+        let call = card_maker::Call {
+            cwd: folder,
+            model,
+            schema: None,
+            rules: &rules,
+            budget_cap: lower(budget_usd, remaining),
+            allow_edits,
+            git_reads: true,
+        };
+        let mut cmd = card_maker::command(&claude, &call);
+        runner::set_billing_env(&mut cmd, api_key.as_deref());
+        Ok(cmd)
+    }
+
+    fn results_dir(&self) -> PathBuf {
+        results_root(&self.state::<AppState>().data_dir)
+    }
+}
+
+/// The lower of two budgets, where none is no limit.
+pub fn lower(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// Where the app keeps runs' results files, under its data folder.
+pub fn results_root(data_dir: &Path) -> PathBuf {
+    data_dir.join("step-results")
 }
 
 /// What a run needs once it's off the calling thread.
 struct Plan {
     run_id: String,
+    project_id: String,
     profile: RunProfile,
     /// The card whose worktree it runs in; none in the main folder.
     card_id: Option<String>,
@@ -286,7 +365,13 @@ pub fn launch<H: Host>(host: &H, profile: RunProfile, place: Place, setup: bool)
             steps: profile
                 .steps
                 .iter()
-                .map(|s| StepRun { step: s.clone(), status: StepStatus::Waiting, exit_code: None })
+                .map(|s| StepRun {
+                    step: s.clone(),
+                    status: StepStatus::Waiting,
+                    exit_code: None,
+                    result: None,
+                    cost_usd: None,
+                })
                 .collect(),
             exit_code: None,
             error: None,
@@ -302,6 +387,8 @@ pub fn launch<H: Host>(host: &H, profile: RunProfile, place: Place, setup: bool)
                 job: Some(RunJob::new()),
                 approval: None,
                 output: vec![VecDeque::new(); profile.steps.len() + 1],
+                stdout: vec![String::new(); profile.steps.len()],
+                results: vec![None; profile.steps.len()],
                 current: None,
                 next_seq: 0,
             },
@@ -312,6 +399,7 @@ pub fn launch<H: Host>(host: &H, profile: RunProfile, place: Place, setup: bool)
 
     let plan = Plan {
         run_id: run.id.clone(),
+        project_id: place.project_id,
         card_id,
         repo: place.repo,
         folder: place.folder,
@@ -353,14 +441,16 @@ pub fn stop<H: Host>(host: &H, run_id: &str) -> AppResult<()> {
 }
 
 /// Answer a run waiting at an approve step: `proceed` carries on with the
-/// next step; otherwise the run ends cancelled.
-pub fn answer<H: Host>(host: &H, run_id: &str, proceed: bool) -> AppResult<()> {
+/// next step, with `edited` (when given) as the previous step's result from
+/// then on; otherwise the run ends cancelled.
+pub fn answer<H: Host>(host: &H, run_id: &str, proceed: bool, edited: Option<String>) -> AppResult<()> {
     let approval = {
         let mut runs = host.runner().runs.lock().map_err(poisoned)?;
         let live = runs.get_mut(run_id).ok_or_else(|| AppError::NotFound("That run is gone.".into()))?;
         live.approval.take().ok_or_else(|| AppError::Invalid("That run isn't waiting for approval.".into()))?
     };
-    approval.send(proceed).map_err(|_| AppError::Invalid("That run isn't waiting for approval.".into()))
+    let answer = if proceed { Answer::Continue(edited) } else { Answer::Cancel };
+    approval.send(answer).map_err(|_| AppError::Invalid("That run isn't waiting for approval.".into()))
 }
 
 /// Stop every run on a card (before its worktree goes).
@@ -378,10 +468,13 @@ pub fn stop_profile(app: &AppHandle, profile_id: &str) {
     stop_where(app, |r| r.profile_id == profile_id);
 }
 
-/// Stop everything: the app is closing. Safe to call before the app state exists.
+/// Stop everything: the app is closing. Safe to call before the app state
+/// exists. Every run's results files go too, whether or not its thread gets
+/// to finish first.
 pub fn stop_all(app: &AppHandle) {
     if app.try_state::<AppState>().is_some() {
         stop_where(app, |_| true);
+        let _ = std::fs::remove_dir_all(app.results_dir());
     }
 }
 
@@ -404,6 +497,13 @@ enum Ending {
     Failed(String),
 }
 
+/// What a person answered at an approve step.
+enum Answer {
+    /// Carry on, with the previous step's result edited (or not).
+    Continue(Option<String>),
+    Cancel,
+}
+
 /// Files, setup, then the steps in order.
 fn execute<H: Host>(host: &H, plan: &Plan) -> Ending {
     let id = &plan.run_id;
@@ -415,7 +515,12 @@ fn execute<H: Host>(host: &H, plan: &Plan) -> Ending {
     if plan.setup {
         if let Some(setup) = &plan.profile.setup_command {
             system(host, id, format!("Setup: {setup}"));
-            match run_command(host, plan, setup, None) {
+            let filled = fill(host, plan, None, &with_port(setup, plan.port)).and_then(|c| Ok((c, step_env(host, plan, None)?)));
+            let (command, env) = match filled {
+                Ok(filled) => filled,
+                Err(why) => return Ending::Failed(format!("Setup didn't start: {why}.")),
+            };
+            match run_command(host, plan, &command, env, None) {
                 Err(e) => return Ending::Failed(e),
                 Ok(_) if stop_requested(host, id) => return Ending::Stopped,
                 Ok(Some(0)) => {}
@@ -447,7 +552,16 @@ fn execute<H: Host>(host: &H, plan: &Plan) -> Ending {
                         watch_until_ready(host, id, with_port(url, plan.port));
                     }
                 }
-                let code = match run_command(host, plan, command, Some(i)) {
+                let filled = fill(host, plan, Some(i), &with_port(command, plan.port))
+                    .and_then(|c| Ok((c, step_env(host, plan, Some(i))?)));
+                let (command, env) = match filled {
+                    Ok(filled) => filled,
+                    Err(why) => {
+                        step_moved(host, id, i, StepStatus::Failed, None);
+                        return Ending::Failed(format!("{name} didn't start: {why}."));
+                    }
+                };
+                let code = match run_command(host, plan, &command, env, Some(i)) {
                     Err(e) => {
                         step_moved(host, id, i, StepStatus::Failed, None);
                         return Ending::Failed(e);
@@ -459,6 +573,11 @@ fn execute<H: Host>(host: &H, plan: &Plan) -> Ending {
                     Ok(code) => code,
                 };
                 let status = if code == Some(0) { StepStatus::Done } else { StepStatus::Failed };
+                let printed = host.runner().runs.lock().ok().and_then(|runs| {
+                    let out = runs.get(id)?.stdout.get(i)?;
+                    Some(out.strip_suffix('\n').unwrap_or(out).to_string())
+                });
+                set_result(host, id, i, printed.unwrap_or_default(), None);
                 step_moved(host, id, i, status, code);
                 exit_code = code;
                 // The last step ends the run however it exits, as a lone command always has.
@@ -470,8 +589,16 @@ fn execute<H: Host>(host: &H, plan: &Plan) -> Ending {
                 }
             }
             ProfileStep::Approve { name } => match wait_for_approval(host, id, i, name) {
-                Some(true) => step_moved(host, id, i, StepStatus::Done, None),
-                Some(false) => {
+                Some(Answer::Continue(edited)) => {
+                    if let (Some(text), Some(before)) = (edited, i.checked_sub(1)) {
+                        if result(host, id, before).is_some() {
+                            set_result(host, id, before, text, None);
+                            system(host, id, format!("Edited the result of {}.", steps[before].name()));
+                        }
+                    }
+                    step_moved(host, id, i, StepStatus::Done, None);
+                }
+                Some(Answer::Cancel) => {
                     step_moved(host, id, i, StepStatus::Cancelled, None);
                     return Ending::Cancelled;
                 }
@@ -480,9 +607,209 @@ fn execute<H: Host>(host: &H, plan: &Plan) -> Ending {
                     return Ending::Stopped;
                 }
             },
+            ProfileStep::Claude { name, prompt, model, budget_usd, allow_edits } => {
+                step_moved(host, id, i, StepStatus::Running, None);
+                let may = if *allow_edits { ", may edit files" } else { ", reading only" };
+                system(host, id, format!("{name}: asking Claude ({}{may})", capitalised(model)));
+                let started = fill(host, plan, Some(i), prompt).and_then(|text| {
+                    let cmd = host
+                        .claude(&plan.project_id, &plan.folder, model, *budget_usd, *allow_edits)
+                        .map_err(|e| e.to_string().trim_end_matches('.').to_string())?;
+                    Ok((cmd, text))
+                });
+                let (cmd, text) = match started {
+                    Ok(started) => started,
+                    Err(why) => {
+                        step_moved(host, id, i, StepStatus::Failed, None);
+                        return Ending::Failed(format!("{name} didn't start: {why}."));
+                    }
+                };
+                let asked = run_claude(host, id, i, cmd, &text);
+                if stop_requested(host, id) {
+                    step_moved(host, id, i, StepStatus::Stopped, None);
+                    return Ending::Stopped;
+                }
+                match asked {
+                    Ok((answer, cost)) => {
+                        for line in answer.lines() {
+                            push_line(host, id, Some(i), OutputStream::Stdout, line.to_string());
+                        }
+                        if let Some(cost) = cost {
+                            system(host, id, format!("Cost {}.", usd(cost)));
+                        }
+                        set_result(host, id, i, answer, cost);
+                        step_moved(host, id, i, StepStatus::Done, None);
+                    }
+                    Err((why, cost)) => {
+                        set_result_cost(host, id, i, cost);
+                        step_moved(host, id, i, StepStatus::Failed, None);
+                        return Ending::Failed(format!("{name} failed: {why}."));
+                    }
+                }
+            }
         }
     }
     Ending::Exited(exit_code)
+}
+
+/// Ask Claude `text` with `cmd`, inside the run's job object, where Stop can
+/// reach it. Its answer and cost, or why there's no answer (and the cost).
+fn run_claude<H: Host>(
+    host: &H,
+    run_id: &str,
+    i: usize,
+    cmd: Command,
+    text: &str,
+) -> Result<(String, Option<f64>), (String, Option<f64>)> {
+    let mut parser = StreamParser::new();
+    let mut on_line = |line: &str| {
+        for item in parser.parse_line(line) {
+            if let TranscriptItem::ToolUse { summary, .. } = item {
+                push_line(host, run_id, Some(i), OutputStream::System, summary);
+            }
+        }
+    };
+    let mut started = |child: &Child| !adopt(host, run_id, child);
+    let asked = card_maker::run_with(cmd, text, &mut started, &mut on_line);
+    released(host, run_id);
+    let result = asked.map_err(|e| (e.to_string().trim_end_matches('.').to_string(), None))?;
+    let cost = result["total_cost_usd"].as_f64();
+    ask::answer_or_why(&result).map(|answer| (answer, cost)).map_err(|why| (why, cost))
+}
+
+/// `$1.23`, or `$0.0042` for less than a cent.
+fn usd(amount: f64) -> String {
+    if amount < 0.01 {
+        format!("${amount:.4}")
+    } else {
+        format!("${amount:.2}")
+    }
+}
+
+fn capitalised(word: &str) -> String {
+    let mut chars = word.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+// ------------------------------------------------------------ step results
+
+/// Why a reference to another step's result can't be filled in.
+enum Missing {
+    /// It names a step that hasn't run yet.
+    Later(String),
+    /// It names no step, or one with no result.
+    Never(String),
+}
+
+impl From<Missing> for String {
+    fn from(m: Missing) -> String {
+        match m {
+            Missing::Later(why) | Missing::Never(why) => why,
+        }
+    }
+}
+
+/// `text` with `{{name}}` and `{{name.file}}` filled in from the results of
+/// the steps before step `at` (none: before any step, as setup runs).
+fn fill<H: Host>(host: &H, plan: &Plan, at: Option<usize>, text: &str) -> Result<String, String> {
+    fill_refs(text, |name, file| reference(host, plan, at, name, file)).map_err(String::from)
+}
+
+/// The profile's environment for step `at` (none: setup), `$PORT` and step
+/// results filled in. A variable that uses a step not run yet is left out
+/// until it has: the environment is every step's, early ones' too.
+fn step_env<H: Host>(host: &H, plan: &Plan, at: Option<usize>) -> Result<Vec<(String, String)>, String> {
+    let mut env = Vec::new();
+    for var in &plan.profile.env {
+        match fill_refs(&with_port(&var.value, plan.port), |name, file| reference(host, plan, at, name, file)) {
+            Ok(value) => env.push((var.key.clone(), value)),
+            Err(Missing::Later(_)) => {}
+            Err(Missing::Never(why)) => return Err(format!("{} uses {why}", var.key)),
+        }
+    }
+    Ok(env)
+}
+
+/// One reference, from step `at`: the named step's result, or the path of a
+/// file holding it (written fresh, so an edit is in it).
+fn reference<H: Host>(host: &H, plan: &Plan, at: Option<usize>, name: &str, file: bool) -> Result<String, Missing> {
+    let steps = &plan.profile.steps;
+    let Some(j) = steps.iter().position(|s| s.name().eq_ignore_ascii_case(name)) else {
+        return Err(Missing::Never(format!("no step is named “{name}”")));
+    };
+    let name = steps[j].name();
+    if at.map_or(true, |i| j >= i) {
+        return Err(Missing::Later(format!("“{name}” hasn't run yet; a step can only use the steps before it")));
+    }
+    let Some(text) = result(host, &plan.run_id, j) else {
+        return Err(Missing::Never(format!("“{name}” has no result")));
+    };
+    if !file {
+        return Ok(text);
+    }
+    let dir = host.results_dir().join(&plan.run_id);
+    let path = dir.join(format!("{name}.txt"));
+    std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(&path, text))
+        .map_err(|e| Missing::Never(format!("couldn't write {name}'s result to a file ({e})")))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// `{{name}}` and `{{name.file}}` in `text` replaced with what `resolve`
+/// gives for (`name`, whether it's `.file`). Anything else in double braces
+/// (`{{.ID}}`, `{{ json . }}`) is left as it is.
+pub fn fill_refs<E>(text: &str, mut resolve: impl FnMut(&str, bool) -> Result<String, E>) -> Result<String, E> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let end = after.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).unwrap_or(after.len());
+        let (name, tail) = after.split_at(end);
+        let (file, tail) = match tail.strip_prefix(".file") {
+            Some(tail) => (true, tail),
+            None => (false, tail),
+        };
+        match tail.strip_prefix("}}") {
+            Some(tail) if name.starts_with(|c: char| c.is_ascii_alphabetic()) => {
+                out.push_str(&resolve(name, file)?);
+                rest = tail;
+            }
+            _ => {
+                out.push_str("{{");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// Step `i`'s result, if it has one.
+fn result<H: Host>(host: &H, run_id: &str, i: usize) -> Option<String> {
+    host.runner().runs.lock().ok()?.get(run_id)?.results.get(i)?.clone()
+}
+
+/// Step `i`'s result is `text` (and its cost, when given). The next change
+/// to the run tells the UI.
+fn set_result<H: Host>(host: &H, run_id: &str, i: usize, text: String, cost: Option<f64>) {
+    let Ok(mut runs) = host.runner().runs.lock() else { return };
+    let Some(live) = runs.get_mut(run_id) else { return };
+    if let Some(slot) = live.results.get_mut(i) {
+        *slot = Some(text.clone());
+    }
+    if let Some(s) = live.run.steps.get_mut(i) {
+        s.result = Some(text);
+        s.cost_usd = cost.or(s.cost_usd);
+    }
+}
+
+/// A failed Claude step still cost what it cost.
+fn set_result_cost<H: Host>(host: &H, run_id: &str, i: usize, cost: Option<f64>) {
+    let Ok(mut runs) = host.runner().runs.lock() else { return };
+    if let Some(s) = runs.get_mut(run_id).and_then(|l| l.run.steps.get_mut(i)) {
+        s.cost_usd = cost.or(s.cost_usd);
+    }
 }
 
 /// Step `i` (and the run with it) has moved on: started, paused or ended.
@@ -508,9 +835,9 @@ fn step_moved<H: Host>(host: &H, run_id: &str, i: usize, status: StepStatus, exi
     });
 }
 
-/// Pause at an approve step until someone answers: Some(true) to carry on,
-/// Some(false) to cancel; None when the run is stopped instead.
-fn wait_for_approval<H: Host>(host: &H, run_id: &str, i: usize, name: &str) -> Option<bool> {
+/// Pause at an approve step until someone answers; None when the run is
+/// stopped instead.
+fn wait_for_approval<H: Host>(host: &H, run_id: &str, i: usize, name: &str) -> Option<Answer> {
     let (tx, rx) = mpsc::channel();
     {
         let mut runs = host.runner().runs.lock().ok()?;
@@ -524,8 +851,8 @@ fn wait_for_approval<H: Host>(host: &H, run_id: &str, i: usize, name: &str) -> O
     system(host, run_id, format!("{name}: waiting for Continue or Cancel."));
     let answer = rx.recv().ok();
     match answer {
-        Some(true) => system(host, run_id, "Continued.".into()),
-        Some(false) => system(host, run_id, "Cancelled.".into()),
+        Some(Answer::Continue(_)) => system(host, run_id, "Continued.".into()),
+        Some(Answer::Cancel) => system(host, run_id, "Cancelled.".into()),
         None => {}
     }
     answer
@@ -567,36 +894,27 @@ fn copy_path(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Run one shell command to the end, streaming its output into `step`'s (or,
-/// for none, setup's). The exit code, or why it couldn't start.
-fn run_command<H: Host>(host: &H, plan: &Plan, command: &str, step: Option<usize>) -> Result<Option<i32>, String> {
+/// Run one shell command (filled in) to the end, with `env`, streaming its
+/// output into `step`'s (or, for none, setup's). The exit code, or why it
+/// couldn't start.
+fn run_command<H: Host>(
+    host: &H,
+    plan: &Plan,
+    command: &str,
+    env: Vec<(String, String)>,
+    step: Option<usize>,
+) -> Result<Option<i32>, String> {
     let id = &plan.run_id;
-    let mut cmd = shell(&with_port(command, plan.port));
+    let mut cmd = shell(command);
     cmd.current_dir(&plan.cwd)
-        .envs(plan.profile.env.iter().map(|v| (v.key.clone(), with_port(&v.value, plan.port))))
+        .envs(env)
         .env("PORT", plan.port.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("Couldn't start “{command}”: {e}"))?;
 
-    // Into the run's job object: when the run ends, or the app does, Windows
-    // ends this and everything it started. A Stop that arrived while this
-    // was starting (and took the job) takes effect now.
-    let stop_now = {
-        let mut runs = host.runner().runs.lock().map_err(poisoned_text)?;
-        match runs.get_mut(id) {
-            Some(live) => {
-                if let Some(job) = &live.job {
-                    job.assign(&child);
-                }
-                live.pid = Some(child.id());
-                live.stop_requested
-            }
-            None => true,
-        }
-    };
-    if stop_now {
+    if adopt(host, id, &child) {
         let _ = crate::runner::kill_tree(child.id());
     }
 
@@ -617,12 +935,34 @@ fn run_command<H: Host>(host: &H, plan: &Plan, command: &str, step: Option<usize
             break;
         }
     }
+    released(host, id);
+    status.map(|s| s.code()).map_err(|e| format!("Lost track of “{command}”: {e}"))
+}
+
+/// Into the run's job object: when the run ends, or the app does, Windows
+/// ends this and everything it started. Whether a Stop arrived while it was
+/// starting (and took the job), so it should end now.
+fn adopt<H: Host>(host: &H, run_id: &str, child: &Child) -> bool {
+    let Ok(mut runs) = host.runner().runs.lock() else { return true };
+    match runs.get_mut(run_id) {
+        Some(live) => {
+            if let Some(job) = &live.job {
+                job.assign(child);
+            }
+            live.pid = Some(child.id());
+            live.stop_requested
+        }
+        None => true,
+    }
+}
+
+/// The step's process has ended.
+fn released<H: Host>(host: &H, run_id: &str) {
     if let Ok(mut runs) = host.runner().runs.lock() {
-        if let Some(live) = runs.get_mut(id) {
+        if let Some(live) = runs.get_mut(run_id) {
             live.pid = None;
         }
     }
-    status.map(|s| s.code()).map_err(|e| format!("Lost track of “{command}”: {e}"))
 }
 
 /// A command line through the platform's shell, with no console window.
@@ -669,11 +1009,24 @@ fn read_lines<H: Host>(
             let raw = String::from_utf8_lossy(&buf);
             let raw = raw.trim_end_matches(['\r', '\n']);
             // Progress bars redraw a line with \r; keep the last frame.
-            let last = raw.rsplit('\r').next().unwrap_or_default();
-            push_line(&host, &run_id, step, stream, strip_ansi(last));
+            let last = strip_ansi(raw.rsplit('\r').next().unwrap_or_default());
+            if let (OutputStream::Stdout, Some(i)) = (stream, step) {
+                capture(&host, &run_id, i, &last);
+            }
+            push_line(&host, &run_id, step, stream, last);
         }
         let _ = done.send(());
     });
+}
+
+/// A line of a command step's stdout, toward its result.
+fn capture<H: Host>(host: &H, run_id: &str, i: usize, line: &str) {
+    let Ok(mut runs) = host.runner().runs.lock() else { return };
+    let Some(out) = runs.get_mut(run_id).and_then(|l| l.stdout.get_mut(i)) else { return };
+    if out.len() + line.len() < MAX_RESULT_BYTES {
+        out.push_str(line);
+        out.push('\n');
+    }
 }
 
 /// The app's own note, with the step under way.
@@ -728,9 +1081,11 @@ fn finish<H: Host>(host: &H, run_id: &str, ending: Ending) {
     if !matches!(ending, Ending::Cancelled) {
         system(host, run_id, note);
     }
-    // Anything the run left going in the background ends with it.
+    // Anything the run left going in the background ends with it, and so do
+    // its results' files.
     let job = host.runner().runs.lock().ok().and_then(|mut runs| runs.get_mut(run_id)?.job.take());
     drop(job);
+    let _ = std::fs::remove_dir_all(host.results_dir().join(run_id));
     update(host, run_id, |r| {
         r.ended_at = Some(store::now());
         r.ready = false;
@@ -888,6 +1243,3 @@ fn poisoned<T>(_: T) -> AppError {
     AppError::Other("Internal state lock was poisoned.".into())
 }
 
-fn poisoned_text<T>(_: T) -> String {
-    "Internal state lock was poisoned.".into()
-}
