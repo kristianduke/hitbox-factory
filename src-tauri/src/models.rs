@@ -202,6 +202,39 @@ pub struct CheckpointPatch {
     pub completed_override: Option<bool>,
 }
 
+/// Finished cards grouped out of the Done column: a release, or just a tidy-up.
+#[derive(Serialize, Deserialize, Type, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Batch {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub notes: String,
+    pub card_count: i32,
+    #[specta(type = specta_typescript::Number)]
+    pub created_at: f64,
+}
+
+#[derive(Deserialize, Type, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NewBatch {
+    pub name: String,
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// Done cards to put in it straight away.
+    #[serde(default)]
+    pub card_ids: Vec<String>,
+}
+
+#[derive(Deserialize, Type, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchPatch {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Type, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Card {
@@ -218,6 +251,8 @@ pub struct Card {
     pub acceptance: Vec<ChecklistItem>,
     pub tags: Vec<Tag>,
     pub checkpoint_id: Option<String>,
+    /// The batch it was put in, once Done. Batched cards stay Done but leave the board.
+    pub batch_id: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub budget_usd: Option<f64>,

@@ -55,6 +55,7 @@ fn card(id: &str, project: &str, status: CardStatus, checkpoint: Option<&str>, p
         acceptance: vec![],
         tags: vec![],
         checkpoint_id: checkpoint.map(Into::into),
+        batch_id: None,
         model: None,
         effort: None,
         budget_usd: None,

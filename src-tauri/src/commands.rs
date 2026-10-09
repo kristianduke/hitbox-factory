@@ -142,6 +142,46 @@ pub fn reorder_checkpoints(state: State<AppState>, project_id: String, ids: Vec<
     result
 }
 
+// ----------------------------------------------------------------- batches
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_batches(state: State<AppState>, project_id: String) -> AppResult<Vec<Batch>> {
+    store::list_batches(&*state.db()?, &project_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn create_batch(state: State<AppState>, project_id: String, input: NewBatch) -> AppResult<Batch> {
+    store::create_batch(&*state.db()?, &project_id, input)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn update_batch(state: State<AppState>, id: String, patch: BatchPatch) -> AppResult<Batch> {
+    store::update_batch(&*state.db()?, &id, patch)
+}
+
+/// Its cards go back to Done.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn delete_batch(state: State<AppState>, id: String) -> AppResult<()> {
+    store::delete_batch(&*state.db()?, &id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn add_to_batch(state: State<AppState>, id: String, card_ids: Vec<String>) -> AppResult<Batch> {
+    store::add_to_batch(&*state.db()?, &id, &card_ids)
+}
+
+/// Back to Done.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn remove_from_batch(state: State<AppState>, card_ids: Vec<String>) -> AppResult<()> {
+    store::remove_from_batch(&*state.db()?, &card_ids)
+}
+
 // ------------------------------------------------------------------- cards
 
 #[tauri::command(async)]

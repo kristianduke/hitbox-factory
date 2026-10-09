@@ -211,6 +211,23 @@ pub fn migrations() -> Migrations<'static> {
         );
         "#,
     ),
+    // Batches: finished cards grouped out of the Done column. A batched card
+    // keeps its Done status (checkpoints, gates and prompts still count it);
+    // the board just hides it.
+    M::up(
+        r#"
+        CREATE TABLE batches (
+            id         TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            name       TEXT NOT NULL,
+            notes      TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL
+        );
+        CREATE INDEX batches_project ON batches(project_id, created_at);
+
+        ALTER TABLE cards ADD COLUMN batch_id TEXT REFERENCES batches(id) ON DELETE SET NULL;
+        "#,
+    ),
     ])
 }
 

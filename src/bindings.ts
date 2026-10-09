@@ -21,6 +21,14 @@ export const commands = {
 	updateCheckpoint: (id: string, patch: CheckpointPatch_Deserialize) => typedError<Checkpoint, ErrorPayload>(__TAURI_INVOKE("update_checkpoint", { id, patch })),
 	deleteCheckpoint: (id: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("delete_checkpoint", { id })),
 	reorderCheckpoints: (projectId: string, ids: string[]) => typedError<Checkpoint[], ErrorPayload>(__TAURI_INVOKE("reorder_checkpoints", { projectId, ids })),
+	listBatches: (projectId: string) => typedError<Batch[], ErrorPayload>(__TAURI_INVOKE("list_batches", { projectId })),
+	createBatch: (projectId: string, input: NewBatch) => typedError<Batch, ErrorPayload>(__TAURI_INVOKE("create_batch", { projectId, input })),
+	updateBatch: (id: string, patch: BatchPatch) => typedError<Batch, ErrorPayload>(__TAURI_INVOKE("update_batch", { id, patch })),
+	/**  Its cards go back to Done. */
+	deleteBatch: (id: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("delete_batch", { id })),
+	addToBatch: (id: string, cardIds: string[]) => typedError<Batch, ErrorPayload>(__TAURI_INVOKE("add_to_batch", { id, cardIds })),
+	/**  Back to Done. */
+	removeFromBatch: (cardIds: string[]) => typedError<null, ErrorPayload>(__TAURI_INVOKE("remove_from_batch", { cardIds })),
 	listCards: (projectId: string) => typedError<Card[], ErrorPayload>(__TAURI_INVOKE("list_cards", { projectId })),
 	createCard: (projectId: string, input: NewCard) => typedError<Card, ErrorPayload>(__TAURI_INVOKE("create_card", { projectId, input })),
 	updateCard: (id: string, patch: CardPatch_Deserialize) => typedError<Card, ErrorPayload>(__TAURI_INVOKE("update_card", { id, patch })),
@@ -232,6 +240,21 @@ export type AttachmentKind = "image" | "document" | "other";
 
 export type BadgeTone = "neutral" | "accent" | "warn" | "danger";
 
+/**  Finished cards grouped out of the Done column: a release, or just a tidy-up. */
+export type Batch = {
+	id: string,
+	projectId: string,
+	name: string,
+	notes: string,
+	cardCount: number,
+	createdAt: number,
+};
+
+export type BatchPatch = {
+	name?: string | null,
+	notes?: string | null,
+};
+
 export type Billing = 
 /**  The CLI's own login (Pro / Max plan). */
 "subscription" | 
@@ -258,6 +281,8 @@ export type Card = {
 	acceptance: ChecklistItem[],
 	tags: Tag[],
 	checkpointId: string | null,
+	/**  The batch it was put in, once Done. Batched cards stay Done but leave the board. */
+	batchId: string | null,
 	model: string | null,
 	effort: string | null,
 	budgetUsd: number | null,
@@ -498,6 +523,13 @@ export type MainResolution = {
 export type MainResolutionStep = {
 	requestId: string,
 	step: string,
+};
+
+export type NewBatch = {
+	name: string,
+	notes?: string | null,
+	/**  Done cards to put in it straight away. */
+	cardIds?: string[],
 };
 
 export type NewCard = {
