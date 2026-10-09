@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use hitbox_factory_lib::models::*;
-use hitbox_factory_lib::scheduler::{plan_starts, SchedulerInput};
+use hitbox_factory_lib::scheduler::{has_slot, plan_starts, SchedulerInput};
 
 fn project(id: &str, max: i32) -> Project {
     Project {
@@ -187,4 +187,25 @@ fn a_project_at_its_budget_starts_nothing() {
     assert_eq!(plan_starts(&i), vec!["q"], "under budget: starts");
     i.spend.insert("p".into(), 5.0);
     assert!(plan_starts(&i).is_empty(), "at budget: nothing starts");
+}
+
+#[test]
+fn start_now_keeps_to_both_limits() {
+    let running = |r: &[(&str, i32)]| r.iter().map(|(p, n)| (p.to_string(), *n)).collect::<HashMap<_, _>>();
+    let p = project("p", 1);
+
+    assert!(has_slot(4, &p, &running(&[])), "free slots: starts");
+    assert!(!has_slot(4, &p, &running(&[("p", 1)])), "project at its limit");
+    assert!(!has_slot(2, &p, &running(&[("other", 2)])), "app at its limit");
+    assert!(has_slot(2, &project("p", 2), &running(&[("p", 1)])), "one slot left in both");
+}
+
+#[test]
+fn start_now_and_the_scheduler_agree_on_a_slot() {
+    // Whatever has_slot allows, plan_starts starts one queued card, and the other way round.
+    for (max, project_max, running) in [(4, 1, 0), (4, 1, 1), (1, 4, 1), (2, 2, 1), (2, 2, 2)] {
+        let p = project("p", project_max);
+        let i = input(vec![p.clone()], vec![], vec![card("q", "p", Queued, None, 0)], max, &[("p", running)]);
+        assert_eq!(has_slot(max, &p, &i.running), !plan_starts(&i).is_empty(), "max {max}, project {project_max}, running {running}");
+    }
 }
