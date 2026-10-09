@@ -1,6 +1,7 @@
 import { HashRouter, Navigate, Route, Routes } from 'react-router'
 import { Shell } from './app/Shell'
 import { AgentsPage } from './pages/AgentsPage'
+import { AskPage } from './pages/AskPage'
 import { BoardPage } from './pages/BoardPage'
 import { CheckpointsPage } from './pages/CheckpointsPage'
 import { InboxPage } from './pages/InboxPage'
@@ -31,6 +32,7 @@ export function AppRoutes() {
         <Route path="projects/:projectId" element={<ProjectLayout />}>
           <Route index element={<BoardPage />} />
           <Route path="checkpoints" element={<CheckpointsPage />} />
+          <Route path="ask" element={<AskPage />} />
           <Route path="settings" element={<ProjectSettingsPage />} />
         </Route>
         <Route path="agents" element={<AgentsPage />} />
