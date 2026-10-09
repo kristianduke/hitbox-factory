@@ -162,6 +162,28 @@ export function waitingOn<C extends { id: string; number: number; status: CardSt
   return cards.filter((c) => card.dependsOn.includes(c.id) && c.status !== 'done').sort((a, b) => a.number - b.number)
 }
 
+/**
+ * Every card `card` depends on that isn't Done, directly or further down, with
+ * the deepest first: the order to start them in.
+ */
+export function unfinishedChain<C extends { id: string; number: number; status: CardStatus; dependsOn: string[] }>(
+  card: { dependsOn: string[] },
+  cards: C[],
+): C[] {
+  const seen = new Set<string>()
+  const order: C[] = []
+  const visit = (c: { dependsOn: string[] }) => {
+    for (const d of waitingOn(c, cards)) {
+      if (seen.has(d.id)) continue
+      seen.add(d.id)
+      visit(d)
+      order.push(d)
+    }
+  }
+  visit(card)
+  return order
+}
+
 /** Why Start now queued a card: the cards it waits on, or the agent limit. */
 export const queuedMessage = (code: string, waitingOn: string[]) =>
   waitingOn.length ? `${code} queued. Waits on ${waitingOn.join(', ')}.` : `${code} queued. Agent limit reached.`

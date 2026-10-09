@@ -5,7 +5,7 @@ import type { TranscriptItem } from '../bindings'
 import completeJson from '../fixtures/transcripts/complete.json'
 import { CARD_DENSITY_KEY } from '../lib/cardDensity'
 import { AppStory } from '../mocks/AppStory'
-import { dirtyMain, seedBatches, seedDemo, seedRelease } from '../mocks/backend'
+import { dirtyMain, makeCard, seedBatches, seedDemo, seedRelease } from '../mocks/backend'
 import type { MockBackend } from '../mocks/backend'
 import { dragTo, pickUp } from '../mocks/drag'
 import { watchAdded } from '../mocks/watchAdded'
@@ -1480,6 +1480,125 @@ export const BoardDropQueuedOnRunning: Story = {
     await dropOnRunning('Jump with coyote time')
     await expect(await page().findByText('FGT-2 handed to an agent.')).toBeInTheDocument()
     await waitFor(() => expect(within(column('Running')).getByText('Jump with coyote time')).toBeInTheDocument())
+  },
+}
+
+/**
+ * Main menu waits on Settings (Backlog), which waits on Audio (Backlog), and on
+ * Hello file (Review). Dropped on Queued it asks before moving anything.
+ */
+function withUnstartedDependencies(b: MockBackend) {
+  backend = b
+  b.cards.push(
+    makeCard({ id: 'c9', projectId: 'fighter', number: 9, title: 'Settings screen', dependsOn: ['c10'], position: 1 }),
+    makeCard({ id: 'c10', projectId: 'fighter', number: 10, title: 'Audio options', position: 2 }),
+  )
+  b.cards.find((c) => c.id === 'c7')!.dependsOn = ['c9', 'c6']
+}
+
+const statusOf = (id: string) => backend!.cards.find((c) => c.id === id)!.status
+
+async function dropMainMenuOnQueued() {
+  const card = await boardCard('Main menu')
+  const r = column('Queued').getBoundingClientRect()
+  await dragTo(card, r.left + 3, r.bottom - 4)
+  const dialog = await page().findByRole('dialog', { name: 'Start what it depends on?' })
+  // Let the dialog finish popping in; a click mid-animation can miss its button.
+  await new Promise((r) => setTimeout(r, 500))
+  return dialog
+}
+
+/** The dialog lists the whole chain by code and title; the review card is only noted. */
+export const BoardDropAsksAboutDependencies: Story = {
+  args: { path: '/projects/fighter', onBackend: withUnstartedDependencies },
+  play: async () => {
+    const dialog = await dropMainMenuOnQueued()
+    await expect(within(dialog).getByText('FGT-7 waits on these cards.')).toBeInTheDocument()
+    const rows = within(within(dialog).getByRole('list', { name: 'Unfinished cards' })).getAllByRole('listitem')
+    await expect(rows.map((r) => r.textContent)).toEqual([
+      'FGT-6Hello filewaiting on review',
+      'FGT-10Audio optionswill start',
+      'FGT-9Settings screenwill start',
+    ])
+    // Nothing has moved yet.
+    await expect(statusOf('c7')).toBe('backlog')
+  },
+}
+
+/** "Start them too" queues the card and starts its dependencies, deepest first. */
+export const BoardDropStartThemToo: Story = {
+  args: { path: '/projects/fighter', onBackend: withUnstartedDependencies },
+  play: async () => {
+    const dialog = await dropMainMenuOnQueued()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Start them too' }))
+    await expect(await page().findByText('FGT-10, FGT-9 started or queued.')).toBeInTheDocument()
+    await waitFor(() => expect(within(column('Queued')).getByText('Main menu')).toBeInTheDocument())
+    await expect(statusOf('c7')).toBe('queued')
+    // Audio has nothing to wait on: it starts. Settings waits on it, so it queues.
+    await expect(statusOf('c10')).toBe('running')
+    await expect(statusOf('c9')).toBe('queued')
+    await expect(statusOf('c6')).toBe('review')
+  },
+}
+
+/** "Just this card" queues only the one dropped. */
+export const BoardDropJustThisCard: Story = {
+  args: { path: '/projects/fighter', onBackend: withUnstartedDependencies },
+  play: async () => {
+    const dialog = await dropMainMenuOnQueued()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Just this card' }))
+    await waitFor(() => expect(within(column('Queued')).getByText('Main menu')).toBeInTheDocument())
+    await expect(statusOf('c7')).toBe('queued')
+    await expect(statusOf('c9')).toBe('backlog')
+    await expect(statusOf('c10')).toBe('backlog')
+  },
+}
+
+/** Cancel leaves everything where it was. */
+export const BoardDropAskCancelled: Story = {
+  args: { path: '/projects/fighter', onBackend: withUnstartedDependencies },
+  play: async () => {
+    const dialog = await dropMainMenuOnQueued()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+    await expect(within(column('Backlog')).getByText('Main menu')).toBeInTheDocument()
+    await expect(statusOf('c7')).toBe('backlog')
+    await expect(statusOf('c9')).toBe('backlog')
+    await expect(statusOf('c10')).toBe('backlog')
+  },
+}
+
+/** Start now asks the same, and "Start them too" leaves the card itself waiting in Queued. */
+export const BoardMenuStartAsksAboutDependencies: Story = {
+  args: { path: '/projects/fighter', onBackend: withUnstartedDependencies },
+  play: async () => {
+    const { menu } = await cardMenu('Main menu')
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Start now' }))
+    const dialog = await page().findByRole('dialog', { name: 'Start what it depends on?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Start them too' }))
+    await expect(await page().findByText('FGT-7 queued. Waits on FGT-6, FGT-9.')).toBeInTheDocument()
+    await waitFor(() => expect(statusOf('c10')).toBe('running'))
+    await expect(statusOf('c7')).toBe('queued')
+    await expect(statusOf('c9')).toBe('queued')
+  },
+}
+
+/** Dependencies that are only in Review or already queued have nothing to start, so no question. */
+export const BoardDropNothingToStart: Story = {
+  args: {
+    path: '/projects/fighter',
+    onBackend: (b) => {
+      backend = b
+      b.cards.find((c) => c.id === 'c7')!.dependsOn = ['c6', 'c2']
+    },
+  },
+  play: async () => {
+    const card = await boardCard('Main menu')
+    const r = column('Queued').getBoundingClientRect()
+    await dragTo(card, r.left + 3, r.bottom - 4)
+    await waitFor(() => expect(within(column('Queued')).getByText('Main menu')).toBeInTheDocument())
+    await expect(page().queryByRole('dialog')).toBeNull()
+    await expect(statusOf('c7')).toBe('queued')
   },
 }
 
