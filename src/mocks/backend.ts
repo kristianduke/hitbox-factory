@@ -25,10 +25,12 @@ import type {
   GithubStatus,
   OutputLine,
   ProfileRun,
+  ProfileStep,
   Project,
   RemoteInfo,
   RunProfile,
   RunProfileInput,
+  StepRun,
   UpdateInfo,
   RateLimit,
   Run,
@@ -40,6 +42,7 @@ import type {
   TranscriptItem,
 } from '../bindings'
 import { emit } from '@tauri-apps/api/event'
+import { stepProblems } from '../api/profiles'
 import budgetJson from '../fixtures/transcripts/budget_exceeded.json'
 import completeJson from '../fixtures/transcripts/complete.json'
 import needsInputJson from '../fixtures/transcripts/needs_input.json'
@@ -114,7 +117,9 @@ export class MockBackend {
   /** How many times the card diff has been asked for. */
   diffCalls = 0
   /** Scripted output still to come, per run, so Stop can cancel it. */
-  private profileTimers = new Map<string, ReturnType<typeof setTimeout>[]>()
+  private profileTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Runs paused at an approve step: what carries on once it's continued. */
+  private profilePaused = new Map<string, () => void>()
   private nextPort = 5173
   private seq = 0
 
@@ -565,6 +570,24 @@ export class MockBackend {
       if (r.endedAt === null) this.endProfileRun(r, 'stopped')
       return null
     },
+    answer_profile_step: ({ runId, proceed }: Args) => {
+      const r = this.profileRuns.find((x) => x.id === runId) ?? this.fail('That run is gone.', 'not_found')
+      const resume = this.profilePaused.get(r.id) ?? this.fail("That run isn't waiting for approval.")
+      this.profilePaused.delete(r.id)
+      const i = r.steps.findIndex((s) => s.status === 'awaiting_approval')
+      if (proceed) {
+        r.steps[i].status = 'done'
+        r.status = 'running'
+        this.profileLine(r, 'system', 'Continued.', i)
+        this.emitRun(r)
+        resume()
+      } else {
+        r.steps[i].status = 'cancelled'
+        this.profileLine(r, 'system', 'Cancelled.', i)
+        this.endProfileRun(r, 'cancelled')
+      }
+      return null
+    },
     list_profile_runs: ({ cardId }: Args) =>
       this.profileRuns.filter((r) => !cardId || r.cardId === cardId).sort((a, b) => b.startedAt - a.startedAt),
     list_project_profile_runs: ({ projectId }: Args) =>
@@ -578,10 +601,19 @@ export class MockBackend {
 
   private checkProfile(i: RunProfileInput) {
     if (!i.name.trim()) this.fail("The name can't be empty.")
-    if (!i.command.trim()) this.fail("The command can't be empty.")
+    if (!i.steps.length) this.fail('A profile needs at least one step.')
+    stepProblems(i.steps).forEach((p, n) => {
+      const name = i.steps[n].name.trim()
+      if (p.name === 'Another step has this name.') this.fail(`Two steps are named “${name}”.`)
+      if (p.name) this.fail(`“${name}” isn't a valid step name. Use letters, digits, - and _, starting with a letter.`)
+      if (p.command) this.fail(`Step ${n + 1} needs a command.`)
+    })
     return {
       name: i.name.trim(),
-      command: i.command.trim(),
+      steps: i.steps.map(
+        (s): ProfileStep =>
+          s.kind === 'command' ? { ...s, name: s.name.trim(), command: s.command.trim() } : { ...s, name: s.name.trim() },
+      ),
       workingDir: (i.workingDir ?? '').trim(),
       env: (i.env ?? []).filter((v) => v.key.trim()),
       url: i.url?.trim() || null,
@@ -592,9 +624,12 @@ export class MockBackend {
 
   /**
    * A profile run, in a card's worktree or (given the project) its own
-   * folder: setup on a folder's first run, then a dev server that comes up a
-   * moment later. Output arrives as `profile-output` events, the way the real
-   * runner streams it. The main folder copies no files: they're already there.
+   * folder: setup on a folder's first run, then its steps in order. Steps
+   * before the last build something and finish; an approve step pauses until
+   * `answer_profile_step`; the last is a dev server that comes up a moment
+   * later (with a URL), or something that runs and exits. Output arrives as
+   * `profile-output` events, the way the real runner streams it. The main
+   * folder copies no files: they're already there.
    */
   startProfileRun(where: Card | Project, profileId: string, rerunSetup = false): ProfileRun {
     const profile = this.runProfiles.find((p) => p.id === profileId) ?? this.fail('That run profile no longer exists.', 'not_found')
@@ -611,7 +646,8 @@ export class MockBackend {
     const setupKey = card ? `${card.id}:${profileId}` : `main:${projectId}:${profileId}`
     const setup = rerunSetup || !this.setups.has(setupKey)
     const run: ProfileRun = {
-      id: this.id('prun'),
+      // Unique across backends: a story's runs can outlive it, still emitting.
+      id: `prun-${++profileRunSerial}`,
       profileId,
       profileName: profile.name,
       projectId,
@@ -621,6 +657,7 @@ export class MockBackend {
       url: profile.url ? fill(profile.url) : null,
       ready: false,
       status: setup && profile.setupCommand ? 'setting_up' : 'running',
+      steps: profile.steps.map((step) => ({ step: structuredClone(step), status: 'waiting', exitCode: null })),
       exitCode: null,
       error: null,
       startedAt: Date.now(),
@@ -630,8 +667,17 @@ export class MockBackend {
     this.profileOutput.set(run.id, [])
     this.emitRun(run)
 
-    const script: (() => void)[] = []
-    const say = (text: string, stream: OutputLine['stream'] = 'stdout') => script.push(() => this.profileLine(run, stream, text))
+    // Each entry runs a beat after the one before; 'pause' waits for an answer.
+    const script: (() => void | 'pause')[] = []
+    const say = (text: string, stream: OutputLine['stream'] = 'stdout', step: number | null = null) =>
+      script.push(() => this.profileLine(run, stream, text, step))
+    const moved = (i: number, status: StepRun['status'], exitCode: number | null = null) =>
+      script.push(() => {
+        Object.assign(run.steps[i], { status, exitCode })
+        if (status === 'running') run.status = 'running'
+        if (exitCode !== null) run.exitCode = exitCode
+        this.emitRun(run)
+      })
     if (setup) {
       if (card) for (const f of profile.copyFiles) say(`Copied ${f} from the main folder.`, 'system')
       if (profile.setupCommand) {
@@ -645,41 +691,79 @@ export class MockBackend {
         this.emitRun(run)
       })
     }
-    say(`${fill(profile.command)}  (port ${port})`, 'system')
-    if (run.url) {
-      // A dev server: comes up, then runs until stopped.
-      say('> fighter-web@0.1.0 dev')
-      say(`> vite --port ${port}`)
-      say('VITE v6.2.0  ready in 312 ms')
-      say(`➜  Local:   http://localhost:${port}/`)
-      script.push(() => {
-        Object.assign(run, { ready: true })
-        this.emitRun(run)
-      })
-    } else {
-      // Anything else: does its thing and exits.
-      say('Starting test execution, please wait...')
-      say('Passed!  - Failed: 0, Passed: 24, Skipped: 0, Total: 24')
-      script.push(() => this.endProfileRun(run, 'exited'))
+    const several = profile.steps.length > 1
+    profile.steps.forEach((step, i) => {
+      const last = i === profile.steps.length - 1
+      if (step.kind === 'approve') {
+        script.push(() => {
+          run.steps[i].status = 'awaiting_approval'
+          run.status = 'awaiting_approval'
+          this.emitRun(run)
+          this.profileLine(run, 'system', `${step.name}: waiting for Continue or Cancel.`, i)
+          return 'pause'
+        })
+        if (last) script.push(() => this.endProfileRun(run, 'exited'))
+        return
+      }
+      moved(i, 'running')
+      say(`${several ? `${step.name}: ` : ''}${fill(step.command)}  (port ${port})`, 'system', i)
+      if (!last) {
+        // A build: prints a little and succeeds.
+        say(`> ${fill(step.command)}`, 'stdout', i)
+        say(`${step.name} finished in 1.2s`, 'stdout', i)
+        moved(i, 'done', 0)
+      } else if (run.url) {
+        // A dev server: comes up, then runs until stopped.
+        say('> fighter-web@0.1.0 dev', 'stdout', i)
+        say(`> vite --port ${port}`, 'stdout', i)
+        say('VITE v6.2.0  ready in 312 ms', 'stdout', i)
+        say(`➜  Local:   http://localhost:${port}/`, 'stdout', i)
+        script.push(() => {
+          Object.assign(run, { ready: true })
+          this.emitRun(run)
+        })
+      } else {
+        // Anything else: does its thing and exits.
+        say('Starting test execution, please wait...', 'stdout', i)
+        say('Passed!  - Failed: 0, Passed: 24, Skipped: 0, Total: 24', 'stdout', i)
+        moved(i, 'done', 0)
+        script.push(() => this.endProfileRun(run, 'exited'))
+      }
+    })
+    const play = (from: number) => {
+      if (from >= script.length) return
+      this.profileTimers.set(
+        run.id,
+        setTimeout(() => {
+          if (script[from]() === 'pause') this.profilePaused.set(run.id, () => play(from + 1))
+          else play(from + 1)
+        }, 150),
+      )
     }
-    this.profileTimers.set(
-      run.id,
-      script.map((step, i) => setTimeout(step, 150 * (i + 1))),
-    )
+    play(0)
     return run
   }
 
   private endProfileRun(run: ProfileRun, status: ProfileRun['status']) {
-    this.profileTimers.get(run.id)?.forEach(clearTimeout)
+    clearTimeout(this.profileTimers.get(run.id))
     this.profileTimers.delete(run.id)
-    this.profileLine(run, 'system', status === 'stopped' ? 'Stopped.' : 'Exited with code 0.')
-    Object.assign(run, { status, ready: false, endedAt: Date.now(), exitCode: status === 'exited' ? 0 : null })
+    this.profilePaused.delete(run.id)
+    // The app's last word goes with the step under way, or the last one reached.
+    const current = run.steps.findIndex((s) => s.status === 'running' || s.status === 'awaiting_approval')
+    const reached = run.steps.map((s) => s.status !== 'waiting').lastIndexOf(true)
+    const at = current >= 0 ? current : reached >= 0 ? reached : null
+    if (status !== 'cancelled') this.profileLine(run, 'system', status === 'stopped' ? 'Stopped.' : 'Exited with code 0.', at)
+    for (const s of run.steps) {
+      if (s.status === 'waiting') s.status = 'skipped'
+      else if (s.status === 'running' || s.status === 'awaiting_approval') s.status = 'stopped'
+    }
+    Object.assign(run, { status, ready: false, endedAt: Date.now(), exitCode: status === 'exited' ? 0 : run.exitCode })
     this.emitRun(run)
   }
 
-  profileLine(run: ProfileRun, stream: OutputLine['stream'], text: string) {
+  profileLine(run: ProfileRun, stream: OutputLine['stream'], text: string, step: number | null = null) {
     const list = this.profileOutput.get(run.id) ?? []
-    const line: OutputLine = { seq: list.length, stream, text }
+    const line: OutputLine = { seq: list.length, stream, text, step }
     list.push(line)
     this.profileOutput.set(run.id, list)
     const payload = { runId: run.id, cardId: run.cardId, line: structuredClone(line) }
@@ -857,11 +941,14 @@ function docTree(pages: Record<string, string>): DocNode[] {
   return root
 }
 
+/** Profile run ids, counted across every backend. */
+let profileRunSerial = 0
+
 function draftProfile(hint: string): RunProfileInput {
   const name = hint.trim().replace(/^the\s+/i, '')
   return {
     name: name ? name.charAt(0).toUpperCase() + name.slice(1) : 'Dev server',
-    command: 'npm run dev -- --port $PORT',
+    steps: [{ kind: 'command', name: 'run', command: 'npm run dev -- --port $PORT' }],
     workingDir: 'web',
     env: [{ key: 'BROWSER', value: 'none' }],
     url: 'http://localhost:$PORT',
@@ -907,8 +994,13 @@ export function makeCard(c: Partial<Card> & Pick<Card, 'id' | 'projectId' | 'num
   }
 }
 
-export function makeProfile(p: Partial<RunProfile> & Pick<RunProfile, 'id' | 'projectId' | 'name' | 'command'>): RunProfile {
+/** A profile; `command` is shorthand for one command step. */
+export function makeProfile({
+  command,
+  ...p
+}: Partial<RunProfile> & Pick<RunProfile, 'id' | 'projectId' | 'name'> & { command?: string }): RunProfile {
   return {
+    steps: [{ kind: 'command', name: 'run', command: command ?? '' }],
     workingDir: '',
     env: [],
     url: null,
@@ -956,6 +1048,29 @@ export function dirtyMain(b: MockBackend, projectId = 'fighter') {
     deletions: files.reduce((n, f) => n + f.deletions, 0),
     uncommitted: true,
   })
+}
+
+/**
+ * The demo, plus a profile of several steps: build, a look at the build
+ * before going on, then a preview server.
+ */
+export function seedRelease(b: MockBackend) {
+  seedDemo(b)
+  b.runProfiles.push(
+    makeProfile({
+      id: 'release',
+      projectId: 'fighter',
+      name: 'Release preview',
+      steps: [
+        { kind: 'command', name: 'build', command: 'npm run build' },
+        { kind: 'approve', name: 'check' },
+        { kind: 'command', name: 'serve', command: 'npm run preview -- --port $PORT' },
+      ],
+      workingDir: 'web',
+      url: 'http://localhost:$PORT',
+      sortOrder: 2,
+    }),
+  )
 }
 
 /**

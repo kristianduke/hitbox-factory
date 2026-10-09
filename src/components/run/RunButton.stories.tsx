@@ -21,8 +21,9 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-const profile = (p: Partial<RunProfile> & Pick<RunProfile, 'id' | 'name' | 'command'>): RunProfile => ({
+const profile = ({ command, ...p }: Partial<RunProfile> & Pick<RunProfile, 'id' | 'name'> & { command: string }): RunProfile => ({
   projectId: 'fighter',
+  steps: [{ kind: 'command', name: 'run', command }],
   workingDir: '',
   env: [],
   url: null,
@@ -98,5 +99,16 @@ export const AgentWorking: Story = {
     await expect(args.onRun).not.toHaveBeenCalled()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Run anyway' }))
     await expect(args.onRun).toHaveBeenCalledWith('web', false)
+  },
+}
+
+/** A run on the card is paused at an approve step: it says so, in the menu too. */
+export const WaitingForApproval: Story = {
+  args: { profiles: [web, tests], running: ['web'], waiting: ['web'] },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Waiting for approval')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Run' }))
+    await expect(c.getByRole('menuitem', { name: /Web preview\s*Waiting for approval/ })).toBeDisabled()
   },
 }

@@ -5,7 +5,7 @@ import type { TranscriptItem } from '../bindings'
 import completeJson from '../fixtures/transcripts/complete.json'
 import { CARD_DENSITY_KEY } from '../lib/cardDensity'
 import { AppStory } from '../mocks/AppStory'
-import { dirtyMain, seedBatches, seedDemo } from '../mocks/backend'
+import { dirtyMain, seedBatches, seedDemo, seedRelease } from '../mocks/backend'
 import type { MockBackend } from '../mocks/backend'
 import { dragTo, pickUp } from '../mocks/drag'
 import { watchAdded } from '../mocks/watchAdded'
@@ -1805,6 +1805,51 @@ export const ProjectSettingsRunProfiles: Story = {
 }
 
 /**
+ * A profile of steps: an existing one is a single command; a new one gets
+ * a build, an approval and a server, in that order. A clashing step name
+ * holds the save back.
+ */
+export const ProjectSettingsRunProfileSteps: Story = {
+  args: { path: '/projects/fighter/settings' },
+  play: async () => {
+    const list = await page().findByRole('list', { name: 'Run profiles' })
+    // Profiles from before steps: one command, edited as one.
+    await userEvent.click(await within(list).findByRole('button', { name: 'Edit Web preview' }))
+    const edit = await page().findByRole('dialog', { name: 'Edit Web preview' })
+    await expect(within(edit).getByLabelText('Command')).toHaveValue('npm run dev -- --port $PORT')
+    await expect(within(edit).queryByRole('list', { name: 'Steps' })).toBeNull()
+    await userEvent.click(within(edit).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+
+    await userEvent.click(page().getByRole('button', { name: 'Add profile' }))
+    const editor = await page().findByRole('dialog', { name: 'New run profile' })
+    const add = within(editor).getByRole('button', { name: 'Add profile' })
+    await userEvent.type(within(editor).getByLabelText('Name'), 'Release preview')
+    await userEvent.type(within(editor).getByLabelText('Command'), 'npm run build')
+    await userEvent.click(within(editor).getByRole('button', { name: 'Add step' }))
+    await userEvent.click(within(editor).getByRole('button', { name: 'Add step' }))
+    await userEvent.clear(within(editor).getByLabelText('Step 1 name'))
+    await userEvent.type(within(editor).getByLabelText('Step 1 name'), 'build')
+    await userEvent.click(within(editor).getByRole('combobox', { name: 'Step 2 type' }))
+    await userEvent.click(await page().findByRole('option', { name: /Approve/ }))
+    await userEvent.type(within(editor).getByLabelText('Step 3 command'), 'npm run preview -- --port $PORT')
+
+    // Two steps can't share a name.
+    await userEvent.clear(within(editor).getByLabelText('Step 3 name'))
+    await userEvent.type(within(editor).getByLabelText('Step 3 name'), 'BUILD')
+    await expect(within(editor).getByText('Another step has this name.')).toBeInTheDocument()
+    await expect(add).toBeDisabled()
+    await userEvent.clear(within(editor).getByLabelText('Step 3 name'))
+    await userEvent.type(within(editor).getByLabelText('Step 3 name'), 'serve')
+    await expect(add).toBeEnabled()
+
+    await userEvent.click(add)
+    await expect(await page().findByText('Release preview added.')).toBeInTheDocument()
+    await expect(await within(list).findByText('build › step-2 › serve')).toBeInTheDocument()
+  },
+}
+
+/**
  * Profile Maker: draft from a hint, and the draft opens in the editor,
  * prefilled. Nothing is saved until Add profile.
  */
@@ -1949,6 +1994,58 @@ export const CardRunSideBySide: Story = {
 }
 
 const ACTIVE_PROFILE = 'hitbox-factory.active-run-profile.fighter'
+
+/**
+ * A profile of steps from the project bar: the build runs, then the run
+ * waits for approval (the bar says so) with the build's output on show.
+ * Continue starts the server; Stop ends it.
+ */
+export const ProjectRunProfileSteps: Story = {
+  args: {
+    path: '/projects/fighter',
+    seed: (b) => {
+      seedRelease(b)
+      localStorage.setItem(ACTIVE_PROFILE, 'release')
+    },
+  },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'Run Release preview' }))
+    const panel = await page().findByRole('region', { name: 'Release preview output' })
+    const approval = await within(panel).findByRole('group', { name: 'Approval' }, { timeout: 5000 })
+    await expect(within(panel).getByRole('tab', { name: /check, Waiting for approval/ })).toHaveAttribute('aria-selected', 'true')
+    await expect(within(panel).getByRole('tab', { name: /build, Done/ })).toBeInTheDocument()
+    await expect(within(panel).getByRole('log')).toHaveTextContent('build finished in 1.2s')
+    await expect(page().getByRole('button', { name: 'Waiting' })).toBeInTheDocument()
+
+    await userEvent.click(within(approval).getByRole('button', { name: 'Continue' }))
+    await expect(await within(panel).findByText(/ready in 312 ms/, {}, { timeout: 5000 })).toBeInTheDocument()
+    await expect(within(panel).getByRole('tab', { name: /serve, Running/ })).toHaveAttribute('aria-selected', 'true')
+    await expect(page().queryByRole('button', { name: 'Waiting' })).toBeNull()
+    await userEvent.click(page().getByRole('button', { name: 'Stop Release preview' }))
+    await expect(await within(panel).findByText('Stopped')).toBeInTheDocument()
+    await expect(within(panel).getByRole('tab', { name: /serve, Stopped/ })).toBeInTheDocument()
+  },
+}
+
+/** The same on a card: the Run button shows the wait; Cancel ends the run cancelled and skips the server. */
+export const CardRunProfileStepsCancelled: Story = {
+  args: { path: '/projects/fighter?card=c6', seed: seedRelease },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Hello file/ })
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Run' }))
+    await userEvent.click(within(dialog).getByRole('menuitem', { name: /Release preview/ }))
+    const panel = await within(dialog).findByRole('region', { name: 'Release preview output' })
+    const approval = await within(panel).findByRole('group', { name: 'Approval' }, { timeout: 5000 })
+    // Beside the Run button as well as in the panel.
+    await waitFor(() => expect(within(dialog).getAllByText('Waiting for approval').filter((el) => !panel.contains(el))).toHaveLength(1))
+
+    await userEvent.click(within(approval).getByRole('button', { name: 'Cancel' }))
+    await expect(await within(panel).findByText('Cancelled')).toBeInTheDocument()
+    await expect(within(panel).queryByRole('group', { name: 'Approval' })).toBeNull()
+    await expect(within(panel).getByRole('tab', { name: /serve, Skipped/ })).toBeInTheDocument()
+    await expect(within(panel).getByRole('button', { name: 'Run again' })).toBeInTheDocument()
+  },
+}
 
 /**
  * The project bar's run control: pick a profile (remembered), Play runs it in

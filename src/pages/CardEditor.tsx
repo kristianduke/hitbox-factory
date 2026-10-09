@@ -191,6 +191,7 @@ export function CardEditor({
         profiles={profiles.data}
         setupRan={setups.data}
         running={(profileRuns.data ?? []).filter((r) => r.endedAt === null).map((r) => r.profileId)}
+        waiting={(profileRuns.data ?? []).filter((r) => r.status === 'awaiting_approval').map((r) => r.profileId)}
         agentWorking={card.status === 'running'}
         cardCode={card.code}
         pending={startProfile.isPending}

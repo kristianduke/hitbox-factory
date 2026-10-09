@@ -43,7 +43,7 @@ fn card(db: &Connection, p: &Project) -> Card {
 fn dev_server() -> RunProfileInput {
     RunProfileInput {
         name: " Dev server ".into(),
-        command: "npm run dev -- --port $PORT".into(),
+        steps: vec![ProfileStep::Command { name: " dev ".into(), command: "npm run dev -- --port $PORT ".into() }],
         working_dir: ".\\web\\".into(),
         env: vec![
             EnvVar { key: "NODE_ENV".into(), value: "development".into() },
@@ -63,6 +63,7 @@ fn profiles_are_created_listed_edited_and_deleted() {
 
     let dev = create_run_profile(&db, &p.id, dev_server()).unwrap();
     assert_eq!(dev.name, "Dev server");
+    assert_eq!(dev.steps, vec![ProfileStep::Command { name: "dev".into(), command: "npm run dev -- --port $PORT".into() }]);
     assert_eq!(dev.working_dir, "web");
     assert_eq!(dev.env, vec![EnvVar { key: "NODE_ENV".into(), value: "development".into() }]);
     assert_eq!(dev.url.as_deref(), Some("http://localhost:$PORT"));
@@ -72,7 +73,7 @@ fn profiles_are_created_listed_edited_and_deleted() {
     let tests = create_run_profile(
         &db,
         &p.id,
-        RunProfileInput { name: "Tests".into(), command: "npm test".into(), setup_command: Some("  ".into()), ..Default::default() },
+        RunProfileInput { name: "Tests".into(), steps: vec![ProfileStep::command("npm test")], setup_command: Some("  ".into()), ..Default::default() },
     )
     .unwrap();
     assert_eq!(tests.working_dir, "");
@@ -83,18 +84,28 @@ fn profiles_are_created_listed_edited_and_deleted() {
     assert_eq!(list.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Dev server", "Tests"]);
     // Another project's profiles stay its own.
     let other = project(&db, "API");
-    create_run_profile(&db, &other.id, RunProfileInput { name: "Api".into(), command: "cargo run".into(), ..Default::default() })
+    create_run_profile(&db, &other.id, RunProfileInput { name: "Api".into(), steps: vec![ProfileStep::command("cargo run")], ..Default::default() })
         .unwrap();
     assert_eq!(list_run_profiles(&db, &p.id).unwrap().len(), 2);
 
     let edited = update_run_profile(
         &db,
         &dev.id,
-        RunProfileInput { name: "Vite".into(), command: "npx vite --port $PORT".into(), ..dev_server() },
+        RunProfileInput {
+            name: "Vite".into(),
+            steps: vec![
+                ProfileStep::Command { name: "build".into(), command: "npm run build".into() },
+                ProfileStep::Approve { name: "look".into() },
+                ProfileStep::command("npx vite --port $PORT"),
+            ],
+            ..dev_server()
+        },
     )
     .unwrap();
     assert_eq!(edited.name, "Vite");
-    assert_eq!(edited.command, "npx vite --port $PORT");
+    assert_eq!(edited.steps.len(), 3);
+    assert_eq!(edited.steps[1], ProfileStep::Approve { name: "look".into() });
+    assert_eq!(get_run_profile(&db, &dev.id).unwrap().steps, edited.steps);
     assert_eq!(edited.sort_order, dev.sort_order);
 
     delete_run_profile(&db, &dev.id).unwrap();
@@ -114,7 +125,16 @@ fn profiles_are_checked() {
     let bad = |input: RunProfileInput| matches!(create_run_profile(&db, &p.id, input), Err(AppError::Invalid(_)));
 
     assert!(bad(RunProfileInput { name: " ".into(), ..dev_server() }));
-    assert!(bad(RunProfileInput { command: "".into(), ..dev_server() }));
+    let cmd = |name: &str, command: &str| ProfileStep::Command { name: name.into(), command: command.into() };
+    let approve = |name: &str| ProfileStep::Approve { name: name.into() };
+    assert!(bad(RunProfileInput { steps: vec![], ..dev_server() }));
+    assert!(bad(RunProfileInput { steps: vec![cmd("dev", " ")], ..dev_server() }));
+    assert!(bad(RunProfileInput { steps: vec![cmd(" ", "npm start")], ..dev_server() }));
+    // Names are short identifiers, unique whatever their case.
+    assert!(bad(RunProfileInput { steps: vec![cmd("run it", "npm start")], ..dev_server() }));
+    assert!(bad(RunProfileInput { steps: vec![cmd("2fast", "npm start")], ..dev_server() }));
+    assert!(bad(RunProfileInput { steps: vec![cmd(&"a".repeat(33), "npm start")], ..dev_server() }));
+    assert!(bad(RunProfileInput { steps: vec![cmd("build", "npm run build"), approve("Build")], ..dev_server() }));
     assert!(bad(RunProfileInput { working_dir: "../elsewhere".into(), ..dev_server() }));
     assert!(bad(RunProfileInput { working_dir: "C:\\elsewhere".into(), ..dev_server() }));
     assert!(bad(RunProfileInput { working_dir: "/etc".into(), ..dev_server() }));
@@ -129,6 +149,7 @@ fn profiles_are_checked() {
     }));
     assert!(matches!(create_run_profile(&db, "nope", dev_server()), Err(AppError::NotFound(_))));
     assert!(list_run_profiles(&db, &p.id).unwrap().is_empty());
+    assert!(!bad(RunProfileInput { steps: vec![cmd("build_1", "npm run build"), approve("check-it")], ..dev_server() }));
 }
 
 #[test]
@@ -138,7 +159,7 @@ fn setup_is_tracked_per_profile_card_and_worktree() {
     let a = card(&db, &p);
     let b = card(&db, &p);
     let dev = create_run_profile(&db, &p.id, dev_server()).unwrap();
-    let tests = create_run_profile(&db, &p.id, RunProfileInput { name: "Tests".into(), command: "npm test".into(), ..Default::default() })
+    let tests = create_run_profile(&db, &p.id, RunProfileInput { name: "Tests".into(), steps: vec![ProfileStep::command("npm test")], ..Default::default() })
         .unwrap();
     let wt = "C:/worktrees/web-1";
 
@@ -175,7 +196,7 @@ fn setup_is_tracked_per_profile_in_the_main_folder() {
     let p = project(&db, "WEB");
     let a = card(&db, &p);
     let dev = create_run_profile(&db, &p.id, dev_server()).unwrap();
-    let tests = create_run_profile(&db, &p.id, RunProfileInput { name: "Tests".into(), command: "npm test".into(), ..Default::default() })
+    let tests = create_run_profile(&db, &p.id, RunProfileInput { name: "Tests".into(), steps: vec![ProfileStep::command("npm test")], ..Default::default() })
         .unwrap();
     let main = "C:/projects/web";
 

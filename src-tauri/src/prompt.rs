@@ -1,7 +1,7 @@
 //! What an agent is told. Pure text assembly; the runner gathers the data.
 
 use crate::docs::DOCS_DIR;
-use crate::models::{AgentQuestion, Card, CardDiff, Checkpoint, FileChange, Project, RunProfile};
+use crate::models::{AgentQuestion, Card, CardDiff, Checkpoint, FileChange, ProfileStep, Project, RunProfile};
 
 /// The `--json-schema` for the agent's final report. Mirrors `AgentReport`.
 pub const REPORT_SCHEMA: &str = r#"{
@@ -318,7 +318,18 @@ pub const PROFILE_SCHEMA: &str = r#"{
   "type": "object",
   "properties": {
     "name": { "type": "string", "description": "Short, saying what it runs: \"Dev server\", \"Game\", \"Tests\"." },
-    "command": { "type": "string", "description": "The command line that runs it, from the working folder. $PORT wherever it takes a port." },
+    "steps": {
+      "type": "array",
+      "description": "The commands that run it, in order. Usually one. Each must succeed before the next starts; only the last may keep running.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "description": "Short and lowercase: letters, digits and dashes, like \"build\" or \"dev\"." },
+          "command": { "type": "string", "description": "The command line, from the working folder. $PORT wherever it takes a port." }
+        },
+        "required": ["name", "command"]
+      }
+    },
     "workingDir": { "type": "string", "description": "The folder to run it in, relative to the repository root, with forward slashes. Empty for the root." },
     "env": {
       "type": "array",
@@ -333,7 +344,7 @@ pub const PROFILE_SCHEMA: &str = r#"{
     "setupCommand": { "type": "string", "description": "Runs once in each new worktree, before the first run: installing dependencies, say. Empty when nothing is needed." },
     "copyFiles": { "type": "array", "items": { "type": "string" }, "description": "Local files git ignores that it needs, like .env.local, copied in from the main folder. Paths relative to the repository root. Usually empty." }
   },
-  "required": ["name", "command", "workingDir", "env", "url", "setupCommand", "copyFiles"]
+  "required": ["name", "steps", "workingDir", "env", "url", "setupCommand", "copyFiles"]
 }"#;
 
 /// Appended to Claude Code's system prompt when drafting a run profile.
@@ -350,7 +361,9 @@ How a profile runs:
 `.env.local`. Only files the repository expects to exist (a README step, an .env example, a config that reads them).
 - `setupCommand` runs once per worktree, before its first run: installing dependencies, with the package manager the \
 lockfile belongs to (`npm ci`, `pnpm install`, `cargo fetch`).
-- `command` runs from `workingDir` through {shell} and keeps running until the person stops it.
+- `steps` run one after another from `workingDir` through {shell}. Each must exit 0 before the next starts; the last \
+keeps running until the person stops it. Usually one step. Add one before it only when every run needs it (a build \
+the run uses, say).
 - Each run gets a free port. `$PORT` in the command, the environment variables and the URL is replaced with it, and \
 PORT is set in the environment. Two cards can run the same profile at once, so anything that listens must listen on \
 $PORT, passed the way the tool takes it (`npm run dev -- --port $PORT`, `--port=$PORT`, or a variable the app reads), \
@@ -384,7 +397,15 @@ pub fn profile_prompt(project: &Project, profiles: &[RunProfile], hint: &str) ->
     if !profiles.is_empty() {
         p.push_str("# Existing run profiles\n\nDon't repeat one of these unless asked.\n\n");
         for r in profiles {
-            p.push_str(&format!("- {}: `{}`\n", r.name, r.command));
+            let commands: Vec<String> = r
+                .steps
+                .iter()
+                .filter_map(|s| match s {
+                    ProfileStep::Command { command, .. } => Some(format!("`{command}`")),
+                    ProfileStep::Approve { .. } => None,
+                })
+                .collect();
+            p.push_str(&format!("- {}: {}\n", r.name, commands.join(", then ")));
         }
         p.push('\n');
     }

@@ -157,6 +157,11 @@ export const commands = {
 	startProjectProfileRun: (projectId: string, profileId: string, rerunSetup: boolean) => typedError<ProfileRun, ErrorPayload>(__TAURI_INVOKE("start_project_profile_run", { projectId, profileId, rerunSetup })),
 	/**  Stop a profile run and everything it started. */
 	stopProfileRun: (runId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("stop_profile_run", { runId })),
+	/**
+	 *  Answer a profile run waiting at an approve step: `proceed` is Continue,
+	 *  otherwise Cancel (the run ends cancelled).
+	 */
+	answerProfileStep: (runId: string, proceed: boolean) => typedError<null, ErrorPayload>(__TAURI_INVOKE("answer_profile_step", { runId, proceed })),
 	/**  This session's profile runs, newest first: one card's, or all of them. */
 	listProfileRuns: (cardId: string | null) => typedError<ProfileRun[], ErrorPayload>(__TAURI_INVOKE("list_profile_runs", { cardId })),
 	/**  This session's profile runs in the project's own folder, newest first. */
@@ -600,6 +605,11 @@ export type OutputLine = {
 	seq: number,
 	stream: OutputStream,
 	text: string,
+	/**
+	 *  The step it belongs to (an index into the run's steps); none for the
+	 *  files and setup before them.
+	 */
+	step: number | null,
 };
 
 export type OutputStream = "stdout" | "stderr" | 
@@ -641,6 +651,9 @@ export type ProfileRun = {
 	/**  Something answers on the URL. */
 	ready: boolean,
 	status: ProfileRunStatus,
+	/**  The profile's steps, in order, with how far each got. */
+	steps: StepRun[],
+	/**  The last command step's, once it has exited. */
 	exitCode: number | null,
 	/**  Why it failed, in words. */
 	error: string | null,
@@ -654,12 +667,34 @@ export type ProfileRunChanged = ProfileRun;
 export type ProfileRunStatus = 
 /**  Running the setup command first. */
 "setting_up" | "running" | 
+/**  Paused at an approve step, for Continue or Cancel. */
+"awaiting_approval" | 
 /**  Ended on its own. */
 "exited" | 
 /**  Stopped by a person, or the app closing. */
 "stopped" | 
-/**  Couldn't start, or its setup failed. */
+/**  Cancelled at an approve step. */
+"cancelled" | 
+/**  Couldn't start, or its setup or a step before the last failed. */
 "failed";
+
+/**
+ *  One thing a run profile does. Steps run in order, each once the one
+ *  before has finished well. Each kind carries its own settings; `name` is
+ *  unique within the profile, so steps can be referred to by it.
+ */
+export type ProfileStep = 
+/**
+ *  A shell command in the profile's working folder, with its environment
+ *  and `$PORT`. Must exit 0 for the next step to start; the last may keep
+ *  running (a dev server).
+ */
+{ kind: "command"; name: string; command: string } | 
+/**
+ *  Pause until a person has looked at the previous step's output and
+ *  chosen Continue or Cancel.
+ */
+{ kind: "approve"; name: string };
 
 export type Project = {
 	id: string,
@@ -817,7 +852,8 @@ export type RunProfile = {
 	id: string,
 	projectId: string,
 	name: string,
-	command: string,
+	/**  In order; at least one. */
+	steps: ProfileStep[],
 	/**  Relative to the repo root; empty = the root. */
 	workingDir: string,
 	env: EnvVar[],
@@ -838,7 +874,7 @@ export type RunProfile = {
  */
 export type RunProfileInput = {
 	name: string,
-	command: string,
+	steps: ProfileStep[],
 	workingDir?: string,
 	env?: EnvVar[],
 	url?: string | null,
@@ -901,6 +937,30 @@ export type StatusCounts = {
 	review: number,
 	done: number,
 };
+
+/**  One step of a run, as it goes. */
+export type StepRun = {
+	step: ProfileStep,
+	status: StepStatus,
+	/**  A command step's, once it has exited. */
+	exitCode: number | null,
+};
+
+export type StepStatus = 
+/**  Not reached yet. */
+"waiting" | "running" | 
+/**  An approve step, waiting for Continue or Cancel. */
+"awaiting_approval" | 
+/**  Exited 0, or approved. */
+"done" | 
+/**  Exited non-zero, or couldn't start. */
+"failed" | 
+/**  Never reached: a step before it failed, or the run was stopped. */
+"skipped" | 
+/**  Under way when the run was stopped. */
+"stopped" | 
+/**  An approve step someone cancelled. */
+"cancelled";
 
 export type Tag = {
 	label: string,

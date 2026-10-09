@@ -8,7 +8,7 @@ use crate::error::{AppError, AppResult};
 use crate::models::*;
 use crate::store::{get_project, new_id, now};
 
-const COLS: &str = "id, project_id, name, command, working_dir, env, url, setup_command, copy_files, sort_order, \
+const COLS: &str = "id, project_id, name, steps, working_dir, env, url, setup_command, copy_files, sort_order, \
      created_at, updated_at";
 
 fn json<T: serde::de::DeserializeOwned>(s: String) -> rusqlite::Result<T> {
@@ -21,7 +21,7 @@ fn profile_row(r: &Row) -> rusqlite::Result<RunProfile> {
         id: r.get(0)?,
         project_id: r.get(1)?,
         name: r.get(2)?,
-        command: r.get(3)?,
+        steps: json(r.get(3)?)?,
         working_dir: r.get(4)?,
         env: json(r.get(5)?)?,
         url: r.get(6)?,
@@ -55,10 +55,10 @@ pub fn create_run_profile(db: &Connection, project_id: &str, input: RunProfileIn
     )?;
     let id = new_id();
     db.execute(
-        "INSERT INTO run_profiles (id, project_id, name, command, working_dir, env, url, setup_command, copy_files,
+        "INSERT INTO run_profiles (id, project_id, name, steps, working_dir, env, url, setup_command, copy_files,
                                    sort_order, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
-        params![id, project_id, p.name, p.command, p.working_dir, p.env, p.url, p.setup_command, p.copy_files, order, now()],
+        params![id, project_id, p.name, p.steps, p.working_dir, p.env, p.url, p.setup_command, p.copy_files, order, now()],
     )?;
     get_run_profile(db, &id)
 }
@@ -66,10 +66,10 @@ pub fn create_run_profile(db: &Connection, project_id: &str, input: RunProfileIn
 pub fn update_run_profile(db: &Connection, id: &str, input: RunProfileInput) -> AppResult<RunProfile> {
     let p = clean(input)?;
     let changed = db.execute(
-        "UPDATE run_profiles SET name = ?1, command = ?2, working_dir = ?3, env = ?4, url = ?5, setup_command = ?6,
+        "UPDATE run_profiles SET name = ?1, steps = ?2, working_dir = ?3, env = ?4, url = ?5, setup_command = ?6,
                                  copy_files = ?7, updated_at = ?8
          WHERE id = ?9",
-        params![p.name, p.command, p.working_dir, p.env, p.url, p.setup_command, p.copy_files, now(), id],
+        params![p.name, p.steps, p.working_dir, p.env, p.url, p.setup_command, p.copy_files, now(), id],
     )?;
     if changed == 0 {
         return Err(AppError::NotFound("That run profile no longer exists.".into()));
@@ -145,7 +145,7 @@ pub fn mark_main_setup_ran(db: &Connection, profile_id: &str, folder: &str) -> A
 /// A profile as stored: trimmed, checked, lists as JSON.
 struct Clean {
     name: String,
-    command: String,
+    steps: String,
     working_dir: String,
     env: String,
     url: Option<String>,
@@ -158,10 +158,7 @@ fn clean(input: RunProfileInput) -> AppResult<Clean> {
     if name.is_empty() {
         return Err(AppError::Invalid("The name can't be empty.".into()));
     }
-    let command = input.command.trim().to_string();
-    if command.is_empty() {
-        return Err(AppError::Invalid("The command can't be empty.".into()));
-    }
+    let steps = clean_steps(input.steps)?;
     let working_dir = relative_path(&input.working_dir, "The working folder")?;
 
     let mut env: Vec<EnvVar> = Vec::new();
@@ -199,13 +196,54 @@ fn clean(input: RunProfileInput) -> AppResult<Clean> {
     let optional = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     Ok(Clean {
         name,
-        command,
+        steps: serde_json::to_string(&steps)?,
         working_dir,
         env: serde_json::to_string(&env)?,
         url: optional(input.url),
         setup_command: optional(input.setup_command),
         copy_files: serde_json::to_string(&files)?,
     })
+}
+
+/// Steps as stored: at least one, names trimmed and unique, commands not empty.
+fn clean_steps(steps: Vec<ProfileStep>) -> AppResult<Vec<ProfileStep>> {
+    if steps.is_empty() {
+        return Err(AppError::Invalid("A profile needs at least one step.".into()));
+    }
+    let mut out: Vec<ProfileStep> = Vec::new();
+    for (i, step) in steps.into_iter().enumerate() {
+        let step = match step {
+            ProfileStep::Command { name, command } => {
+                let command = command.trim().to_string();
+                if command.is_empty() {
+                    return Err(AppError::Invalid(format!("Step {} needs a command.", i + 1)));
+                }
+                ProfileStep::Command { name: name.trim().to_string(), command }
+            }
+            ProfileStep::Approve { name } => ProfileStep::Approve { name: name.trim().to_string() },
+        };
+        let name = step.name();
+        if name.is_empty() {
+            return Err(AppError::Invalid(format!("Step {} needs a name.", i + 1)));
+        }
+        if !step_name_ok(name) {
+            return Err(AppError::Invalid(format!(
+                "“{name}” isn't a valid step name. Use letters, digits, - and _, starting with a letter."
+            )));
+        }
+        if out.iter().any(|s| s.name().eq_ignore_ascii_case(name)) {
+            return Err(AppError::Invalid(format!("Two steps are named “{name}”.")));
+        }
+        out.push(step);
+    }
+    Ok(out)
+}
+
+/// A step name: a short identifier, like `build` or `run-tests`.
+pub fn step_name_ok(name: &str) -> bool {
+    name.len() <= 32
+        && name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// A path inside the repository: forward slashes, no `./`, never absolute or

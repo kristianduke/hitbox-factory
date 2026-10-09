@@ -813,6 +813,34 @@ pub struct EnvVar {
     pub value: String,
 }
 
+/// One thing a run profile does. Steps run in order, each once the one
+/// before has finished well. Each kind carries its own settings; `name` is
+/// unique within the profile, so steps can be referred to by it.
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum ProfileStep {
+    /// A shell command in the profile's working folder, with its environment
+    /// and `$PORT`. Must exit 0 for the next step to start; the last may keep
+    /// running (a dev server).
+    Command { name: String, command: String },
+    /// Pause until a person has looked at the previous step's output and
+    /// chosen Continue or Cancel.
+    Approve { name: String },
+}
+
+impl ProfileStep {
+    pub fn name(&self) -> &str {
+        match self {
+            ProfileStep::Command { name, .. } | ProfileStep::Approve { name } => name,
+        }
+    }
+
+    /// A single command step: what every profile was before steps.
+    pub fn command(command: impl Into<String>) -> Self {
+        ProfileStep::Command { name: "run".into(), command: command.into() }
+    }
+}
+
 /// A way to run a card's work from its worktree: a dev server, the game, a
 /// test watcher. Each run gets a free port as `$PORT`.
 #[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
@@ -821,7 +849,8 @@ pub struct RunProfile {
     pub id: String,
     pub project_id: String,
     pub name: String,
-    pub command: String,
+    /// In order; at least one.
+    pub steps: Vec<ProfileStep>,
     /// Relative to the repo root; empty = the root.
     pub working_dir: String,
     pub env: Vec<EnvVar>,
@@ -844,7 +873,7 @@ pub struct RunProfile {
 #[serde(rename_all = "camelCase")]
 pub struct RunProfileInput {
     pub name: String,
-    pub command: String,
+    pub steps: Vec<ProfileStep>,
     #[serde(default)]
     pub working_dir: String,
     #[serde(default)]
@@ -863,12 +892,46 @@ pub enum ProfileRunStatus {
     /// Running the setup command first.
     SettingUp,
     Running,
+    /// Paused at an approve step, for Continue or Cancel.
+    AwaitingApproval,
     /// Ended on its own.
     Exited,
     /// Stopped by a person, or the app closing.
     Stopped,
-    /// Couldn't start, or its setup failed.
+    /// Cancelled at an approve step.
+    Cancelled,
+    /// Couldn't start, or its setup or a step before the last failed.
     Failed,
+}
+
+#[derive(Serialize, Deserialize, Type, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StepStatus {
+    /// Not reached yet.
+    Waiting,
+    Running,
+    /// An approve step, waiting for Continue or Cancel.
+    AwaitingApproval,
+    /// Exited 0, or approved.
+    Done,
+    /// Exited non-zero, or couldn't start.
+    Failed,
+    /// Never reached: a step before it failed, or the run was stopped.
+    Skipped,
+    /// Under way when the run was stopped.
+    Stopped,
+    /// An approve step someone cancelled.
+    Cancelled,
+}
+
+/// One step of a run, as it goes.
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StepRun {
+    pub step: ProfileStep,
+    pub status: StepStatus,
+    /// A command step's, once it has exited.
+    pub exit_code: Option<i32>,
 }
 
 /// A profile running (or recently run) in a card's worktree, or in its
@@ -891,6 +954,9 @@ pub struct ProfileRun {
     /// Something answers on the URL.
     pub ready: bool,
     pub status: ProfileRunStatus,
+    /// The profile's steps, in order, with how far each got.
+    pub steps: Vec<StepRun>,
+    /// The last command step's, once it has exited.
     pub exit_code: Option<i32>,
     /// Why it failed, in words.
     pub error: Option<String>,
@@ -914,6 +980,9 @@ pub struct OutputLine {
     pub seq: i32,
     pub stream: OutputStream,
     pub text: String,
+    /// The step it belongs to (an index into the run's steps); none for the
+    /// files and setup before them.
+    pub step: Option<i32>,
 }
 
 /// A line of a profile run's output, live.

@@ -240,6 +240,16 @@ pub fn migrations() -> Migrations<'static> {
         CREATE INDEX card_dependencies_on ON card_dependencies(depends_on_card_id);
         "#,
     ),
+    // Run profile steps: an ordered queue in place of the one command. Each
+    // profile so far becomes a single command step holding its command.
+    M::up(
+        r#"
+        -- JSON: [{ kind: 'command', name, command } | { kind: 'approve', name }]
+        ALTER TABLE run_profiles ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
+        UPDATE run_profiles SET steps = json_array(json_object('kind', 'command', 'name', 'run', 'command', command));
+        ALTER TABLE run_profiles DROP COLUMN command;
+        "#,
+    ),
     ])
 }
 
