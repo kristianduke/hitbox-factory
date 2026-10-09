@@ -29,6 +29,7 @@ fn card(db: &Connection, p: &Project, title: &str, checkpoint: Option<&str>, sta
             acceptance: None,
             tags: None,
             checkpoint_id: checkpoint.map(Into::into),
+            depends_on: None,
             model: None,
             effort: None,
             budget_usd: None,

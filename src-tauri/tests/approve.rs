@@ -62,6 +62,7 @@ impl Fixture {
                 acceptance: None,
                 tags: None,
                 checkpoint_id: None,
+                depends_on: None,
                 model: None,
                 effort: None,
                 budget_usd: None,

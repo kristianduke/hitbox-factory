@@ -56,6 +56,9 @@ export const commands = {
 	 *  slot, a Backlog card goes to Queued and starts when a slot frees up. A
 	 *  Needs input card is refused instead: the scheduler starts cards fresh, so
 	 *  queuing it would drop its session.
+	 * 
+	 *  A Backlog or Queued card whose dependencies aren't all Done is queued too,
+	 *  and the scheduler starts it once they are.
 	 */
 	startCard: (cardId: string) => typedError<StartOutcome, ErrorPayload>(__TAURI_INVOKE("start_card", { cardId })),
 	/**  Answer the agent's questions and resume its session. */
@@ -281,6 +284,8 @@ export type Card = {
 	acceptance: ChecklistItem[],
 	tags: Tag[],
 	checkpointId: string | null,
+	/**  Ids of cards in the same project that must be Done before this one starts. */
+	dependsOn: string[],
 	/**  The batch it was put in, once Done. Batched cards stay Done but leave the board. */
 	batchId: string | null,
 	model: string | null,
@@ -339,6 +344,8 @@ export type CardPatch_Deserialize = {
 	acceptance?: ChecklistItem[] | null,
 	tags?: Tag[] | null,
 	checkpointId?: string | null,
+	/**  Replaces the whole list. */
+	dependsOn?: string[] | null,
 	model?: string | null,
 	effort?: string | null,
 	budgetUsd?: number | null,
@@ -353,6 +360,8 @@ export type CardPatch_Serialize = {
 	acceptance: ChecklistItem[] | null,
 	tags: Tag[] | null,
 	checkpointId?: string | null,
+	/**  Replaces the whole list. */
+	dependsOn: string[] | null,
 	model?: string | null,
 	effort?: string | null,
 	budgetUsd?: number | null,
@@ -542,6 +551,8 @@ export type NewCard = {
 	acceptance?: ChecklistItem[] | null,
 	tags?: Tag[] | null,
 	checkpointId?: string | null,
+	/**  Card ids this one waits on. */
+	dependsOn?: string[] | null,
 	model?: string | null,
 	effort?: string | null,
 	budgetUsd?: number | null,

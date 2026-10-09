@@ -199,7 +199,13 @@ pub fn create_card(state: State<AppState>, project_id: String, input: NewCard) -
 #[tauri::command(async)]
 #[specta::specta]
 pub fn update_card(state: State<AppState>, id: String, patch: CardPatch) -> AppResult<Card> {
-    store::update_card(&*state.db()?, &id, patch)
+    let deps_changed = patch.depends_on.is_some();
+    let card = store::update_card(&*state.db()?, &id, patch)?;
+    if deps_changed {
+        // Dropping a dependency can let a queued card start.
+        crate::scheduler::kick();
+    }
+    Ok(card)
 }
 
 /// Returns the project's cards after the move, so the board can settle in one round trip.
@@ -372,20 +378,30 @@ fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
 /// slot, a Backlog card goes to Queued and starts when a slot frees up. A
 /// Needs input card is refused instead: the scheduler starts cards fresh, so
 /// queuing it would drop its session.
+///
+/// A Backlog or Queued card whose dependencies aren't all Done is queued too,
+/// and the scheduler starts it once they are.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn start_card(app: AppHandle, state: State<AppState>, card_id: String) -> AppResult<StartOutcome> {
     let _slots = crate::scheduler::start_lock();
-    let (card, has_slot) = {
+    let (card, has_slot, deps_done) = {
         let db = state.db()?;
         let card = store::get_card(&db, &card_id)?;
         let project = store::get_project(&db, &card.project_id)?;
         let settings = run_store::get_settings(&db)?;
         let has_slot = crate::scheduler::has_slot(settings.max_concurrent, &project, &state.runner.running_by_project());
-        (card, has_slot)
+        let cards = store::list_cards(&db, &card.project_id)?;
+        let deps_done = crate::scheduler::waiting_on(&card, &cards).is_empty();
+        (card, has_slot, deps_done)
     };
     if !matches!(card.status, CardStatus::Backlog | CardStatus::Queued | CardStatus::NeedsInput) {
         return Err(AppError::Invalid("Only cards in Backlog, Queued or Needs input can be started.".into()));
+    }
+    if !deps_done && card.status != CardStatus::NeedsInput {
+        run_store::set_card_status(&*state.db()?, &card_id, CardStatus::Queued)?;
+        runner::card_changed(&app, &card.project_id, &card_id);
+        return Ok(StartOutcome::Queued);
     }
     if !has_slot {
         if card.status == CardStatus::NeedsInput {

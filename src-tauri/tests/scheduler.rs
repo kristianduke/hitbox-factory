@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use hitbox_factory_lib::models::*;
-use hitbox_factory_lib::scheduler::{has_slot, plan_starts, SchedulerInput};
+use hitbox_factory_lib::scheduler::{has_slot, plan_starts, waiting_on, SchedulerInput};
 
 fn project(id: &str, max: i32) -> Project {
     Project {
@@ -55,6 +55,7 @@ fn card(id: &str, project: &str, status: CardStatus, checkpoint: Option<&str>, p
         acceptance: vec![],
         tags: vec![],
         checkpoint_id: checkpoint.map(Into::into),
+        depends_on: vec![],
         batch_id: None,
         model: None,
         effort: None,
@@ -168,6 +169,49 @@ fn paused_projects_and_non_queued_cards_never_start() {
 
     let cards = vec![card("b", "p", Backlog, None, 0), card("n", "p", NeedsInput, None, 1), card("r", "p", Review, None, 2)];
     assert!(plan_starts(&input(vec![project("p", 4)], vec![], cards, 4, &[])).is_empty());
+}
+
+fn depends(mut c: Card, on: &[&str]) -> Card {
+    c.depends_on = on.iter().map(|s| s.to_string()).collect();
+    c
+}
+
+#[test]
+fn a_card_waits_until_every_dependency_is_done() {
+    let cards = vec![
+        card("walk", "p", Done, None, 0),
+        card("run", "p", Review, None, 0),
+        depends(card("dash", "p", Queued, None, 0), &["walk", "run"]),
+    ];
+    assert!(plan_starts(&input(vec![project("p", 4)], vec![], cards.clone(), 4, &[])).is_empty());
+    let waits: Vec<&str> = waiting_on(&cards[2], &cards).iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(waits, vec!["run"]);
+
+    // Run approved → Dash starts. A batched card is still Done and still counts.
+    let mut cards = cards;
+    cards[1].status = Done;
+    cards[1].batch_id = Some("batch".into());
+    assert_eq!(plan_starts(&input(vec![project("p", 4)], vec![], cards, 4, &[])), vec!["dash"]);
+}
+
+#[test]
+fn dependencies_and_checkpoints_both_have_to_allow_a_start() {
+    let cps = vec![checkpoint("movement", 0, None), checkpoint("combat", 1, Some("movement"))];
+    // Dependency done, checkpoint gate closed: waits.
+    let cards = vec![
+        card("walk", "p", Running, Some("movement"), 0),
+        card("menu", "p", Done, None, 0),
+        depends(card("dash", "p", Queued, Some("combat"), 0), &["menu"]),
+    ];
+    assert!(plan_starts(&input(vec![project("p", 4)], cps.clone(), cards, 4, &[])).is_empty());
+
+    // Gate open, dependency not done: waits, and doesn't take the slot from the next card.
+    let cards = vec![
+        card("walk", "p", Done, Some("movement"), 0),
+        card("menu", "p", Queued, None, 1),
+        depends(card("dash", "p", Queued, Some("combat"), 0), &["menu"]),
+    ];
+    assert_eq!(plan_starts(&input(vec![project("p", 1)], cps, cards, 4, &[])), vec!["menu"]);
 }
 
 #[test]

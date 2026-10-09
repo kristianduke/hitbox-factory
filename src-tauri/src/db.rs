@@ -228,6 +228,18 @@ pub fn migrations() -> Migrations<'static> {
         ALTER TABLE cards ADD COLUMN batch_id TEXT REFERENCES batches(id) ON DELETE SET NULL;
         "#,
     ),
+    // Card dependencies: a queued card starts only once every card it depends
+    // on is Done. Same project only, and never in a loop (store.rs checks).
+    M::up(
+        r#"
+        CREATE TABLE card_dependencies (
+            card_id            TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+            depends_on_card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+            PRIMARY KEY (card_id, depends_on_card_id)
+        );
+        CREATE INDEX card_dependencies_on ON card_dependencies(depends_on_card_id);
+        "#,
+    ),
     ])
 }
 
