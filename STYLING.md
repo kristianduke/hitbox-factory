@@ -111,11 +111,12 @@ Components in `src/components/agent/` render what headless Claude Code runs prod
 | `RunStatusBadge`, `UsageMeters` | Run state; subscription 5-hour / weekly usage bars (warn past 75%). |
 | `Markdown` | Agent-written markdown in the house style; no raw HTML. |
 
-Run profiles (`src/components/run/`) run a card's work from its worktree:
+Run profiles (`src/components/run/`) run a card's work from its worktree, or the project from its own folder:
 
 | Component | Notes |
 | --- | --- |
 | `RunButton` | Runs one profile straight away, or opens a menu (upward, for footers) to pick one of several; "Run setup again" for profiles whose setup has run. Asks first while an agent is working on the card. |
+| `RunControl` | The project bar's JetBrains-style control: a `Select` for the active profile and a Play button that becomes Stop while it runs. Renders nothing without profiles. |
 | `RunOutput` | A run's live output: state dot, port, Open (the URL) and Stop / Run again on top; lines below (stderr in warn, the app's own notes faint, prefixed `›`), following new ones unless you've scrolled up. |
 
 Status colour language: **accent** = an agent is working or finished well, **warn** = waiting on you, **danger** = failed, neutral = idle.
