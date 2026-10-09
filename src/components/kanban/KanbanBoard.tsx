@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import {
   closestCorners,
   DndContext,
@@ -41,6 +41,14 @@ export interface KanbanColumnData<T extends { id: string }> {
   addable?: boolean
 }
 
+/** A button beside "Add" in a column's Add row: another way to make a card. */
+export interface KanbanAddAction {
+  label: string
+  /** A lucide icon (or any component taking `size`/`strokeWidth`). */
+  icon: ComponentType<{ size?: number; strokeWidth?: number }>
+  onSelect: (columnId: string) => void
+}
+
 export interface KanbanMove {
   itemId: string
   fromColumnId: string
@@ -72,6 +80,8 @@ export interface KanbanBoardProps<T extends { id: string }> {
   onToggleSelect?: (item: T) => void
   /** Shows an "Add" row at the foot of each column. */
   onAddCard?: (columnId: string) => void
+  /** More buttons in the Add row, beside "Add". Only shown with `onAddCard`. */
+  addActions?: KanbanAddAction[]
   /**
    * May `item` go from the column it started in to `toColumnId`? Disallowed
    * columns dim while dragging and won't take the card. Reordering within the
@@ -105,6 +115,7 @@ export function KanbanBoard<T extends { id: string }>({
   selectedIds,
   onToggleSelect,
   onAddCard,
+  addActions,
   canMove,
   emptyLabel = 'Nothing here',
   className,
@@ -299,6 +310,7 @@ export function KanbanBoard<T extends { id: string }>({
             selectedIds={selectedIds}
             onToggleSelect={onToggleSelect}
             onAddCard={column.addable === false ? undefined : onAddCard}
+            addActions={addActions}
             emptyLabel={emptyLabel}
             blocked={activeItem !== null && !allowed(activeItem, column.id)}
           />
@@ -323,6 +335,7 @@ function Column<T extends { id: string }>({
   selectedIds,
   onToggleSelect,
   onAddCard,
+  addActions = [],
   emptyLabel,
   blocked,
 }: {
@@ -332,6 +345,7 @@ function Column<T extends { id: string }>({
   selectedIds?: ReadonlySet<string>
   onToggleSelect?: (item: T) => void
   onAddCard?: (columnId: string) => void
+  addActions?: KanbanAddAction[]
   emptyLabel: ReactNode
   /** A drag is in progress and this column can't take the card. */
   blocked: boolean
@@ -398,16 +412,46 @@ function Column<T extends { id: string }>({
       </SortableContext>
 
       {onAddCard && (
-        <button
-          type="button"
-          onClick={() => onAddCard(column.id)}
-          className="flex items-center gap-1.5 border-t border-line px-3 py-2 text-xs text-fg-faint transition hover:bg-fill hover:text-fg"
-        >
-          <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
-          Add
-        </button>
+        <div className="flex border-t border-line">
+          <AddButton icon={Plus} label="Add" onClick={() => onAddCard(column.id)} className="flex-1" />
+          {addActions.map((a) => (
+            <AddButton
+              key={a.label}
+              icon={a.icon}
+              label={a.label}
+              onClick={() => a.onSelect(column.id)}
+              className="border-l border-line"
+            />
+          ))}
+        </div>
       )}
     </section>
+  )
+}
+
+function AddButton({
+  icon: Icon,
+  label,
+  onClick,
+  className,
+}: {
+  icon: KanbanAddAction['icon']
+  label: string
+  onClick: () => void
+  className?: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cx(
+        'flex items-center gap-1.5 px-3 py-2 text-xs text-fg-faint transition hover:bg-fill hover:text-fg',
+        className,
+      )}
+    >
+      <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
+      {label}
+    </button>
   )
 }
 

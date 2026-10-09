@@ -19,6 +19,7 @@ export function CardMakerDialog({
   projectId,
   open,
   checkpointId,
+  request = '',
   onClose,
   onCreated,
 }: {
@@ -26,28 +27,34 @@ export function CardMakerDialog({
   open: boolean
   /** New cards go in this checkpoint. */
   checkpointId: string | null
+  /** The request box's starting text. */
+  request?: string
   onClose: () => void
   onCreated: (cards: Card[]) => void
 }) {
   if (!open) return null
-  return <Maker projectId={projectId} checkpointId={checkpointId} onClose={onClose} onCreated={onCreated} />
+  return (
+    <Maker projectId={projectId} checkpointId={checkpointId} initialRequest={request} onClose={onClose} onCreated={onCreated} />
+  )
 }
 
 function Maker({
   projectId,
   checkpointId,
+  initialRequest,
   onClose,
   onCreated,
 }: {
   projectId: string
   checkpointId: string | null
+  initialRequest: string
   onClose: () => void
   onCreated: (cards: Card[]) => void
 }) {
   const draft = useDraftCards(projectId)
   const cancel = useCancelCardDraft()
   const create = useCreateCards(projectId)
-  const [request, setRequest] = useState('')
+  const [request, setRequest] = useState(initialRequest)
   // A split to choose from; one card needs no choosing.
   const [offer, setOffer] = useState<CardDrafts | null>(null)
   const requestId = useRef<string | null>(null)

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
+import { LayoutTemplate } from 'lucide-react'
 import { KanbanBoard } from './KanbanBoard'
 import type { KanbanColumnData, KanbanMove } from './KanbanBoard'
 import { KanbanCard } from './KanbanCard'
@@ -91,9 +92,12 @@ type Editing = { kind: 'edit'; id: string } | { kind: 'new'; columnId: string } 
 function Board({
   onMove,
   onSave,
+  onTemplate,
 }: {
   onMove: (move: KanbanMove) => void
   onSave: (draft: KanbanCardDraft) => void
+  /** An extra button in the Add row, beside "Add". */
+  onTemplate: (columnId: string) => void
 }) {
   const [columns, setColumns] = useState(initial)
   const next = useRef(107)
@@ -161,6 +165,7 @@ function Board({
         }}
         onOpenCard={(t) => setEditing({ kind: 'edit', id: t.id })}
         onAddCard={(columnId) => setEditing({ kind: 'new', columnId })}
+        addActions={[{ label: 'Template', icon: LayoutTemplate, onSelect: onTemplate }]}
         renderCard={(t) => (
           <KanbanCard
             code={t.id}
@@ -221,7 +226,7 @@ function Board({
 const meta = {
   title: 'Kanban/KanbanBoard',
   component: Board,
-  args: { onMove: fn(), onSave: fn() },
+  args: { onMove: fn(), onSave: fn(), onTemplate: fn() },
   parameters: { layout: 'padded' },
 } satisfies Meta<typeof Board>
 
@@ -371,6 +376,16 @@ export const CreateCard: Story = {
     await userEvent.type(title, 'Ship it{Enter}')
     await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
     await expect(within(done).getByText('Ship it')).toBeInTheDocument()
+  },
+}
+
+/** An extra Add row action reports the column it was clicked in. */
+export const AddRowAction: Story = {
+  play: async ({ canvasElement, args }) => {
+    const review = within(canvasElement).getByRole('region', { name: 'Review' })
+    await userEvent.click(within(review).getByRole('button', { name: 'Template' }))
+    await expect(args.onTemplate).toHaveBeenCalledWith('review')
+    await expect(page().queryByRole('dialog')).toBeNull()
   },
 }
 

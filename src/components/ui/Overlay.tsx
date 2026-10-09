@@ -111,7 +111,9 @@ export function Overlay({
       document.removeEventListener('keydown', onKey)
       stack.splice(stack.indexOf(token), 1)
       unlockScroll()
-      previous?.focus?.()
+      // Unless an overlay opening in this one's place has already taken focus.
+      const active = document.activeElement
+      if (panel.contains(active) || !active?.closest('[role="dialog"]')) previous?.focus?.()
     }
   }, [open])
 

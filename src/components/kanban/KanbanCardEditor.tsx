@@ -73,9 +73,10 @@ export interface KanbanCardEditorProps<D extends KanbanCardDraft = KanbanCardDra
   /**
    * Extra footer buttons, left of Cancel (status actions, say). As a function
    * it gets the editor's state, so an action can save pending edits first
-   * (`save()` returns false if the draft didn't validate).
+   * (`save()` returns false if the draft didn't validate), or take the draft
+   * somewhere else.
    */
-  footerActions?: ReactNode | ((ctx: { dirty: boolean; save: () => boolean }) => ReactNode)
+  footerActions?: ReactNode | ((ctx: { draft: D; dirty: boolean; save: () => boolean }) => ReactNode)
   /**
    * Extra body content, stacked under the description with even spacing.
    * `OverlaySection` gives each block a heading and an actions slot.
@@ -283,7 +284,7 @@ function Editor<D extends KanbanCardDraft>({
             <span className="hidden self-center text-[11px] text-fg-faint sm:inline">
               <kbd className="font-mono">{mac ? '⌘' : 'Ctrl'} ↵</kbd> to save
             </span>
-            {typeof footerActions === 'function' ? footerActions({ dirty, save: commit }) : footerActions}
+            {typeof footerActions === 'function' ? footerActions({ draft, dirty, save: commit }) : footerActions}
             <Button variant="ghost" onClick={requestClose}>
               Cancel
             </Button>

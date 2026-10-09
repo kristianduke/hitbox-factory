@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { CheckCheck, Eye, FileDiff, Play, Square } from 'lucide-react'
+import { CheckCheck, Eye, FileDiff, Play, Sparkles, Square } from 'lucide-react'
 import { errorMessage } from '../api/client'
 import { useCheckpoints, useCreateCard, useDeleteCard, useProject, useUpdateCard } from '../api/queries'
 import { useCardProfileSetups, useProfileRuns, useRunProfiles, useStartProfileRun } from '../api/profiles'
@@ -42,6 +42,14 @@ interface CardDraft extends KanbanCardDraft {
 
 const STARTER_PROMPT = ''
 
+/** A new card's draft so far, written out as a Card Maker request. */
+function makerRequest(d: CardDraft) {
+  const parts = [d.title, d.description, d.details].map((s) => s.trim()).filter(Boolean)
+  const criteria = d.acceptance.map((a) => a.text.trim()).filter(Boolean)
+  if (criteria.length) parts.push(criteria.map((c) => `- ${c}`).join('\n'))
+  return parts.join('\n\n')
+}
+
 export function CardEditor({
   projectId,
   open,
@@ -49,6 +57,7 @@ export function CardEditor({
   isNew,
   defaultCheckpointId,
   onClose,
+  onCardMaker,
 }: {
   projectId: string
   open: boolean
@@ -56,6 +65,8 @@ export function CardEditor({
   isNew: boolean
   defaultCheckpointId: string | null
   onClose: () => void
+  /** Hand a new card over to the Card Maker, with what's been typed so far as the request. */
+  onCardMaker?: (request: string) => void
 }) {
   const project = useProject(projectId)
   const checkpoints = useCheckpoints(projectId)
@@ -319,11 +330,18 @@ export function CardEditor({
           ) : undefined
         }
         footerActions={(ctx) =>
-          card && (
+          card ? (
             <>
               {runOptions}
               {statusActions(ctx)}
             </>
+          ) : (
+            isNew &&
+            onCardMaker && (
+              <Button variant="ghost" icon={Sparkles} onClick={() => onCardMaker(makerRequest(ctx.draft))}>
+                Card Maker
+              </Button>
+            )
           )
         }
         aside={({ draft, update }) => (

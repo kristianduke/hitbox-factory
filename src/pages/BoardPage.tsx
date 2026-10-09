@@ -41,7 +41,8 @@ export function BoardPage() {
   const { approve } = useRunActions(projectId)
   const toast = useToast()
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [making, setMaking] = useState(false)
+  // The Card Maker, open with this request to start from (null: closed).
+  const [making, setMaking] = useState<string | null>(null)
   // A card dropped from Review onto Done: Done means merged, so ask first.
   const [merging, setMerging] = useState<Card | null>(null)
 
@@ -141,9 +142,6 @@ export function BoardPage() {
             Ctrl-click to select several.
           </p>
         )}
-        <Button size="sm" variant="accent" icon={Sparkles} className="ml-auto" onClick={() => setMaking(true)}>
-          Card Maker
-        </Button>
       </div>
 
       <KanbanBoard
@@ -188,6 +186,7 @@ export function BoardPage() {
           })
         }
         onAddCard={() => setEditing({ kind: 'new' })}
+        addActions={[{ label: 'Card Maker', icon: Sparkles, onSelect: () => setMaking('') }]}
         renderCard={(card) => {
           const cp = card.checkpointId ? checkpointById.get(card.checkpointId) : undefined
           const track = card.checkpointId ? tracks.get(card.checkpointId) : undefined
@@ -239,15 +238,20 @@ export function BoardPage() {
         isNew={editing?.kind === 'new'}
         defaultCheckpointId={trackFilter === 'all' ? null : trackFilter}
         onClose={() => setEditing(null)}
+        onCardMaker={(request) => {
+          setEditing(null)
+          setMaking(request)
+        }}
       />
 
       <CardMakerDialog
         projectId={projectId}
-        open={making}
+        open={making !== null}
         checkpointId={trackFilter === 'all' ? null : trackFilter}
-        onClose={() => setMaking(false)}
+        request={making ?? ''}
+        onClose={() => setMaking(null)}
         onCreated={(made) => {
-          setMaking(false)
+          setMaking(null)
           // One card: open it, to read what was written. Several: they're in Backlog.
           if (made.length === 1) {
             toast.success(`${made[0].code} created.`)
