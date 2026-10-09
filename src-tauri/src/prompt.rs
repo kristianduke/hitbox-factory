@@ -464,7 +464,7 @@ What you must not do:
 - Don't amend or rewrite existing commits, switch branches, merge, rebase or push.
 - Only changes to tracked files block the merge. Leave untracked files alone: don't add, commit or stash them.
 - Don't skip hooks (`--no-verify`). If a commit fails, stash those changes instead.
-- Run one git command per call: no `&&`, `;` or pipes.
+- Run one plain git command per call, in this folder: no `cd`, `-C`, `&&`, `;`, pipes, `$(...)` or redirects. Anything else is refused. Pass a commit message directly with `-m \"<message>\"`, never through `$(...)` or a heredoc, and add another `-m` for each body paragraph. If a call is refused, retry it as one plain git command.
 
 You're done when `git status --porcelain --untracked-files=no` prints nothing. Then answer with the structured output: a short summary of what you did, for the person whose changes these are. Plain, concrete language. No em dashes."
     )

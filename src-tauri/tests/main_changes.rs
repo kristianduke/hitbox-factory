@@ -213,5 +213,10 @@ fn the_resolver_is_told_to_keep_every_change() {
     for needle in ["git commit -m", "git stash push", "Never discard, revert or edit", "Leave untracked files alone", "on `main`"] {
         assert!(rules.contains(needle), "missing {needle:?} in:\n{rules}");
     }
+    assert!(rules.contains("one plain git command per call"));
+    for chained in ["`cd`", "`-C`", "`&&`", "`;`", "pipes", "`$(...)`", "redirects"] {
+        assert!(rules.contains(chained), "{chained} isn't ruled out");
+    }
+    assert!(rules.contains("another `-m`") && rules.contains("retry it as one plain git command"));
     assert!(!rules.contains('—') && !p.contains('—'), "no em dashes");
 }
