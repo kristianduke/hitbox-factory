@@ -17,10 +17,12 @@ export function Shell() {
   // Run profiles' output and state.
   useProfileEvents()
   const { pathname } = useLocation()
-  const projectMatch = useMatch('/projects/:projectId/*')
+  const open = useOpenProject()
   const attention = useAttentionCards().data?.length ?? 0
   const section = pathname.startsWith('/agents') ? 'agents' : pathname.startsWith('/usage') ? 'usage' : 'projects'
-  const projectsLink = useRouterLink(useProjectsTarget())
+  // Back into the open project once you're elsewhere; inside it, Projects is the list.
+  const projectsLink = useRouterLink(open && !open.current ? open.path : '/')
+  const homeLink = useRouterLink('/')
   const agentsLink = useRouterLink('/agents')
   const usageLink = useRouterLink('/usage')
   const inboxLink = useRouterLink('/inbox')
@@ -29,7 +31,8 @@ export function Shell() {
   return (
     <div className="flex h-dvh flex-col bg-canvas text-fg">
       <AppBar
-        trail={projectMatch?.params.projectId ? [<ProjectCrumb key="p" id={projectMatch.params.projectId} />] : []}
+        home={homeLink}
+        trail={open ? [<ProjectCrumb key="p" id={open.id} />] : []}
         nav={
           <>
             <AppBarLink {...projectsLink} icon={FolderKanban} active={section === 'projects'}>
@@ -79,26 +82,26 @@ export function Shell() {
 }
 
 /**
- * Where the Projects link goes: back to the project last open (its Board,
- * Checkpoints or Settings) once you've left it for another section, else the
- * list. Reaching the list forgets the project; so does deleting it.
+ * The project last open (its Board, Checkpoints or Settings), kept while you
+ * visit another section so the crumb and the Projects link agree. Reaching the
+ * list forgets it; so does deleting it. `current` is whether the route is in it.
  */
-function useProjectsTarget() {
+function useOpenProject() {
   const { pathname } = useLocation()
   const projectMatch = useMatch('/projects/:projectId/*')
   const [last, setLast] = useState<{ id: string; path: string }>()
   const projects = useProjects().data
-  // Follow the route during render, not in an effect, so the link is never a step behind.
+  // Follow the route during render, not in an effect, so nothing is ever a step behind.
   const next = projectMatch?.params.projectId
     ? { id: projectMatch.params.projectId, path: pathname }
     : pathname === '/'
       ? undefined
       : last
   if (next?.path !== last?.path) setLast(next)
-  if (projectMatch || !last) return '/'
+  if (!last) return undefined
   // Gone since (deleted elsewhere, say): the list it is.
-  if (projects && !projects.some((p) => p.id === last.id)) return '/'
-  return last.path
+  if (projects && !projects.some((p) => p.id === last.id)) return undefined
+  return { ...last, current: !!projectMatch }
 }
 
 function ProjectCrumb({ id }: { id: string }) {

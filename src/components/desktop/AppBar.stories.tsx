@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { Plus, Settings } from 'lucide-react'
+import { expect, fn, userEvent, within } from 'storybook/test'
 import { GridBackground } from '../brand/GridBackground'
 import { Button } from '../ui/Button'
 import { IconButton } from '../ui/IconButton'
@@ -36,5 +37,18 @@ export const WithActions: Story = {
         <Button size="sm" variant="primary" icon={Plus}>New hitbox</Button>
       </>
     ),
+  },
+}
+
+/** With `home`, the mark and title are a link; the rest of the bar still drags. */
+export const HomeLink: Story = {
+  args: { home: { href: '#/', onClick: fn((e) => e.preventDefault()) } },
+  play: async ({ args, canvasElement }) => {
+    const bar = within(canvasElement)
+    const link = bar.getByRole('link', { name: 'All projects' })
+    await userEvent.click(link)
+    await expect(args.home?.onClick).toHaveBeenCalledOnce()
+    await expect(link).not.toHaveAttribute('data-tauri-drag-region')
+    await expect(bar.getByRole('banner')).toHaveAttribute('data-tauri-drag-region')
   },
 }
