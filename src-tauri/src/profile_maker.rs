@@ -51,6 +51,9 @@ struct RawProfile {
     #[serde(default)]
     name: String,
     #[serde(default)]
+    steps: Vec<RawStep>,
+    /// The shape before steps: one command.
+    #[serde(default)]
     command: String,
     #[serde(default, alias = "working_dir")]
     working_dir: String,
@@ -64,15 +67,36 @@ struct RawProfile {
     copy_files: Vec<String>,
 }
 
+#[derive(Deserialize)]
+struct RawStep {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    command: String,
+}
+
 /// The agent's answer, tidied into something the editor (and then the
 /// store's rules) will take: no name or command is no draft; a path outside
 /// the repository, a PORT variable, or a duplicate is dropped rather than
-/// failing the whole draft.
+/// failing the whole draft. Step names are made valid and unique. An answer
+/// with one `command` instead of `steps` is one command step.
 pub fn parse_profile(v: &Value) -> Option<RunProfileInput> {
     let raw: RawProfile = serde_json::from_value(v.clone()).ok()?;
     let name = raw.name.trim().to_string();
-    let command = raw.command.trim().to_string();
-    if name.is_empty() || command.is_empty() {
+    let mut steps: Vec<ProfileStep> = Vec::new();
+    let mut raw_steps = raw.steps;
+    if raw_steps.is_empty() {
+        raw_steps.push(RawStep { name: "run".into(), command: raw.command });
+    }
+    for step in raw_steps {
+        let command = step.command.trim().to_string();
+        if command.is_empty() {
+            continue;
+        }
+        let name = step_name(&step.name, &steps);
+        steps.push(ProfileStep::Command { name, command });
+    }
+    if name.is_empty() || steps.is_empty() {
         return None;
     }
 
@@ -97,11 +121,35 @@ pub fn parse_profile(v: &Value) -> Option<RunProfileInput> {
     let optional = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     Some(RunProfileInput {
         name,
-        command,
+        steps,
         working_dir: profile_store::relative_path(&raw.working_dir, "The working folder").unwrap_or_default(),
         env,
         url: optional(raw.url),
         setup_command: optional(raw.setup_command),
         copy_files,
     })
+}
+
+/// A valid step name from what the agent wrote (`Build it` is `build-it`),
+/// not used by an earlier step.
+fn step_name(raw: &str, taken: &[ProfileStep]) -> String {
+    let mut base: String = raw
+        .trim()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c.to_ascii_lowercase() } else { '-' })
+        .collect();
+    base = base.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-");
+    base.truncate(28);
+    if !base.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        base = if base.is_empty() { "step".into() } else { format!("step-{base}") };
+        base.truncate(28);
+    }
+    let used = |n: &str| taken.iter().any(|s| s.name().eq_ignore_ascii_case(n));
+    let mut name = base.clone();
+    let mut n = 2;
+    while used(&name) {
+        name = format!("{base}-{n}");
+        n += 1;
+    }
+    name
 }

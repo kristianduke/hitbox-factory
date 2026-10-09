@@ -28,7 +28,7 @@ fn a_dev_server() {
         p,
         RunProfileInput {
             name: "Dev server".into(),
-            command: "npm run dev -- --port $PORT".into(),
+            steps: vec![ProfileStep::command("npm run dev -- --port $PORT")],
             working_dir: "".into(),
             env: vec![var("BROWSER", "none")],
             url: Some("http://localhost:$PORT".into()),
@@ -102,6 +102,31 @@ fn odd_answers_fall_back_or_fail() {
 }
 
 #[test]
+fn steps_are_read_and_named() {
+    let p = parse_profile(&json!({
+        "name": "Web",
+        "steps": [
+            { "name": "Build it", "command": "npm run build" },
+            { "name": "", "command": "  " },
+            { "name": "build-it", "command": "npm run lint" },
+            { "name": "2nd", "command": "npm run dev" },
+            { "command": "npm test" }
+        ]
+    }))
+    .unwrap();
+    let names: Vec<&str> = p.steps.iter().map(|s| s.name()).collect();
+    // Made valid and unique; blank commands dropped.
+    assert_eq!(names, ["build-it", "build-it-2", "step-2nd", "step"]);
+
+    // Steps win over the old single command; no steps at all is one "run" step.
+    let p = parse_profile(&json!({ "name": "Web", "command": "old", "steps": [{ "name": "dev", "command": "new" }] })).unwrap();
+    assert_eq!(p.steps, vec![ProfileStep::Command { name: "dev".into(), command: "new".into() }]);
+    let p = parse_profile(&json!({ "name": "Web", "command": "npm start" })).unwrap();
+    assert_eq!(p.steps, vec![ProfileStep::command("npm start")]);
+    assert!(parse_profile(&json!({ "name": "Web", "steps": [{ "name": "dev", "command": " " }] })).is_none());
+}
+
+#[test]
 fn the_hint_comes_with_the_project_around_it() {
     let db = open_in_memory().unwrap();
     let mut project = create_project(
@@ -114,14 +139,22 @@ fn the_hint_comes_with_the_project_around_it() {
     let existing = create_run_profile(
         &db,
         &project.id,
-        RunProfileInput { name: "Launcher".into(), command: "npm run dev -- --port $PORT".into(), ..Default::default() },
+        RunProfileInput {
+            name: "Launcher".into(),
+            steps: vec![
+                ProfileStep::Command { name: "build".into(), command: "npm run build".into() },
+                ProfileStep::Approve { name: "check".into() },
+                ProfileStep::Command { name: "dev".into(), command: "npm run dev -- --port $PORT".into() },
+            ],
+            ..Default::default()
+        },
     )
     .unwrap();
 
     let p = prompt::profile_prompt(&project, &[existing.clone()], "  the game build ");
     for needle in [
         "A 2D fighter with a web launcher.",
-        "- Launcher: `npm run dev -- --port $PORT`",
+        "- Launcher: `npm run build`, then `npm run dev -- --port $PORT`",
         "# Request\n\nA profile for: the game build\n",
     ] {
         assert!(p.contains(needle), "missing {needle:?} in:\n{p}");
@@ -132,7 +165,7 @@ fn the_hint_comes_with_the_project_around_it() {
 
     // The schema is valid JSON with the fields parse_profile reads.
     let schema: serde_json::Value = serde_json::from_str(prompt::PROFILE_SCHEMA).unwrap();
-    for f in ["name", "command", "workingDir", "env", "url", "setupCommand", "copyFiles"] {
+    for f in ["name", "steps", "workingDir", "env", "url", "setupCommand", "copyFiles"] {
         assert!(schema["properties"][f].is_object(), "schema lacks {f}");
     }
     let rules = prompt::profile_maker_rules();
