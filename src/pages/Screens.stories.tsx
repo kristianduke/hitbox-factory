@@ -2443,6 +2443,49 @@ export const BoardBatchDone: Story = {
   },
 }
 
+/** Batch these lists the Done cards, all ticked: untick one and only the rest move. */
+export const BoardBatchPick: Story = {
+  args: {
+    path: '/projects/fighter',
+    seed: (b) => {
+      seedDemo(b)
+      b.cards.push(
+        makeCard({ id: 'c20', projectId: 'fighter', number: 20, title: 'Camera follow', status: 'done', position: 20 }),
+        makeCard({ id: 'c21', projectId: 'fighter', number: 21, title: 'Hit sparks', status: 'done', position: 21 }),
+      )
+    },
+  },
+  play: async () => {
+    const done = await page().findByRole('region', { name: 'Done' })
+    await userEvent.click(within(done).getByRole('button', { name: 'Batch these' }))
+    const form = await page().findByRole('dialog', { name: 'Batch 3 Done cards' })
+    const boxes = within(form).getAllByRole('checkbox')
+    await expect(boxes).toHaveLength(3)
+    for (const box of boxes) await expect(box).toBeChecked()
+    await userEvent.click(within(form).getByRole('checkbox', { name: /Hit sparks/ }))
+    await userEvent.click(within(form).getByRole('button', { name: 'Create' }))
+    await expect(await page().findByText(/^2 cards moved to /)).toBeInTheDocument()
+    await waitFor(() => expect(within(done).queryByText('Camera follow')).toBeNull())
+    await expect(within(done).getByText('Hit sparks')).toBeInTheDocument()
+  },
+}
+
+/** Select none and Select all flip; with none ticked Create is disabled. */
+export const BoardBatchSelectAll: Story = {
+  args: BoardBatchPick.args,
+  play: async () => {
+    const done = await page().findByRole('region', { name: 'Done' })
+    await userEvent.click(within(done).getByRole('button', { name: 'Batch these' }))
+    const form = await page().findByRole('dialog', { name: 'Batch 3 Done cards' })
+    await userEvent.click(within(form).getByRole('button', { name: 'Select none' }))
+    for (const box of within(form).getAllByRole('checkbox')) await expect(box).not.toBeChecked()
+    await expect(within(form).getByRole('button', { name: 'Create' })).toBeDisabled()
+    await userEvent.click(within(form).getByRole('button', { name: 'Select all' }))
+    for (const box of within(form).getAllByRole('checkbox')) await expect(box).toBeChecked()
+    await expect(within(form).getByRole('button', { name: 'Create' })).toBeEnabled()
+  },
+}
+
 /** A Done card's menu adds it to a batch: the latest is offered first. */
 export const BoardMenuAddToBatch: Story = {
   args: {

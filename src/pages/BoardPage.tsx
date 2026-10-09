@@ -224,6 +224,7 @@ export function BoardPage() {
                 cardIds: items.map((c) => c.id),
                 title: `${BATCH.One} ${items.length} Done card${items.length === 1 ? '' : 's'}`,
                 pick: false,
+                choose: items.map((c) => ({ id: c.id, code: c.code, title: c.title })),
               })
             }
           >
