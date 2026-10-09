@@ -7,6 +7,11 @@ use hitbox_factory_lib::prompt;
 use hitbox_factory_lib::store::*;
 use serde_json::json;
 
+/// The answer read with no cards in the project.
+fn parse(v: &serde_json::Value) -> Option<CardDrafts> {
+    parse_drafts(v, &[])
+}
+
 fn card(title: &str, kind: &str) -> serde_json::Value {
     json!({
         "title": title,
@@ -22,7 +27,7 @@ fn card(title: &str, kind: &str) -> serde_json::Value {
 
 #[test]
 fn one_card() {
-    let d = parse_drafts(&json!({
+    let d = parse(&json!({
         "card": {
             "title": "  Dash ability ",
             "kind": "feature",
@@ -48,7 +53,7 @@ fn one_card() {
 
 #[test]
 fn a_split_needs_two_cards() {
-    let d = parse_drafts(&json!({
+    let d = parse(&json!({
         "card": card("Save system", "system"),
         "split": [card("Save data format", "system"), card("Save slots menu", "feature")],
         "splitReason": "The data layer and the menu are separate pieces."
@@ -60,7 +65,7 @@ fn a_split_needs_two_cards() {
     assert_eq!(d.split_reason.as_deref(), Some("The data layer and the menu are separate pieces."));
 
     // One card (or untitled ones) isn't a split.
-    let d = parse_drafts(&json!({
+    let d = parse(&json!({
         "card": card("Save system", "system"),
         "split": [card("Save data format", "system"), card("  ", "feature")],
         "splitReason": "Why not."
@@ -69,18 +74,125 @@ fn a_split_needs_two_cards() {
     assert!(d.split.is_empty() && d.split_reason.is_none());
 }
 
+fn new_card(db: &rusqlite::Connection, project: &Project, title: &str) -> Card {
+    create_card(
+        db,
+        &project.id,
+        NewCard {
+            title: title.into(),
+            kind: None,
+            priority: None,
+            prompt: None,
+            details: None,
+            acceptance: None,
+            tags: None,
+            checkpoint_id: None,
+            depends_on: None,
+            model: None,
+            effort: None,
+            budget_usd: None,
+            status: None,
+        },
+    )
+    .unwrap()
+}
+
+fn with_deps(title: &str, depends_on: serde_json::Value, depends_on_split: serde_json::Value) -> serde_json::Value {
+    let mut c = card(title, "feature");
+    c["dependsOn"] = depends_on;
+    c["dependsOnSplit"] = depends_on_split;
+    c
+}
+
+#[test]
+fn codes_resolve_to_existing_cards_and_unknown_ones_go() {
+    let db = open_in_memory().unwrap();
+    let project = create_project(
+        &db,
+        NewProject { name: "Fighter".into(), key: "FGT".into(), repo_path: "C:/game".into(), base_branch: "main".into() },
+        true,
+    )
+    .unwrap();
+    let walk = new_card(&db, &project, "Walk");
+    let jump = new_card(&db, &project, "Jump");
+    let cards = list_cards(&db, &project.id).unwrap();
+
+    let d = parse_drafts(
+        &json!({
+            "card": with_deps("Dash", json!(["FGT-2", " fgt-1 ", "FGT-9", "nonsense", "FGT-2", 7]), json!([1])),
+            "split": []
+        }),
+        &cards,
+    )
+    .unwrap();
+    // By code (any case, trimmed), once each, in the order given; unknown codes and non-strings dropped.
+    assert_eq!(
+        d.card.depends_on,
+        vec![
+            DraftDependency { id: jump.id.clone(), code: "FGT-2".into() },
+            DraftDependency { id: walk.id.clone(), code: "FGT-1".into() },
+        ]
+    );
+    // A lone card has no split to depend on.
+    assert!(d.card.depends_on_split.is_empty());
+
+    // Without those cards in the project, there is nothing to resolve to.
+    let d = parse(&json!({ "card": with_deps("Dash", json!(["FGT-1"]), json!([])), "split": [] })).unwrap();
+    assert!(d.card.depends_on.is_empty());
+
+    // No fields at all is fine.
+    let d = parse_drafts(&json!({ "card": card("Dash", "feature"), "split": [] }), &cards).unwrap();
+    assert!(d.card.depends_on.is_empty() && d.card.depends_on_split.is_empty());
+}
+
+#[test]
+fn split_cards_depend_on_earlier_ones() {
+    let d = parse(&json!({
+        "card": card("Save system", "system"),
+        "split": [
+            with_deps("Data format", json!([]), json!([])),
+            with_deps("Slots menu", json!([]), json!([1, 1])),
+            // Out of range and nonsense are dropped; 2 and 1 sort. A card can't wait on itself or a later one.
+            with_deps("Load button", json!([]), json!([2, 1, 3, 4, 0, -1, "x"])),
+            with_deps("Itself", json!([]), json!([4, 5])),
+        ],
+        "splitReason": "Pieces."
+    }))
+    .unwrap();
+    // Positions in the split count from 0 once parsed.
+    let deps: Vec<Vec<i32>> = d.split.iter().map(|c| c.depends_on_split.clone()).collect();
+    assert_eq!(deps, vec![vec![], vec![0], vec![0, 1], vec![]]);
+    assert!(d.card.depends_on_split.is_empty());
+}
+
+#[test]
+fn split_dependencies_follow_the_cards_that_remain() {
+    // The untitled second card drops out; "3" (as counted by the agent) is now the second card.
+    let d = parse(&json!({
+        "card": card("Save system", "system"),
+        "split": [
+            with_deps("Data format", json!([]), json!([])),
+            with_deps(" ", json!([]), json!([])),
+            with_deps("Load button", json!([]), json!([1, 2])),
+        ],
+    }))
+    .unwrap();
+    assert_eq!(d.split.len(), 2);
+    assert_eq!(d.split[1].depends_on_split, vec![0]);
+}
+
 #[test]
 fn odd_answers_fall_back_or_fail() {
     // Unknown kind and priority: the defaults. Missing fields: empty.
-    let d = parse_drafts(&json!({ "card": { "title": "Thing", "kind": "epic", "priority": 3 } })).unwrap();
+    let d = parse(&json!({ "card": { "title": "Thing", "kind": "epic", "priority": 3 } })).unwrap();
     assert_eq!((d.card.kind, d.card.priority), (CardKind::Feature, CardPriority::Normal));
     assert!(d.card.prompt.is_empty() && d.card.acceptance.is_empty());
     assert!(d.card.model.is_none());
 
     // No card, or no title: nothing usable.
-    assert!(parse_drafts(&json!(null)).is_none());
-    assert!(parse_drafts(&json!({ "split": [] })).is_none());
-    assert!(parse_drafts(&json!({ "card": { "title": " " }, "split": [] })).is_none());
+    assert!(parse(&json!(null)).is_none());
+    assert!(parse(&json!({ "split": [] })).is_none());
+    assert!(parse(&json!({ "card": { "title": " " }, "split": [] })).is_none());
 }
 
 #[test]
@@ -88,7 +200,7 @@ fn only_haiku_sonnet_or_opus_is_picked() {
     let model = |m: serde_json::Value| {
         let mut c = card("Thing", "task");
         c["model"] = m;
-        parse_drafts(&json!({ "card": c, "split": [] })).unwrap().card.model
+        parse(&json!({ "card": c, "split": [] })).unwrap().card.model
     };
     assert_eq!(model(json!("sonnet")).as_deref(), Some("sonnet"));
     assert_eq!(model(json!("opus")).as_deref(), Some("opus"));
@@ -150,12 +262,13 @@ fn the_request_comes_with_the_project_around_it() {
 
     // The schema is valid JSON with the fields parse_drafts reads.
     let schema: serde_json::Value = serde_json::from_str(&prompt::draft_schema()).unwrap();
-    for f in ["title", "kind", "priority", "model", "prompt", "details", "acceptance", "tags"] {
+    for f in ["title", "kind", "priority", "model", "prompt", "details", "acceptance", "tags", "dependsOn", "dependsOnSplit"] {
         assert!(schema["properties"]["card"]["properties"][f].is_object(), "card schema lacks {f}");
         assert!(schema["properties"]["split"]["items"]["properties"][f].is_object(), "split schema lacks {f}");
     }
     assert_eq!(schema["properties"]["card"]["properties"]["model"]["enum"], json!(["sonnet", "opus", "haiku"]));
     let rules = prompt::card_maker_rules();
     assert!(rules.contains("Haiku"));
+    assert!(rules.contains("dependsOnSplit"));
     assert!(!rules.contains('—'));
 }

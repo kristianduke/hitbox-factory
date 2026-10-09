@@ -108,7 +108,7 @@ fn write(
     };
     let text = prompt::draft_prompt(&project, &cards, checkpoint.as_ref(), request);
     let result = ask(app, &project, Some(&prompt::draft_schema()), &prompt::card_maker_rules(), &text, request_id)?;
-    parse_drafts(&result["structured_output"])
+    parse_drafts(&result["structured_output"], &cards)
         .ok_or_else(|| AppError::Other(format!("Generate didn't write a card: {}.", failure(&result))))
 }
 
@@ -282,22 +282,53 @@ struct RawCard {
     acceptance: Vec<String>,
     #[serde(default)]
     tags: Vec<String>,
+    /// Codes of existing cards, like "HB-12".
+    #[serde(default, alias = "depends_on", rename = "dependsOn")]
+    depends_on: Vec<Value>,
+    /// Positions in the split, from 1.
+    #[serde(default, alias = "depends_on_split", rename = "dependsOnSplit")]
+    depends_on_split: Vec<Value>,
 }
 
 /// The agent's answer, tidied: unknown kinds and priorities fall back to the
 /// defaults, a model other than Haiku, Sonnet or Opus is dropped (the project
 /// default stands), blanks go, and a "split" of fewer than two cards isn't
-/// one.
-pub fn parse_drafts(v: &Value) -> Option<CardDrafts> {
+/// one. Dependencies on `cards` are looked up by code (unknown codes go); a
+/// split card keeps only those on earlier cards of the split.
+pub fn parse_drafts(v: &Value, cards: &[Card]) -> Option<CardDrafts> {
     let raw: RawDrafts = serde_json::from_value(v.clone()).ok()?;
-    let card = tidy(raw.card)?;
-    let split: Vec<DraftCard> = raw.split.into_iter().filter_map(tidy).collect();
+    let mut card = tidy(raw.card, cards)?;
+    // One card on its own has no split to depend on.
+    card.depends_on_split.clear();
+
+    // Untitled cards drop out, so positions in the split shift: map the
+    // positions the agent counted (from 1) to the ones that remain.
+    let mut position = vec![None; raw.split.len()];
+    let mut split: Vec<DraftCard> = Vec::new();
+    for (i, c) in raw.split.into_iter().enumerate() {
+        if let Some(d) = tidy(c, cards) {
+            position[i] = Some(split.len() as i32);
+            split.push(d);
+        }
+    }
+    for (i, d) in split.iter_mut().enumerate() {
+        let mut mapped: Vec<i32> = d
+            .depends_on_split
+            .iter()
+            .filter_map(|&n| usize::try_from(n - 1).ok().and_then(|n| position.get(n).copied().flatten()))
+            .filter(|&p| (p as usize) < i)
+            .collect();
+        mapped.sort_unstable();
+        mapped.dedup();
+        d.depends_on_split = mapped;
+    }
     let split = if split.len() >= 2 { split } else { vec![] };
     let split_reason = raw.split_reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty() && !split.is_empty());
     Some(CardDrafts { card, split, split_reason })
 }
 
-fn tidy(c: RawCard) -> Option<DraftCard> {
+/// The card, with its `depends_on_split` still as the agent counted it (from 1).
+fn tidy(c: RawCard, cards: &[Card]) -> Option<DraftCard> {
     let title = c.title.trim().to_string();
     if title.is_empty() {
         return None;
@@ -309,6 +340,14 @@ fn tidy(c: RawCard) -> Option<DraftCard> {
     let mut seen = std::collections::HashSet::new();
     tags.retain(|t| seen.insert(t.to_lowercase()));
     tags.truncate(3);
+    let mut depends_on: Vec<DraftDependency> = Vec::new();
+    for code in c.depends_on.iter().filter_map(Value::as_str) {
+        let code = code.trim();
+        let found = cards.iter().find(|k| k.code.eq_ignore_ascii_case(code));
+        if let Some(k) = found.filter(|k| !depends_on.iter().any(|d| d.id == k.id)) {
+            depends_on.push(DraftDependency { id: k.id.clone(), code: k.code.clone() });
+        }
+    }
     Some(DraftCard {
         title,
         kind: serde_json::from_value(c.kind).unwrap_or(CardKind::Feature),
@@ -318,5 +357,7 @@ fn tidy(c: RawCard) -> Option<DraftCard> {
         details: c.details.trim().to_string(),
         acceptance: lines(c.acceptance),
         tags,
+        depends_on,
+        depends_on_split: c.depends_on_split.iter().filter_map(|n| n.as_i64()).filter_map(|n| i32::try_from(n).ok()).collect(),
     })
 }

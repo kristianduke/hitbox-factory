@@ -219,9 +219,11 @@ const DRAFT_CARD_SCHEMA: &str = r#"{
     "prompt": { "type": "string", "description": "The task for the agent: the behaviour wanted, its scope, and where it lives in the codebase. Markdown." },
     "details": { "type": "string", "description": "Supporting context: constraints, related systems, things to leave alone. Empty if there's nothing worth adding." },
     "acceptance": { "type": "array", "items": { "type": "string" }, "description": "2 to 6 checks a person can make to call the work done." },
-    "tags": { "type": "array", "items": { "type": "string" }, "description": "0 to 3 short labels. Reuse the project's existing tags where they fit." }
+    "tags": { "type": "array", "items": { "type": "string" }, "description": "0 to 3 short labels. Reuse the project's existing tags where they fit." },
+    "dependsOn": { "type": "array", "items": { "type": "string" }, "description": "Codes of existing cards (like \"HB-12\") whose work this card truly needs first. Usually empty." },
+    "dependsOnSplit": { "type": "array", "items": { "type": "integer" }, "description": "Only for cards in `split`: the positions in the split, counting from 1, of earlier cards in the split this one needs first. Always empty for `card`." }
   },
-  "required": ["title", "kind", "priority", "model", "prompt", "details", "acceptance", "tags"]
+  "required": ["title", "kind", "priority", "model", "prompt", "details", "acceptance", "tags", "dependsOn", "dependsOnSplit"]
 }"#;
 
 /// The `--json-schema` for the Card Maker's answer. Mirrors `CardDrafts`.
@@ -259,6 +261,7 @@ in the order to build them, that together cover the request; each must make sens
 - Pick each card's model: Haiku, Sonnet or Opus, nothing else. Haiku for copy or text tweaks (a label, a message, a \
 string) and very small, clear changes in a single spot. Sonnet is the default, and the pick whenever you're unsure. \
 Opus when the work is hard, wide or subtle.
+- A card can wait on other cards: a card starts only once every card it depends on is Done. Set `dependsOn` (codes from the existing cards list) only when the card truly needs that card's work first, such as code or data it builds on. Related or similar is not enough. Don't invent codes. In a split, set `dependsOnSplit` (positions counting from 1, only earlier ones) where the order matters, so the cards chain: each card depends on the card whose work it builds on, usually the one just before. Cards in a split that don't need each other have none.
 - Plain, concrete language. No em dashes.
 
 Answer with the structured output only."
@@ -288,7 +291,7 @@ pub fn draft_prompt(project: &Project, cards: &[Card], checkpoint: Option<&Check
         // The newest are the most relevant, and the list shouldn't swamp the request.
         let mut recent: Vec<&Card> = cards.iter().collect();
         recent.sort_by(|a, b| b.number.cmp(&a.number));
-        p.push_str("# Existing cards\n\nFor context and title style. Don't repeat work these already cover.\n\n");
+        p.push_str("# Existing cards\n\nFor context and title style. Don't repeat work these already cover. Their codes can go in `dependsOn`.\n\n");
         for c in recent.iter().take(40) {
             p.push_str(&format!("- {} {} ({})\n", c.code, c.title, status_word(c.status)));
         }

@@ -336,13 +336,20 @@ export class MockBackend {
       return card
     },
     // Generate: "x and y" (or "x; y") is offered as a split, anything else is one card.
-    draft_cards: ({ request }: Args) => {
+    // A card code in the request ("after FGT-2") is a dependency, and a split chains its cards.
+    draft_cards: ({ projectId, request }: Args) => {
       const text = String(request).trim()
       if (!text) this.fail('Describe the card first.')
       const parts = text.split(/\s+and\s+|;\s*/i).map((p) => p.trim()).filter(Boolean)
+      const named = this.cards
+        .filter((c) => c.projectId === projectId && new RegExp(`\\b${c.code}\\b`, 'i').test(text))
+        .map((c) => ({ id: c.id, code: c.code }))
       const drafts: CardDrafts = {
-        card: draftCard(text),
-        split: parts.length > 1 ? parts.map(draftCard) : [],
+        card: { ...draftCard(text), dependsOn: named },
+        split:
+          parts.length > 1
+            ? parts.map((p, i) => ({ ...draftCard(p), dependsOn: i === 0 ? named : [], dependsOnSplit: i === 0 ? [] : [i - 1] }))
+            : [],
         splitReason: parts.length > 1 ? 'Each part can be built and tested on its own.' : null,
       }
       return new Promise((resolve) => setTimeout(() => resolve(drafts), this.draftDelay))
@@ -892,6 +899,8 @@ function draftCard(request: string): DraftCard {
     details: '',
     acceptance: ['Works in Play mode', 'No new console errors'],
     tags: [],
+    dependsOn: [],
+    dependsOnSplit: [],
   }
 }
 
