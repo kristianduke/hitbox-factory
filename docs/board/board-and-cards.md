@@ -48,7 +48,7 @@ Once a card has runs, the editor also shows the agent conversation (first, when 
 
 ## Card badges
 
-A queued card shows why it waits: `after <checkpoint>` or `waits on <codes>`. Running cards show "working" and Needs input cards show "needs you". A paperclip counts attachments. A follow-ups button lists what the last run noticed and left alone, and can turn one into a card through [Generate](generate.md).
+A queued card shows why it waits: `after <checkpoint>` or `waits on <codes>`. Running cards show a spinner. Needs input cards show a question mark and "asked" when the agent asked questions, or an alert and "stopped" when the run failed or was stopped, the same split as the [Inbox](../tabs/inbox.md). A paperclip counts attachments. A follow-ups button lists what the last run noticed and left alone, and can turn one into a card through [Generate](generate.md).
 
 ## Where it lives
 

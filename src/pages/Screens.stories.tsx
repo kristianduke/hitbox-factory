@@ -63,6 +63,20 @@ export const Board: Story = {
   },
 }
 
+/** A Needs input card shows whether the agent asked or the run stopped, as the Inbox does. */
+export const BoardNeedsInputMarks: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const col = await page().findByRole('region', { name: 'Needs input' })
+    const asking = (await within(col).findByText('Save system')).closest('article') ?? col
+    await expect(within(asking).getByText('asked')).toBeInTheDocument()
+    await expect(within(asking).queryByText('stopped')).toBeNull()
+    const stopped = within(col).getByText('Story intro').closest('article') ?? col
+    await expect(within(stopped).getByText('stopped')).toBeInTheDocument()
+    await expect(within(stopped).queryByText('asked')).toBeNull()
+  },
+}
+
 /** Once Jump is done, Dash no longer shows it waits on it; Walk (done) never counted. */
 export const BoardDependencyDone: Story = {
   args: {
