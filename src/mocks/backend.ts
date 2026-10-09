@@ -80,7 +80,7 @@ export class MockBackend {
   private resolutions = new Map<string, () => void>()
   /** Folders that are git repositories; any path containing "nogit" isn't, until initialised. */
   initialised = new Set<string>()
-  /** How long the Card Maker, Profile Maker and Ask take to answer, in ms. */
+  /** How long Generate, Profile Maker and Ask take to answer, in ms. */
   draftDelay = 600
   /** When set, the Profile Maker fails with this. */
   profileDraftError: string | null = null
@@ -242,7 +242,7 @@ export class MockBackend {
       this.cards.push(card)
       return card
     },
-    // The Card Maker: "x and y" (or "x; y") is offered as a split, anything else is one card.
+    // Generate: "x and y" (or "x; y") is offered as a split, anything else is one card.
     draft_cards: ({ request }: Args) => {
       const text = String(request).trim()
       if (!text) this.fail('Describe the card first.')
@@ -686,7 +686,7 @@ export class MockBackend {
 }
 
 function draftCard(request: string): DraftCard {
-  // Wider work gets Opus, as the real Card Maker might pick.
+  // Wider work gets Opus, as the real Generate might pick.
   const model = /system|settings|save/i.test(request) ? 'opus' : 'sonnet'
   const title = request.charAt(0).toUpperCase() + request.slice(1).replace(/[.\s]+$/, '')
   return {

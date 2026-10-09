@@ -154,7 +154,7 @@ export function gateFor(
 /**
  * Every tag used across `cards`, once each, A to Z, for the tag field to offer.
  * Labels match in any case; the first card's spelling and tone win.
- * Mirrors "Tags in use" in the Card Maker prompt.
+ * Mirrors "Tags in use" in the Generate prompt.
  */
 export function tagsInUse(cards: { tags: CardTag[] }[]): Tag[] {
   const byLabel = new Map<string, Tag>()

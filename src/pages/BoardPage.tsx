@@ -45,7 +45,7 @@ import {
 } from '../domain'
 import { cx } from '../lib/cx'
 import { CardEditor } from './CardEditor'
-import { CardMakerDialog } from './CardMakerDialog'
+import { GenerateDialog } from './GenerateDialog'
 import { MainChangesDialog } from './MainChangesDialog'
 
 type Editing = { kind: 'edit'; id: string } | { kind: 'new' } | null
@@ -63,7 +63,7 @@ export function BoardPage() {
   const qc = useQueryClient()
   const toast = useToast()
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  // The Card Maker, open with this request to start from (null: closed).
+  // Generate, open with this request to start from (null: closed).
   const [making, setMaking] = useState<string | null>(null)
   // A card dropped from Review onto Done: Done means merged, so ask first.
   const [merging, setMerging] = useState<Card | null>(null)
@@ -306,7 +306,7 @@ export function BoardPage() {
         }
         cardMenu={cardMenu}
         onAddCard={() => setEditing({ kind: 'new' })}
-        addActions={[{ label: 'Card Maker', icon: Sparkles, onSelect: () => setMaking('') }]}
+        addActions={[{ label: 'Generate', icon: Sparkles, onSelect: () => setMaking('') }]}
         renderCard={(card) => {
           const cp = card.checkpointId ? checkpointById.get(card.checkpointId) : undefined
           const track = card.checkpointId ? tracks.get(card.checkpointId) : undefined
@@ -358,7 +358,7 @@ export function BoardPage() {
         isNew={editing?.kind === 'new'}
         defaultCheckpointId={trackFilter === 'all' ? null : trackFilter}
         onClose={() => setEditing(null)}
-        onCardMaker={(request) => {
+        onGenerate={(request) => {
           setEditing(null)
           setMaking(request)
         }}
@@ -367,7 +367,7 @@ export function BoardPage() {
 
       <MainChangesDialog projectId={projectId} card={blocked} onClose={() => setBlocked(null)} />
 
-      <CardMakerDialog
+      <GenerateDialog
         projectId={projectId}
         open={making !== null}
         checkpointId={trackFilter === 'all' ? null : trackFilter}

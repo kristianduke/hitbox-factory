@@ -42,8 +42,8 @@ interface CardDraft extends KanbanCardDraft {
 
 const STARTER_PROMPT = ''
 
-/** A new card's draft so far, written out as a Card Maker request. */
-function makerRequest(d: CardDraft) {
+/** A new card's draft so far, written out as a Generate request. */
+function generateRequest(d: CardDraft) {
   const parts = [d.title, d.description, d.details].map((s) => s.trim()).filter(Boolean)
   const criteria = d.acceptance.map((a) => a.text.trim()).filter(Boolean)
   if (criteria.length) parts.push(criteria.map((c) => `- ${c}`).join('\n'))
@@ -57,7 +57,7 @@ export function CardEditor({
   isNew,
   defaultCheckpointId,
   onClose,
-  onCardMaker,
+  onGenerate,
   onApproveBlocked,
 }: {
   projectId: string
@@ -66,8 +66,8 @@ export function CardEditor({
   isNew: boolean
   defaultCheckpointId: string | null
   onClose: () => void
-  /** Hand a new card over to the Card Maker, with what's been typed so far as the request. */
-  onCardMaker?: (request: string) => void
+  /** Hand a new card over to Generate, with what's been typed so far as the request. */
+  onGenerate?: (request: string) => void
   /** Approving was blocked by uncommitted changes in the project folder: open the resolver. */
   onApproveBlocked?: (card: Card) => void
 }) {
@@ -345,9 +345,9 @@ export function CardEditor({
             </>
           ) : (
             isNew &&
-            onCardMaker && (
-              <Button variant="ghost" icon={Sparkles} onClick={() => onCardMaker(makerRequest(ctx.draft))}>
-                Card Maker
+            onGenerate && (
+              <Button variant="ghost" icon={Sparkles} onClick={() => onGenerate(generateRequest(ctx.draft))}>
+                Generate
               </Button>
             )
           )

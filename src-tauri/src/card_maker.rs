@@ -109,7 +109,7 @@ fn write(
     let text = prompt::draft_prompt(&project, &cards, checkpoint.as_ref(), request);
     let result = ask(app, &project, Some(&prompt::draft_schema()), &prompt::card_maker_rules(), &text, request_id)?;
     parse_drafts(&result["structured_output"])
-        .ok_or_else(|| AppError::Other(format!("The Card Maker didn't write a card: {}.", failure(&result))))
+        .ok_or_else(|| AppError::Other(format!("Generate didn't write a card: {}.", failure(&result))))
 }
 
 /// One read-only `claude -p` in the project's repository. With a `schema`

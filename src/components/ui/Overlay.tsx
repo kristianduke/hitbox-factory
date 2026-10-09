@@ -138,24 +138,28 @@ export function Overlay({
           widths[size],
         )}
       >
-        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-line px-6 py-4">
-          <div className="min-w-0 flex-1">
-            {eyebrow && (
-              <p className="mb-1 font-mono text-[11px] tracking-wider text-fg-faint">{eyebrow}</p>
-            )}
+        {/* The eyebrow and description sit outside the title row, so the close
+            button lines up with the title whatever surrounds it. */}
+        <header className="flex shrink-0 flex-col border-b border-line px-6 py-4">
+          {eyebrow && (
+            <p className="mb-1 font-mono text-[11px] tracking-wider text-fg-faint">{eyebrow}</p>
+          )}
+          <div className="flex items-center justify-between gap-4">
             {typeof title === 'string' || typeof title === 'number' ? (
-              <h2 id={titleId} className="heading text-lg leading-tight text-fg">
+              <h2 id={titleId} className="heading min-w-0 flex-1 text-lg leading-tight text-fg">
                 {title}
               </h2>
             ) : (
-              <div id={titleId}>{title}</div>
+              <div id={titleId} className="min-w-0 flex-1">
+                {title}
+              </div>
             )}
-            {description && <p className="mt-1 text-xs text-fg-faint">{description}</p>}
+            <div className="-my-1 -mr-2 flex shrink-0 items-center gap-2">
+              {actions}
+              <IconButton label="Close" icon={X} variant="bare" size="sm" onClick={onClose} />
+            </div>
           </div>
-          <div className="-mr-2 flex shrink-0 items-center gap-2">
-            {actions}
-            <IconButton label="Close" icon={X} variant="bare" size="sm" onClick={onClose} />
-          </div>
+          {description && <p className="mt-1 text-xs text-fg-faint">{description}</p>}
         </header>
 
         {(children || aside) && (
