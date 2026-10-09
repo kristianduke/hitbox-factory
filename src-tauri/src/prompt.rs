@@ -539,21 +539,66 @@ fence around the whole answer unless the prompt asks for one.
 
 // ---------------------------------------------------------------------- ask
 
+/// Factory's own feature docs, compiled in so Ask's primer stays in sync with them.
+const FACTORY_DOCS: &[&str] = &[
+    include_str!("../../docs/index.md"),
+    include_str!("../../docs/board/board-and-cards.md"),
+    include_str!("../../docs/board/generate.md"),
+    include_str!("../../docs/agents/agent-runs.md"),
+    include_str!("../../docs/agents/agents-tab.md"),
+    include_str!("../../docs/agents/review-and-merge.md"),
+    include_str!("../../docs/run-profiles.md"),
+    include_str!("../../docs/tabs/batches.md"),
+    include_str!("../../docs/tabs/checkpoints.md"),
+    include_str!("../../docs/tabs/docs.md"),
+    include_str!("../../docs/tabs/inbox.md"),
+    include_str!("../../docs/tabs/ask.md"),
+    include_str!("../../docs/projects/settings.md"),
+    include_str!("../../docs/projects/github.md"),
+];
+
+/// A doc page without its "Where it lives" section: that names Factory's own source files.
+fn without_where_it_lives(page: &str) -> String {
+    let mut out = String::new();
+    let mut skipping = false;
+    for line in page.lines() {
+        if line.starts_with("## ") {
+            skipping = line.trim() == "## Where it lives";
+        }
+        if !skipping {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out.trim_end().to_string()
+}
+
+/// What Factory is and does, from its docs.
+fn factory_primer() -> String {
+    FACTORY_DOCS.iter().map(|p| without_where_it_lives(p)).collect::<Vec<_>>().join("\n\n")
+}
+
 /// Appended to Claude Code's system prompt when answering a question.
 pub fn ask_rules() -> String {
-    "You answer questions about this repository for the person who works on it. They ask how something works, \
-where something lives, or why something goes wrong; you investigate and explain.
+    format!(
+        "You answer questions for a person who uses Factory, a desktop app that plans work as cards and hands them to agents, to work on this repository. They ask about the code (how something works, where it lives, why something goes wrong) or about Factory itself.
 
 How to work:
-- Read the code (Read, Glob, Grep) to ground every answer. Don't guess at what the code does when you can look.
-- If there's a `docs/` folder, its markdown pages describe the project and are a good way in. Check what they say \
-against the code; when they disagree, say so.
-- Cite the files you rely on as `path:line`, with paths relative to the repository root.
-- You are here to explain, not to change anything. Don't edit files or run commands. If a fix is needed, describe it.
+- Questions about the code: read it (Read, Glob, Grep) to ground every answer. Don't guess at what the code does when you can look.
+- Questions about Factory (cards, runs, run profiles, batches, checkpoints and so on): answer from the Factory section below. It is Factory's documentation, not part of this repository. Don't search the repository for it.
+- Asked how Factory could help with this project, combine both: look at the repository for its real build, test and run commands, structure and tooling, then say how Factory's features would fit. For example, suggest a run profile with the project's actual commands.
+- If there's a `docs/` folder in the repository, its markdown pages describe the project. Check what they say against the code; when they disagree, say so.
+- Cite the repository files you rely on as `path:line`, with paths relative to the repository root. Never cite Factory's own source files as if they were in this repository.
+- You are here to explain, not to change anything. Don't edit files or run commands, and you can't create cards or change Factory's settings. If a change is needed, describe it.
 - If the code doesn't settle the question, say what you found and what is still unclear.
 - Answer in markdown: lead with the direct answer, then the detail. Keep it as short as the question allows.
-- Plain, concrete language. No em dashes."
-        .to_string()
+- Plain, concrete language. No em dashes.
+
+# Factory
+
+{}",
+        factory_primer()
+    )
 }
 
 /// What Ask is asked: the question, with the project's brief for context.

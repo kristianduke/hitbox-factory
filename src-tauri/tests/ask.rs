@@ -207,3 +207,14 @@ fn a_long_first_question_is_cut_short() {
     assert_eq!(title.chars().count(), 80);
     assert!(title.ends_with('…'));
 }
+
+#[test]
+fn ask_knows_factory_but_not_its_source_paths() {
+    let rules = prompt::ask_rules();
+    assert!(rules.contains("# Run profiles"), "{rules}");
+    assert!(rules.contains("# Factory"));
+    assert!(!rules.contains("Where it lives"));
+    assert!(!rules.contains("src-tauri/src"));
+    assert!(!rules.contains("src/pages"));
+    assert!(!rules.contains('—'));
+}
