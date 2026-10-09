@@ -100,10 +100,17 @@ export const BoardCardSize: Story = {
     await expect(within(await card('Dash ability')).getByTitle('Has a description')).toBeInTheDocument()
     await expect(page().queryByText(line)).toBeNull()
     await expect(within(await card('Main menu')).queryByTitle('Has a description')).toBeNull()
+    // Priority sits by the code and only when it isn't normal; the model is Detailed only.
+    await expect(within(await card('Dash ability')).getByTitle('Priority: High')).toBeInTheDocument()
+    await expect(within(await card('Walk and run')).queryByTitle(/^Priority/)).toBeNull()
+    await expect(within(await card('Dash ability')).queryByText('Opus')).toBeNull()
 
     await userEvent.click(page().getByRole('radio', { name: 'Detailed' }))
     await expect(await page().findByText(line)).toBeInTheDocument()
     await expect(within(await card('Dash ability')).queryByTitle('Has a description')).toBeNull()
+    await expect(within(await card('Dash ability')).getByText('Opus')).toBeInTheDocument()
+    await expect(within(await card('Dash ability')).getByTitle('Priority: High')).toBeInTheDocument()
+    await expect(within(await card('Walk and run')).queryByTitle(/^Priority/)).toBeNull()
     await expect(localStorage.getItem(CARD_DENSITY_KEY)).toBe('detailed')
 
     await userEvent.click(page().getByRole('radio', { name: 'Compact' }))

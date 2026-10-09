@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { AlignLeft, HelpCircle, LoaderCircle } from 'lucide-react'
+import { AlignLeft, ArrowUp, HelpCircle, LoaderCircle } from 'lucide-react'
 import { expect, within } from 'storybook/test'
 import { KanbanCard } from './KanbanCard'
 
@@ -81,4 +81,24 @@ export const CornerWithoutCode: Story = {
     ),
   },
   play: async ({ canvasElement }) => expectTitleClear(canvasElement, longTitle),
+}
+
+const high = (
+  <span className="flex items-center gap-0.5 tracking-normal text-warn" title="Priority: High">
+    <ArrowUp size={10} strokeWidth={2} aria-hidden="true" />
+    High
+  </span>
+)
+
+/** Beside the code, on the same line, with the corner still top right. */
+export const WithCodeAside: Story = {
+  args: { title: longTitle, codeAside: high, corner: working },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    const code = c.getByText('HB-104').getBoundingClientRect()
+    const aside = c.getByTitle('Priority: High').getBoundingClientRect()
+    await expect(aside.left).toBeGreaterThanOrEqual(code.right)
+    await expect(Math.abs(aside.top - code.top)).toBeLessThan(code.height)
+    await expectTitleClear(canvasElement, longTitle)
+  },
 }
