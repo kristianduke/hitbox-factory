@@ -5,6 +5,8 @@ import { envFromText, envToText, linesFromText, useDeleteRunProfile, useRunProfi
 import type { RunProfile, RunProfileInput } from '../bindings'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
+import { ContextMenu, menuPoint } from '../components/ui/ContextMenu'
+import type { ContextMenuPoint } from '../components/ui/ContextMenu'
 import { Dialog } from '../components/ui/Dialog'
 import { IconButton } from '../components/ui/IconButton'
 import { Spinner } from '../components/ui/Loading'
@@ -29,7 +31,11 @@ export function RunProfilesCard({ projectId }: { projectId: string }) {
   // The Profile Maker's draft, open in the editor until saved or dropped.
   const [drafted, setDrafted] = useState<RunProfileInput | null>(null)
   const [deleting, setDeleting] = useState<RunProfile | null>(null)
+  // The profile whose right click menu is open, and where.
+  const [menu, setMenu] = useState<{ id: string; at: ContextMenuPoint } | null>(null)
   const list = profiles.data ?? []
+  // Gone while its menu was open: the menu goes too.
+  const menuProfile = menu ? list.find((p) => p.id === menu.id) : undefined
 
   return (
     <Card
@@ -53,7 +59,14 @@ export function RunProfilesCard({ projectId }: { projectId: string }) {
       ) : (
         <ul className="flex flex-col" aria-label="Run profiles">
           {list.map((p) => (
-            <li key={p.id} className="flex items-start gap-3 border-b border-line py-3 first:pt-0 last:border-b-0 last:pb-0">
+            <li
+              key={p.id}
+              className="flex items-start gap-3 border-b border-line py-3 first:pt-0 last:border-b-0 last:pb-0"
+              onContextMenu={(e) => {
+                e.preventDefault()
+                setMenu({ id: p.id, at: menuPoint(e) })
+              }}
+            >
               <div className="min-w-0 flex-1">
                 <p className="text-sm text-fg">{p.name}</p>
                 <p className="mt-0.5 truncate font-mono text-xs text-fg-secondary">{p.command}</p>
@@ -80,6 +93,21 @@ export function RunProfilesCard({ projectId }: { projectId: string }) {
           ))}
         </ul>
       )}
+
+      <ContextMenu
+        at={menuProfile ? menu!.at : null}
+        onClose={() => setMenu(null)}
+        aria-label="Profile actions"
+        items={
+          menuProfile
+            ? [
+                { label: 'Edit', icon: Pencil, onSelect: () => setEditing(menuProfile) },
+                'separator',
+                { label: 'Delete', icon: Trash2, destructive: true, onSelect: () => setDeleting(menuProfile) },
+              ]
+            : []
+        }
+      />
 
       {editing !== null && (
         <RunProfileEditor

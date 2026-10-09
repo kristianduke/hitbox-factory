@@ -1,19 +1,30 @@
 import { useState } from 'react'
-import { FolderGit2, Pause, Plus } from 'lucide-react'
+import { FolderGit2, Maximize2, Pause, Plus, Settings, Trash2 } from 'lucide-react'
 import { useNavigate } from 'react-router'
-import { useProjects, useProjectSummaries } from '../api/queries'
+import { errorMessage } from '../api/client'
+import { useDeleteProject, useProjects, useProjectSummaries } from '../api/queries'
 import { useRouterLink } from '../app/routerLink'
 import type { Project, StatusCounts } from '../bindings'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
+import { ContextMenu, menuPoint } from '../components/ui/ContextMenu'
+import type { ContextMenuPoint } from '../components/ui/ContextMenu'
+import { Dialog } from '../components/ui/Dialog'
 import { Skeleton } from '../components/ui/Loading'
+import { useToast } from '../components/ui/Toast'
 import { NewProjectDialog } from './NewProjectDialog'
 import { Page, PageHeader } from './Page'
 
 export function ProjectsPage() {
   const projects = useProjects()
   const summaries = useProjectSummaries()
+  const remove = useDeleteProject()
+  const toast = useToast()
   const [creating, setCreating] = useState(false)
+  // The tile whose right click menu is open, and where.
+  const [menu, setMenu] = useState<{ project: Project; at: ContextMenuPoint } | null>(null)
+  // A project picked for Delete from its menu, waiting on the confirm.
+  const [deleting, setDeleting] = useState<Project | null>(null)
   const navigate = useNavigate()
 
   const countsFor = (id: string) => summaries.data?.find((s) => s.projectId === id)?.counts
@@ -45,6 +56,7 @@ export function ProjectsPage() {
               project={p}
               counts={countsFor(p.id)}
               style={{ animationDelay: `${i * 30}ms` }}
+              onMenu={(at) => setMenu({ project: p, at })}
             />
           ))}
         </div>
@@ -58,6 +70,53 @@ export function ProjectsPage() {
           navigate(`/projects/${p.id}`)
         }}
       />
+
+      <ContextMenu
+        at={menu?.at ?? null}
+        onClose={() => setMenu(null)}
+        aria-label="Project actions"
+        items={
+          menu
+            ? [
+                { label: 'Open', icon: Maximize2, onSelect: () => navigate(`/projects/${menu.project.id}`) },
+                { label: 'Settings', icon: Settings, onSelect: () => navigate(`/projects/${menu.project.id}/settings`) },
+                'separator',
+                { label: 'Delete', icon: Trash2, destructive: true, onSelect: () => setDeleting(menu.project) },
+              ]
+            : []
+        }
+      />
+
+      {/* The same confirm as Delete project in the project's settings. */}
+      <Dialog
+        open={deleting !== null}
+        onClose={() => setDeleting(null)}
+        title={`Delete ${deleting?.name ?? 'project'}?`}
+        description="This can't be undone. The repository is untouched."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleting(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              icon={Trash2}
+              loading={remove.isPending}
+              onClick={() => {
+                if (!deleting) return
+                const project = deleting
+                remove.mutate(project.id, {
+                  onSuccess: () => toast.show(`${project.name} deleted.`),
+                  onError: (e) => toast.error(errorMessage(e)),
+                  onSettled: () => setDeleting(null),
+                })
+              }}
+            >
+              Delete project
+            </Button>
+          </>
+        }
+      />
     </Page>
   )
 }
@@ -66,10 +125,13 @@ function ProjectTile({
   project,
   counts,
   style,
+  onMenu,
 }: {
   project: Project
   counts?: StatusCounts
   style?: React.CSSProperties
+  /** Right click (or the menu key): open the tile's menu here. */
+  onMenu: (at: ContextMenuPoint) => void
 }) {
   const total = counts ? Object.values(counts).reduce((a, b) => a + b, 0) : 0
   const attention = (counts?.needsInput ?? 0) + (counts?.review ?? 0)
@@ -78,6 +140,10 @@ function ProjectTile({
     <a
       {...useRouterLink(`/projects/${project.id}`)}
       style={style}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        onMenu(menuPoint(e))
+      }}
       className="fade-in group relative flex flex-col border border-line bg-canvas/60 p-5 transition-colors duration-200 hover:border-line-strong hover:bg-raised/60"
     >
       {/* The house tile sweep: a sliver at rest, the full width on hover. */}

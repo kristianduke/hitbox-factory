@@ -198,12 +198,23 @@ export class MockBackend {
       return p
     },
     delete_project: ({ id }: Args) => {
+      // Its cards, checkpoints and runs go with it, as the database cascades.
       this.projects = this.projects.filter((p) => p.id !== id)
       this.cards = this.cards.filter((c) => c.projectId !== id)
+      this.checkpoints = this.checkpoints.filter((c) => c.projectId !== id)
+      this.runs = this.runs.filter((r) => r.projectId !== id)
       return null
     },
     list_checkpoints: ({ projectId }: Args) =>
       this.checkpoints.filter((c) => c.projectId === projectId).sort((a, b) => a.sortOrder - b.sortOrder),
+    delete_checkpoint: ({ id }: Args) => {
+      const gone = this.checkpoints.find((c) => c.id === id) ?? this.fail('That checkpoint no longer exists.', 'not_found')
+      // The chain closes over the gap; its cards fall back to no checkpoint.
+      for (const c of this.checkpoints) if (c.afterCheckpointId === id) c.afterCheckpointId = gone.afterCheckpointId
+      for (const c of this.cards) if (c.checkpointId === id) c.checkpointId = null
+      this.checkpoints = this.checkpoints.filter((c) => c.id !== id)
+      return null
+    },
     list_cards: ({ projectId }: Args) => this.cards.filter((c) => c.projectId === projectId),
     create_card: ({ projectId, input }: Args) => {
       const i = input as Partial<Card> & { title: string; prompt?: string }
