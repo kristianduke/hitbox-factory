@@ -397,7 +397,7 @@ export function KanbanBoard<T extends { id: string }>({
       onDragEnd={onDragEnd}
       onDragCancel={reset}
     >
-      <div className={cx('flex min-h-0 items-stretch gap-3 overflow-x-auto pb-2', className)}>
+      <div className={cx('flex min-h-0 items-start gap-3 overflow-x-auto pb-2', className)}>
         {board.map((column) => (
           <Column
             key={column.id}
@@ -474,7 +474,7 @@ function Column<T extends { id: string }>({
       aria-disabled={blocked || undefined}
       data-drop-zone={zone || undefined}
       className={cx(
-        'relative flex w-72 shrink-0 flex-col border transition-[opacity,background-color,border-color] duration-200',
+        'relative flex max-h-full w-72 shrink-0 flex-col border transition-[opacity,background-color,border-color] duration-200',
         // A zone drop: the whole column is the target, like a file drop zone.
         zone ? 'border-dashed border-accent bg-accent-fill' : 'border-line bg-raised/60',
         blocked && 'opacity-40',
@@ -507,7 +507,7 @@ function Column<T extends { id: string }>({
         <div
           ref={setNodeRef}
           className={cx(
-            'flex min-h-24 flex-1 flex-col gap-2 overflow-y-auto p-2 transition-colors',
+            'flex min-h-24 flex-col gap-2 overflow-y-auto p-2 transition-colors',
             isOver && count === 0 && !zone && 'bg-fill',
           )}
         >
@@ -524,7 +524,7 @@ function Column<T extends { id: string }>({
             </SortableItem>
           ))}
           {count === 0 && (
-            <p className="flex flex-1 items-center justify-center border border-dashed border-line py-6 text-xs text-fg-dim">
+            <p className="flex items-center justify-center border border-dashed border-line py-6 text-xs text-fg-dim">
               {emptyLabel}
             </p>
           )}
