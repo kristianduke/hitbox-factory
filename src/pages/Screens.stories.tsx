@@ -158,9 +158,8 @@ export const CardInBacklog: Story = {
   },
 }
 
-/** The datalist the Tags field offers, as its option values. */
-const tagsOffered = (input: HTMLElement) =>
-  [...(document.getElementById(input.getAttribute('list') ?? '')?.querySelectorAll('option') ?? [])].map((o) => o.value)
+/** The tags the open suggestion list offers, in order; empty while it's closed. */
+const tagsOffered = () => page().queryAllByRole('option').map((o) => o.textContent)
 
 /** Tags: the project's tags are offered once each, minus the card's own; any casing adds the existing spelling. */
 export const CardSuggestsTags: Story = {
@@ -174,13 +173,13 @@ export const CardSuggestsTags: Story = {
     const dialog = await page().findByRole('dialog', { name: /Main menu/ })
     const tags = within(dialog).getByLabelText('Tags')
     // Player and Input are on other cards in two casings; UI is on this one.
-    await waitFor(() => expect(tagsOffered(tags)).toEqual(['Input', 'Player']))
+    await userEvent.click(tags)
+    await waitFor(() => expect(tagsOffered()).toEqual(['Input', 'Player']))
     await userEvent.type(tags, 'PLAYER{Enter}')
     await expect(within(dialog).getByRole('button', { name: 'Remove Player' })).toBeInTheDocument()
-    await expect(tagsOffered(tags)).toEqual(['Input'])
-    // Picking from the list arrives as one whole-value change, like a paste.
     await userEvent.click(tags)
-    await userEvent.paste('Input')
+    await expect(tagsOffered()).toEqual(['Input'])
+    await userEvent.click(page().getByRole('option', { name: 'Input' }))
     await expect(within(dialog).getByRole('button', { name: 'Remove Input' })).toBeInTheDocument()
     await expect(tags).toHaveValue('')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
@@ -196,8 +195,10 @@ export const NewCardSuggestsTags: Story = {
     await userEvent.click(within(backlog).getByRole('button', { name: 'Add' }))
     const editor = await page().findByRole('dialog', { name: 'New card' })
     const tags = within(editor).getByLabelText('Tags')
-    await waitFor(() => expect(tagsOffered(tags)).toEqual(['Input', 'Player', 'UI']))
-    await userEvent.type(tags, 'ui{Enter}Audio{Enter}')
+    await userEvent.click(tags)
+    await waitFor(() => expect(tagsOffered()).toEqual(['Input', 'Player', 'UI']))
+    await userEvent.type(tags, 'ui{ArrowDown}{Enter}')
+    await userEvent.type(tags, 'Audio{Enter}')
     await expect(within(editor).getByRole('button', { name: 'Remove UI' })).toBeInTheDocument()
     await expect(within(editor).getByRole('button', { name: 'Remove Audio' })).toBeInTheDocument()
   },
