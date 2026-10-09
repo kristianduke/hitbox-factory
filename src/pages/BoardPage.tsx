@@ -529,28 +529,38 @@ export function BoardPage() {
 
 /** What the card is waiting on, at a glance: an agent, you, or nothing. */
 function StatusMark({ status, starting }: { status: CardStatus; starting: boolean }) {
-  if (starting)
-    return (
-      <Badge tone="accent" icon={Working} className="normal-case tracking-normal">
-        starting
-      </Badge>
-    )
+  if (starting) return <Mark tone="accent" icon={Working} text="starting" />
   switch (status) {
     case 'running':
-      return (
-        <Badge tone="accent" icon={Working} className="normal-case tracking-normal">
-          working
-        </Badge>
-      )
+      return <Mark tone="accent" icon={Working} text="working" />
     case 'needs_input':
-      return (
-        <Badge tone="warn" icon={HelpCircle} className="normal-case tracking-normal">
-          needs you
-        </Badge>
-      )
+      return <Mark tone="warn" icon={HelpCircle} text="needs you" />
     default:
       return null
   }
+}
+
+/** Icon and word in the tone's text colour, no chip behind them. */
+function Mark({
+  tone,
+  icon: Icon,
+  text,
+}: {
+  tone: 'accent' | 'warn'
+  icon: React.ComponentType<{ size?: number }>
+  text: string
+}) {
+  return (
+    <span
+      className={cx(
+        'inline-flex items-center gap-1 text-[10px] font-medium',
+        tone === 'accent' ? 'text-accent' : 'text-warn',
+      )}
+    >
+      <Icon size={11} />
+      {text}
+    </span>
+  )
 }
 
 function Working({ size }: { size?: number }) {
