@@ -329,33 +329,62 @@ export const Checkpoints: Story = {
   },
 }
 
-/** Ask, idle: nothing to ask until there's a question. */
+/** Ask, idle: an empty thread and nothing to send until there's a question. */
 export const Ask: Story = {
   args: { path: '/projects/fighter/ask' },
   play: async () => {
     await expect(await page().findByRole('link', { name: 'Ask', current: 'page' })).toBeInTheDocument()
-    await expect(page().getByRole('button', { name: 'Ask' })).toBeDisabled()
+    await expect(page().getByText(/An agent reads the repository to answer/)).toBeInTheDocument()
+    await expect(page().queryByRole('list', { name: 'Conversation' })).toBeNull()
+    await expect(page().getByRole('button', { name: 'Send' })).toBeDisabled()
   },
 }
 
+/** Types into the composer; Enter sends. */
 async function askQuestion(question = 'How does the runner pick a worktree?') {
-  await userEvent.type(await page().findByLabelText('Question'), question)
-  await userEvent.click(page().getByRole('button', { name: 'Ask' }))
+  await userEvent.type(await page().findByLabelText('Question'), `${question}{Enter}`)
 }
 
-/** Ask, answered: the answer comes back as markdown, citing files. */
+const thread = () => within(page().getByRole('list', { name: 'Conversation' }))
+
+/** Ask, answered: the question and its markdown answer, citing files, in the thread. */
 export const AskAnswered: Story = {
   args: { path: '/projects/fighter/ask' },
   play: async () => {
     await askQuestion()
     const answer = await page().findByRole('region', { name: 'Answer' })
-    await expect(within(answer).getByText('How does the runner pick a worktree?', { selector: 'em' })).toBeInTheDocument()
+    await expect(thread().getByText('How does the runner pick a worktree?', { selector: 'p' })).toBeInTheDocument()
     await expect(within(answer).getByText('Assets/Scripts/Runner.cs:42', { exact: false })).toBeInTheDocument()
-    await expect(page().getByRole('button', { name: 'Ask' })).toBeEnabled()
+    await expect((page().getByLabelText('Question') as HTMLTextAreaElement).value).toBe('')
+    await expect(page().getByRole('button', { name: 'Send' })).toBeDisabled()
   },
 }
 
-/** Ask, working: the agent is reading; Cancel is on offer. */
+/** Ask, two in a row: both turns stay in the thread, oldest first. */
+export const AskTwice: Story = {
+  args: { path: '/projects/fighter/ask' },
+  play: async () => {
+    await askQuestion('First question?')
+    await waitFor(() => expect(page().getAllByRole('region', { name: 'Answer' })).toHaveLength(1))
+    await askQuestion('Second question?')
+    await waitFor(() => expect(page().getAllByRole('region', { name: 'Answer' })).toHaveLength(2))
+    const asked = thread().getAllByText(/question\?$/, { selector: 'p' })
+    await expect(asked.map((p) => p.textContent)).toEqual(['First question?', 'Second question?'])
+  },
+}
+
+/** Shift+Enter adds a new line instead of sending. */
+export const AskNewLine: Story = {
+  args: { path: '/projects/fighter/ask' },
+  play: async () => {
+    const box = (await page().findByLabelText('Question')) as HTMLTextAreaElement
+    await userEvent.type(box, 'One{Shift>}{Enter}{/Shift}Two')
+    await expect(box.value).toBe('One\nTwo')
+    await expect(page().queryByRole('list', { name: 'Conversation' })).toBeNull()
+  },
+}
+
+/** Ask, working: the question is in the thread, the agent is reading; Stop is on offer. */
 export const AskLoading: Story = {
   args: {
     path: '/projects/fighter/ask',
@@ -367,12 +396,12 @@ export const AskLoading: Story = {
   play: async () => {
     await askQuestion()
     await expect(await page().findByText('Reading the repository.')).toBeInTheDocument()
-    await expect(page().getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
-    await expect(page().getByLabelText('Question')).toBeDisabled()
+    await expect(thread().getByText('How does the runner pick a worktree?')).toBeInTheDocument()
+    await expect(page().getByRole('button', { name: 'Stop' })).toBeInTheDocument()
   },
 }
 
-/** Ask, cancelled while working: the agent is stopped and the page says so. */
+/** Ask, cancelled while working: the agent is stopped and the turn says so. */
 export const AskCancelled: Story = {
   args: {
     path: '/projects/fighter/ask',
@@ -386,15 +415,15 @@ export const AskCancelled: Story = {
   },
   play: async () => {
     await askQuestion()
-    await userEvent.click(await page().findByRole('button', { name: 'Cancel' }))
-    await expect(await page().findByText('Cancelled.')).toBeInTheDocument()
+    await userEvent.click(await page().findByRole('button', { name: 'Stop' }))
+    await expect(await thread().findByText('Cancelled.')).toBeInTheDocument()
     await waitFor(() => expect(backend!.cancelledQuestions).toHaveLength(1))
     await expect(page().queryByText('Reading the repository.')).toBeNull()
-    await expect(page().getByRole('button', { name: 'Ask' })).toBeEnabled()
+    await expect(page().getByRole('button', { name: 'Send' })).toBeInTheDocument()
   },
 }
 
-/** Ask, failing: the error shows inline and the question can go again. */
+/** Ask, failing: the error shows on its turn and the question can go again. */
 export const AskFails: Story = {
   args: {
     path: '/projects/fighter/ask',
@@ -405,9 +434,10 @@ export const AskFails: Story = {
   },
   play: async () => {
     await askQuestion()
-    await expect(await page().findByText("Claude didn't answer: an error during execution.")).toBeInTheDocument()
-    await expect(page().getByRole('button', { name: 'Ask' })).toBeEnabled()
+    await expect(await thread().findByText("Claude didn't answer: an error during execution.")).toBeInTheDocument()
     await expect(page().queryByRole('region', { name: 'Answer' })).toBeNull()
+    await userEvent.type(page().getByLabelText('Question'), 'Try again')
+    await expect(page().getByRole('button', { name: 'Send' })).toBeEnabled()
   },
 }
 
