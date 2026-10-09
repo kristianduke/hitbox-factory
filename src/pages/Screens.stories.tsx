@@ -42,6 +42,10 @@ export const Board: Story = {
     const running = await page().findByRole('region', { name: 'Running' })
     await expect(within(running).getByText('Pause menu')).toBeInTheDocument()
     await expect(within(running).getByText('working')).toBeInTheDocument()
+    // Review cards carry no chip; the column hint says it.
+    const review = page().getByRole('region', { name: 'Review' })
+    await expect(within(review).getByText('Hello file')).toBeInTheDocument()
+    await expect(within(review).queryByText('test it')).toBeNull()
     // Dash waits on Movement, which isn't complete.
     const queued = page().getByRole('region', { name: 'Queued' })
     await expect(within(queued).getByText('after Movement')).toBeInTheDocument()

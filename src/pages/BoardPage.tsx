@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Archive, CheckCheck, HelpCircle, ListPlus, LoaderCircle, Lock, Paperclip, ScanEye, Sparkles, X } from 'lucide-react'
+import { Archive, CheckCheck, HelpCircle, ListPlus, LoaderCircle, Lock, Paperclip, Sparkles, X } from 'lucide-react'
 import { useParams, useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { useCards, useCheckpoints, useMoveCard, useMoveCards, useProject } from '../api/queries'
@@ -199,6 +199,7 @@ export function BoardPage() {
               code={card.code}
               title={card.title}
               description={card.prompt.split('\n').find((l) => l.trim()) ?? undefined}
+              corner={<StatusMark status={card.status} />}
               tags={[{ label: kind.label, tone: kind.tone }, ...card.tags.map((t) => ({ label: t.label, tone: t.tone ?? undefined }))]}
               footer={
                 <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-faint">
@@ -219,7 +220,6 @@ export function BoardPage() {
                       {card.attachments.length}
                     </span>
                   )}
-                  <StatusMark status={card.status} />
                   {!gate.open && (
                     <Badge tone="warn" icon={Lock} className="normal-case tracking-normal">
                       after {gate.waitingOn.name}
@@ -312,12 +312,6 @@ function StatusMark({ status }: { status: CardStatus }) {
       return (
         <Badge tone="warn" icon={HelpCircle} className="normal-case tracking-normal">
           needs you
-        </Badge>
-      )
-    case 'review':
-      return (
-        <Badge tone="neutral" icon={ScanEye} className="normal-case tracking-normal">
-          test it
         </Badge>
       )
     default:
