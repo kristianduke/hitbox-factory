@@ -15,18 +15,23 @@ export function BarDivider() {
  * canvas (chrome, not glass), full-bleed. The whole bar is a drag region;
  * interactive children opt out by being buttons.
  *
+ * `home` turns the mark and title into a link (props for an anchor, from
+ * `useRouterLink`); only the link itself stops dragging.
+ *
  * `trail` is the breadcrumb-ish subject after the mark; `nav` sits after it,
  * past a divider; `children` go on the right, before the theme toggle and
  * window controls.
  */
 export function AppBar({
   title = 'Factory',
+  home,
   trail = [],
   nav,
   children,
   previewWindowControls = false,
 }: {
   title?: string
+  home?: React.AnchorHTMLAttributes<HTMLAnchorElement>
   trail?: ReactNode[]
   /** Section links (`AppBarLink`s). */
   nav?: ReactNode
@@ -34,16 +39,33 @@ export function AppBar({
   /** Show the window buttons outside Tauri, for Storybook. */
   previewWindowControls?: boolean
 }) {
+  const mark = (
+    <>
+      <FactoryLogo className="h-6 w-6 shrink-0 text-fg" />
+      {/* Inside the link the title must not be a drag target, or it would swallow the click. */}
+      <span data-tauri-drag-region={home ? undefined : true} className="heading truncate text-sm leading-none text-fg">
+        {title}
+      </span>
+    </>
+  )
   return (
     <header
       data-tauri-drag-region
       className="sticky top-0 z-50 flex h-15 shrink-0 items-center gap-3 border-b border-line bg-canvas px-4"
     >
       <div data-tauri-drag-region className="flex min-w-0 items-center gap-2">
-        <FactoryLogo className="h-6 w-6 shrink-0 text-fg" />
-        <span data-tauri-drag-region className="heading truncate text-sm leading-none text-fg">
-          {title}
-        </span>
+        {home ? (
+          <a
+            {...home}
+            aria-label="All projects"
+            title="All projects"
+            className="flex min-w-0 items-center gap-2 text-fg transition-opacity hover:opacity-80"
+          >
+            {mark}
+          </a>
+        ) : (
+          mark
+        )}
         {trail.map((crumb, i) => (
           <Fragment key={i}>
             <span aria-hidden="true" className="text-fg-dim">

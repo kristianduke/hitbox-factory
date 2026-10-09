@@ -415,6 +415,55 @@ export const ProjectSettings: Story = { args: { path: '/projects/fighter/setting
 
 const sections = () => within(page().getByRole('navigation', { name: 'Sections' }))
 
+/** The app bar's project name, apart from the same text elsewhere on the page. */
+const bar = () => within(page().getByRole('navigation', { name: 'Sections' }).closest('header')!)
+
+/** The project name stays in the app bar across sections; the logo and Back to projects clear it. */
+export const CrumbFollowsProject: Story = {
+  args: { path: '/' },
+  play: async () => {
+    await userEvent.click(await page().findByRole('link', { name: /Fighter/ }))
+    await waitFor(() => expect(bar().getByText('Fighter')).toBeInTheDocument())
+
+    await userEvent.click(sections().getByRole('link', { name: 'Agents' }))
+    await expect(await page().findByRole('heading', { name: 'Agents' })).toBeInTheDocument()
+    await expect(bar().getByText('Fighter')).toBeInTheDocument()
+    await userEvent.click(sections().getByRole('link', { name: 'Usage' }))
+    await expect(await page().findByRole('heading', { name: 'Usage' })).toBeInTheDocument()
+    await expect(bar().getByText('Fighter')).toBeInTheDocument()
+    await userEvent.click(page().getByRole('link', { name: /^Inbox/ }))
+    await expect(await page().findByRole('region', { name: 'Needs an answer' })).toBeInTheDocument()
+    await expect(bar().getByText('Fighter')).toBeInTheDocument()
+    await userEvent.click(page().getByRole('button', { name: 'Settings' }))
+    await expect(await page().findByText(/claude\.exe/)).toBeInTheDocument()
+    await expect(bar().getByText('Fighter')).toBeInTheDocument()
+
+    // The logo is the way out: the list, and the project forgotten.
+    await userEvent.click(bar().getByRole('link', { name: 'All projects' }))
+    await expect(await page().findByRole('heading', { name: 'Projects' })).toBeInTheDocument()
+    await expect(bar().queryByText('Fighter')).toBeNull()
+    await userEvent.click(sections().getByRole('link', { name: 'Agents' }))
+    await expect(await page().findByRole('heading', { name: 'Agents' })).toBeInTheDocument()
+    await expect(bar().queryByText('Fighter')).toBeNull()
+    await userEvent.click(sections().getByRole('link', { name: 'Projects' }))
+    await expect(await page().findByRole('link', { name: /Fighter/ })).toBeInTheDocument()
+  },
+}
+
+/** Back to projects clears the app bar's project name too. */
+export const CrumbClearsOnBack: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    await waitFor(() => expect(bar().getByText('Fighter')).toBeInTheDocument())
+    await userEvent.click(page().getByRole('link', { name: 'Back to projects' }))
+    await expect(await page().findByRole('heading', { name: 'Projects' })).toBeInTheDocument()
+    await expect(bar().queryByText('Fighter')).toBeNull()
+    await userEvent.click(sections().getByRole('link', { name: 'Usage' }))
+    await expect(await page().findByRole('heading', { name: 'Usage' })).toBeInTheDocument()
+    await expect(bar().queryByText('Fighter')).toBeNull()
+  },
+}
+
 /** Projects returns to the project last open, tab and all; Back to the list forgets it. */
 export const ProjectsRemembersProject: Story = {
   args: { path: '/' },
