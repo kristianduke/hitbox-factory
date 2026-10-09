@@ -444,21 +444,25 @@ export function BoardPage() {
               code={card.code}
               title={card.title}
               description={detailed ? card.prompt.split('\n').find((l) => l.trim()) : undefined}
+              codeAside={
+                card.priority !== 'normal' && (
+                  <span className={cx('flex items-center gap-0.5 tracking-normal', priority.colour)} title={`Priority: ${priority.label}`}>
+                    <priority.icon size={10} strokeWidth={2} aria-hidden="true" />
+                    {priority.label}
+                  </span>
+                )
+              }
               corner={<StatusMark status={card.status} starting={starting.has(card.id)} />}
               tags={[{ label: kind.label, tone: kind.tone }, ...card.tags.map((t) => ({ label: t.label, tone: t.tone ?? undefined }))]}
               footer={
                 <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-faint">
-                  <span className={cx('flex items-center gap-0.5', priority.colour)} title={`Priority: ${priority.label}`}>
-                    <priority.icon size={11} strokeWidth={2} aria-hidden="true" />
-                    {priority.label}
-                  </span>
                   {cp && track && (
                     <span className="flex items-center gap-1" title={`Checkpoint: ${cp.name}`}>
                       <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full" style={{ background: trackColour(track.index) }} />
                       {cp.name}
                     </span>
                   )}
-                  <span className="font-mono">{modelLabel(card.model ?? project.data!.defaultModel)}</span>
+                  {detailed && <span className="font-mono">{modelLabel(card.model ?? project.data!.defaultModel)}</span>}
                   {!detailed && card.prompt.trim() && (
                     <span className="flex items-center" title="Has a description">
                       <AlignLeft size={11} strokeWidth={1.75} aria-label="Has a description" />

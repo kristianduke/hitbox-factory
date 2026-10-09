@@ -21,6 +21,7 @@ export function KanbanCard({
   tags = [],
   assignee,
   footer,
+  codeAside,
   corner,
   onClick,
   className,
@@ -33,6 +34,8 @@ export function KanbanCard({
   assignee?: { name: string; avatarUrl?: string | null }
   /** Extra content on the bottom row, left of the assignee. */
   footer?: ReactNode
+  /** Inline after `code`, same line, e.g. a priority marker. */
+  codeAside?: ReactNode
   /** Top right, level with `code`, e.g. a status badge. The title wraps around it. */
   corner?: ReactNode
   onClick?: () => void
@@ -49,8 +52,13 @@ export function KanbanCard({
       )}
     >
       {corner && <div className="float-right ml-2 empty:hidden">{corner}</div>}
-      {code && <p className="font-mono text-[10px] tracking-wider text-fg-faint">{code}</p>}
-      <p className={cx('text-sm text-fg', code && 'mt-0.5')}>{title}</p>
+      {(code || codeAside) && (
+        <p className="flex items-center gap-1.5 font-mono text-[10px] tracking-wider text-fg-faint">
+          {code && <span>{code}</span>}
+          {codeAside}
+        </p>
+      )}
+      <p className={cx('text-sm text-fg', (code || codeAside) ? 'mt-0.5' : null)}>{title}</p>
       {description && <p className="mt-1 line-clamp-2 text-xs text-fg-muted">{description}</p>}
 
       {hasFoot && (
