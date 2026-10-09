@@ -2,6 +2,8 @@
 
 The Ask tab answers questions about a project. An agent reads the repository and replies in markdown. It cannot change anything.
 
+Ask also knows Factory's features. Ask what run profiles are, or how one could build and test the open project, and it answers from Factory's docs and the project's own code.
+
 Type a question, for example "How does the runner pick a worktree?", and send it. It takes tens of seconds. You can cancel one with Stop.
 
 It is a chat. The agent remembers the conversation: each question resumes the same Claude Code session, so "what else does that file do?" works after "which file handles X?". A cancelled or failed question is skipped: the next one carries on from the last answer. One question at a time per project.
