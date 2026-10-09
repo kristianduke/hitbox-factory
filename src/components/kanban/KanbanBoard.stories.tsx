@@ -592,7 +592,8 @@ export const PointerOverBlockedColumn: Story = {
     const review = canvas.getByRole('region', { name: 'Review' })
     const r = review.getBoundingClientRect()
     const hand = pickUp(cardEl(backlog, 'Export to JSON'))
-    await hand.moveTo(r.left + r.width / 2, r.top + r.height / 2)
+    // Level with the foot of Backlog, so the waiting card has nowhere new to sit.
+    await hand.moveTo(r.left + r.width / 2, backlog.getBoundingClientRect().bottom - 4)
     await expect(review).toHaveAttribute('aria-disabled', 'true')
     await expect(within(backlog).getByText('Export to JSON')).toBeInTheDocument()
     await hand.drop()
@@ -952,4 +953,30 @@ function SelectBoard() {
       />
     </>
   )
+}
+
+const many: KanbanColumnData<Task> = {
+  id: 'many',
+  title: 'Many',
+  items: Array.from({ length: 14 }, (_, i) => ({ id: `HB-${200 + i}`, title: `Task number ${i + 1}` })),
+}
+
+/** Columns size to their cards and stop at the board height, where the list scrolls. */
+export const MixedHeights: Story = {
+  render: () => (
+    <KanbanBoard
+      columns={[{ id: 'empty', title: 'Empty', items: [] }, initial[1], many]}
+      onChange={() => {}}
+      onAddCard={() => {}}
+      renderCard={(t) => <KanbanCard code={t.id} title={t.title} />}
+      className="h-[32rem]"
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const height = (name: string) => canvas.getByRole('region', { name }).getBoundingClientRect().height
+    await expect(height('Empty')).toBeLessThan(height('In progress'))
+    await expect(height('In progress')).toBeLessThan(height('Many'))
+    await expect(within(canvas.getByRole('region', { name: 'Many' })).getByRole('button', { name: /Add/ })).toBeVisible()
+  },
 }
