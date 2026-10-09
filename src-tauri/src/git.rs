@@ -2,7 +2,7 @@
 //! milestone 2; for now this only inspects a repository for the project form.
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 
 use crate::error::{AppError, AppResult};
 use crate::models::RepoInfo;
@@ -29,9 +29,31 @@ fn run(dir: &Path, args: &[&str]) -> AppResult<String> {
         }
     })?;
     if !out.status.success() {
-        return Err(AppError::Invalid(String::from_utf8_lossy(&out.stderr).trim().to_string()));
+        return Err(failure(args, &out));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Why a git command failed, for people: what git said on stderr, else on
+/// stdout (where some failures, like "nothing to commit", go), else which
+/// command it was. Never blank.
+pub fn failure(args: &[&str], out: &Output) -> AppError {
+    let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
+    let message = [said(&out.stderr), said(&out.stdout)].into_iter().find(|s| !s.is_empty());
+    AppError::Invalid(message.unwrap_or_else(|| format!("“git {}” failed without saying why.", subcommand(args))))
+}
+
+/// The git subcommand in `args`, past any `-c name=value` settings.
+fn subcommand<'a>(args: &[&'a str]) -> &'a str {
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if *arg == "-c" {
+            rest.next();
+        } else if !arg.starts_with('-') {
+            return arg;
+        }
+    }
+    "command"
 }
 
 /// The repository containing `path`: its root, local branches, and whether
@@ -171,8 +193,24 @@ pub fn commit_leftovers(worktree: &Path, message: &str) -> AppResult<bool> {
         return Ok(false);
     }
     run(worktree, &["add", "-A"])?;
+    // Status can list files whose only change git normalises away on staging
+    // (line endings rewritten by a dev build, say), which leaves nothing to commit.
+    if !has_staged_changes(worktree)? {
+        return Ok(false);
+    }
     run(worktree, &["-c", "user.name=Hitbox Factory", "-c", "user.email=factory@localhost", "commit", "-m", message])?;
     Ok(true)
+}
+
+/// Whether the index differs from HEAD.
+fn has_staged_changes(dir: &Path) -> AppResult<bool> {
+    let args = ["diff", "--cached", "--quiet"];
+    let out = git(dir).args(args).output()?;
+    match out.status.code() {
+        Some(0) => Ok(false),
+        Some(1) => Ok(true),
+        _ => Err(failure(&args, &out)),
+    }
 }
 
 /// Commits on `branch` that `base` doesn't have.
@@ -204,9 +242,10 @@ pub fn merge_into_base(repo: &Path, base: &str, branch: &str, message: &str) -> 
     if commits_ahead(repo, base, branch)? == 0 {
         return Ok(MergeOutcome::NothingToMerge);
     }
+    let merge = ["merge", "--no-ff", "-m", message, branch];
     let merged = git(repo)
         .args(["-c", "user.name=Hitbox Factory", "-c", "user.email=factory@localhost"])
-        .args(["merge", "--no-ff", "-m", message, branch])
+        .args(merge)
         .output()?;
     if merged.status.success() {
         return Ok(MergeOutcome::Merged);
@@ -218,7 +257,7 @@ pub fn merge_into_base(repo: &Path, base: &str, branch: &str, message: &str) -> 
         .collect();
     let _ = run(repo, &["merge", "--abort"]);
     if conflicted.is_empty() {
-        return Err(AppError::Invalid(String::from_utf8_lossy(&merged.stderr).trim().to_string()));
+        return Err(failure(&merge, &merged));
     }
     Ok(MergeOutcome::Conflict(conflicted))
 }
