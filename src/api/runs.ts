@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { commands, events } from '../bindings'
@@ -139,6 +139,46 @@ export function useClearMain(projectId: string) {
     stash: useMutation({ mutationFn: () => unwrap(commands.stashMainChanges(projectId)), onSuccess }),
     discard: useMutation({ mutationFn: () => unwrap(commands.discardMainChanges(projectId)), onSuccess }),
   }
+}
+
+/**
+ * The AI resolution: an agent commits or stashes the project folder's changes
+ * (never discards them). Answers with what it did and what's left. Cancelled
+ * or failed part way, it may still have done some: the changes refetch.
+ */
+export function useResolveMain(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (requestId: string) => unwrap(commands.resolveMainChanges(projectId, requestId)),
+    onSuccess: (r) => qc.setQueryData(runKeys.mainChanges(projectId), r.left),
+    onError: () => qc.invalidateQueries({ queryKey: runKeys.mainChanges(projectId) }),
+  })
+}
+
+export function useCancelMainResolution() {
+  return useMutation({ mutationFn: (requestId: string) => unwrap(commands.cancelMainResolution(requestId)) })
+}
+
+/** The steps the AI resolution `requestId` has taken so far (`Bash: git add -u`), as they happen. */
+export function useMainResolutionSteps(requestId: string | null) {
+  const [heard, setHeard] = useState<{ id: string; steps: string[] } | null>(null)
+  useEffect(() => {
+    if (!requestId) return
+    let stop: (() => void) | undefined
+    let cancelled = false
+    events.mainResolutionStep
+      .listen(({ payload }) => {
+        if (payload.requestId !== requestId) return
+        setHeard((h) => ({ id: requestId, steps: [...(h?.id === requestId ? h.steps : []), payload.step] }))
+      })
+      .then((u) => (cancelled ? u() : (stop = u)))
+      .catch(() => {})
+    return () => {
+      cancelled = true
+      stop?.()
+    }
+  }, [requestId])
+  return heard && heard.id === requestId ? heard.steps : []
 }
 
 export function useStopRun() {

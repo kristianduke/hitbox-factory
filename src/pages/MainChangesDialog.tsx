@@ -1,13 +1,22 @@
 import { useState } from 'react'
-import { Archive, CheckCheck, GitCommitHorizontal, Undo2 } from 'lucide-react'
+import { Archive, CheckCheck, GitCommitHorizontal, LoaderCircle, Sparkles, Undo2, X } from 'lucide-react'
 import { errorMessage } from '../api/client'
 import { useProject } from '../api/queries'
-import { isMainDirty, useClearMain, useMainChanges, useRunActions } from '../api/runs'
-import type { Card, CardDiff } from '../bindings'
+import {
+  isMainDirty,
+  useCancelMainResolution,
+  useClearMain,
+  useMainChanges,
+  useMainResolutionSteps,
+  useResolveMain,
+  useRunActions,
+} from '../api/runs'
+import type { Card, CardDiff, MainResolution } from '../bindings'
 import { DiffView } from '../components/agent/DiffView'
 import { Button } from '../components/ui/Button'
 import { Dialog } from '../components/ui/Dialog'
 import { Skeleton } from '../components/ui/Loading'
+import { Markdown } from '../components/ui/Markdown'
 import { Overlay } from '../components/ui/Overlay'
 import { TextField } from '../components/ui/TextField'
 import { useToast } from '../components/ui/Toast'
@@ -18,7 +27,9 @@ type Action = 'commit' | 'stash' | 'discard'
  * Approving merges into the project folder, and it has uncommitted changes:
  * show them, let the user commit, stash or discard them, then finish the
  * approve that was blocked. Discarding asks first; nothing is thrown away
- * without a yes.
+ * without a yes. Or hand them to an agent (Resolve with AI), which commits or
+ * stashes them and says what it did; once the folder is clean, Approve &
+ * merge finishes the approve.
  */
 export function MainChangesDialog({
   projectId,
@@ -45,11 +56,36 @@ function Resolver({ projectId, card, onClose }: { projectId: string; card: Card;
   const [discarding, setDiscarding] = useState(false)
   // What was done last, so its button keeps spinning through the approve after it.
   const [last, setLast] = useState<Action | null>(null)
+  const resolve = useResolveMain(projectId)
+  const cancelAi = useCancelMainResolution()
+  const [aiId, setAiId] = useState<string | null>(null)
+  const [aiCancelled, setAiCancelled] = useState(false)
+  const steps = useMainResolutionSteps(aiId)
 
   const base = project.data?.baseBranch ?? 'main'
   const files = changes.data?.files ?? []
   const clean = changes.isSuccess && files.length === 0
-  const busy = clear.commit.isPending || clear.stash.isPending || clear.discard.isPending || approve.isPending
+  const busy =
+    clear.commit.isPending || clear.stash.isPending || clear.discard.isPending || approve.isPending || resolve.isPending
+
+  function resolveWithAi() {
+    if (busy) return
+    const id = crypto.randomUUID()
+    setAiId(id)
+    setAiCancelled(false)
+    resolve.mutate(id)
+  }
+
+  function cancelResolution() {
+    if (!aiId) return
+    setAiCancelled(true)
+    cancelAi.mutate(aiId)
+  }
+
+  function close() {
+    if (resolve.isPending && aiId) cancelAi.mutate(aiId)
+    onClose()
+  }
 
   /** The approve that was blocked. Still dirty: show what's left. */
   function retry() {
@@ -89,7 +125,7 @@ function Resolver({ projectId, card, onClose }: { projectId: string; card: Card;
     <>
       <Overlay
         open
-        onClose={onClose}
+        onClose={close}
         eyebrow={card.code}
         title="Uncommitted changes"
         description={`Merging needs a clean ${base}. Commit, stash or discard these first.`}
@@ -100,8 +136,16 @@ function Resolver({ projectId, card, onClose }: { projectId: string; card: Card;
               Approve & merge
             </Button>
           ) : (
-            // An AI action (resolve with an agent) goes first here, when there is one.
             <>
+              {resolve.isPending ? (
+                <Button variant="ghost" icon={X} loading={cancelAi.isPending} onClick={cancelResolution}>
+                  Cancel
+                </Button>
+              ) : (
+                <Button icon={Sparkles} disabled={busy || !changes.isSuccess} onClick={resolveWithAi}>
+                  Resolve with AI
+                </Button>
+              )}
               <Button
                 variant="danger"
                 icon={Undo2}
@@ -132,6 +176,15 @@ function Resolver({ projectId, card, onClose }: { projectId: string; card: Card;
           )
         }
       >
+        {!resolve.isIdle && (
+          <AiResolution
+            state={resolve.isPending ? 'running' : resolve.isSuccess ? 'done' : aiCancelled ? 'cancelled' : 'error'}
+            steps={steps}
+            result={resolve.data}
+            error={resolve.error}
+            left={changes.isSuccess ? files.length : null}
+          />
+        )}
         {changes.isError ? (
           <p className="text-xs text-danger">{errorMessage(changes.error)}</p>
         ) : changes.data ? (
@@ -190,5 +243,69 @@ function Resolver({ projectId, card, onClose }: { projectId: string; card: Card;
         }
       />
     </>
+  )
+}
+
+/**
+ * The AI resolution in the resolver: its steps while it runs; then what it
+ * did (its summary, the commits it made, whether it stashed) and whether the
+ * folder is clean now. `left`: files still uncommitted (null: not known yet).
+ */
+function AiResolution({
+  state,
+  steps,
+  result,
+  error,
+  left,
+}: {
+  state: 'running' | 'done' | 'cancelled' | 'error'
+  steps: string[]
+  result: MainResolution | undefined
+  error: unknown
+  left: number | null
+}) {
+  return (
+    <section aria-label="AI resolution" className="flex flex-col gap-2 border border-line bg-raised/40 px-3 py-2.5">
+      {state === 'running' && (
+        <>
+          <p role="status" className="flex items-center gap-2 text-sm text-fg-secondary">
+            <LoaderCircle size={14} strokeWidth={1.75} className="animate-spin text-fg-faint" aria-hidden="true" />
+            Committing or stashing the changes…
+          </p>
+          {steps.length > 0 && (
+            <ol aria-label="Steps" className="flex flex-col gap-0.5 font-mono text-[11px] text-fg-faint">
+              {steps.slice(-5).map((step, i) => (
+                <li key={i} className="truncate">
+                  {step}
+                </li>
+              ))}
+            </ol>
+          )}
+        </>
+      )}
+      {state === 'done' && result && (
+        <>
+          <Markdown>{result.summary}</Markdown>
+          {result.commits.length > 0 && (
+            <ul aria-label="Commits" className="flex flex-col gap-0.5 text-xs text-fg-secondary">
+              {result.commits.map((c) => (
+                <li key={c.sha} className="flex min-w-0 gap-2">
+                  <span className="font-mono text-fg-faint">{c.sha.slice(0, 7)}</span>
+                  <span className="truncate">{c.subject}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {result.stashed && <p className="text-xs text-fg-muted">Some changes are on the stash.</p>}
+        </>
+      )}
+      {state === 'cancelled' && <p className="text-sm text-fg-secondary">Cancelled. Anything it committed or stashed stays.</p>}
+      {state === 'error' && <p className="text-sm text-danger">{errorMessage(error)}</p>}
+      {state !== 'running' && left !== null && (
+        <p className={left === 0 ? 'text-xs text-accent' : 'text-xs text-warn'}>
+          {left === 0 ? 'Clean. Ready to merge.' : `Still uncommitted: ${left} file${left === 1 ? '' : 's'}.`}
+        </p>
+      )}
+    </section>
   )
 }
