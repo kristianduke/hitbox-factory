@@ -514,10 +514,9 @@ fn change_word(change: FileChange) -> &'static str {
 pub fn claude_step_rules(allow_edits: bool) -> String {
     let changes = if allow_edits {
         "You may edit files in this folder when the prompt asks for it. You can't run commands, but for reading git \
-history (`git log`, `git show`, `git diff`, `git status`)."
+history."
     } else {
-        "Don't change anything: you can read files and git history (`git log`, `git show`, `git diff`, `git status`), \
-and nothing else."
+        "Don't change anything: you can read files and git history, and nothing else."
     };
     format!(
         "You are one step of a run profile in Hitbox Factory: a queue of steps (commands, prompts like this one, and \
@@ -527,6 +526,10 @@ changelog entry.
 
 How to work:
 - Read the repository as the prompt needs (Read, Glob, Grep). {changes}
+- Git history: `git log`, `git show`, `git diff`, `git status`, `git describe` and `git rev-parse`, run with Bash \
+in this folder. Run one plain git command per call: no `cd`, `-C`, `&&`, `;`, pipes, `$(...)` or redirects. Anything \
+else is refused. Use git's own options instead (`-n`, `--grep`, `--format`, `<rev>..HEAD`), and take a hash from one \
+call's output into the next. If a call is refused, retry it as one plain git command.
 - Answer with the result itself and nothing else: no preamble, no sign-off, no notes on how you got it, and no code \
 fence around the whole answer unless the prompt asks for one.
 - If you can't do what the prompt asks, say why in one line.
