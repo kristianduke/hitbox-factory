@@ -20,7 +20,8 @@ export const statusTitle = (s: CardStatus) => STATUSES.find((x) => x.id === s)?.
 /**
  * Which moves a person may make by drag. Mirrors `manual_move_allowed` in
  * src-tauri/src/store.rs. The server enforces it; this keeps the board from
- * offering moves the server will refuse.
+ * offering moves the server will refuse. The board takes two more drops that
+ * aren't moves: Review to Done approves, and onto Running starts the card.
  */
 export function canMoveManually(from: CardStatus, to: CardStatus): boolean {
   if (from === to) return true
