@@ -104,6 +104,51 @@ export const CardInBacklog: Story = {
   },
 }
 
+/** The datalist the Tags field offers, as its option values. */
+const tagsOffered = (input: HTMLElement) =>
+  [...(document.getElementById(input.getAttribute('list') ?? '')?.querySelectorAll('option') ?? [])].map((o) => o.value)
+
+/** Tags: the project's tags are offered once each, minus the card's own; any casing adds the existing spelling. */
+export const CardSuggestsTags: Story = {
+  args: {
+    path: '/projects/fighter?card=c7',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Main menu/ })
+    const tags = within(dialog).getByLabelText('Tags')
+    // Player and Input are on other cards in two casings; UI is on this one.
+    await waitFor(() => expect(tagsOffered(tags)).toEqual(['Input', 'Player']))
+    await userEvent.type(tags, 'PLAYER{Enter}')
+    await expect(within(dialog).getByRole('button', { name: 'Remove Player' })).toBeInTheDocument()
+    await expect(tagsOffered(tags)).toEqual(['Input'])
+    // Picking from the list arrives as one whole-value change, like a paste.
+    await userEvent.click(tags)
+    await userEvent.paste('Input')
+    await expect(within(dialog).getByRole('button', { name: 'Remove Input' })).toBeInTheDocument()
+    await expect(tags).toHaveValue('')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(backend!.cards.find((c) => c.id === 'c7')!.tags.map((t) => t.label)).toEqual(['UI', 'Player', 'Input']))
+  },
+}
+
+/** A new card is offered the project's tags too, and still takes new ones. */
+export const NewCardSuggestsTags: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const backlog = await page().findByRole('region', { name: 'Backlog' })
+    await userEvent.click(within(backlog).getByRole('button', { name: 'Add' }))
+    const editor = await page().findByRole('dialog', { name: 'New card' })
+    const tags = within(editor).getByLabelText('Tags')
+    await waitFor(() => expect(tagsOffered(tags)).toEqual(['Input', 'Player', 'UI']))
+    await userEvent.type(tags, 'ui{Enter}Audio{Enter}')
+    await expect(within(editor).getByRole('button', { name: 'Remove UI' })).toBeInTheDocument()
+    await expect(within(editor).getByRole('button', { name: 'Remove Audio' })).toBeInTheDocument()
+  },
+}
+
 /** At the project's agent limit, Start now queues the card instead of starting a second agent. */
 export const CardStartAtLimit: Story = {
   args: {

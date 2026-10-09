@@ -1,8 +1,9 @@
 import { ChevronDown, ChevronUp, ChevronsUp, Minus } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import type { CardKind, CardPriority, CardStatus, Checkpoint, PermissionMode } from './bindings'
+import type { CardKind, CardPriority, CardStatus, Checkpoint, PermissionMode, Tag as CardTag } from './bindings'
 import type { BadgeTone } from './components/ui/Badge'
 import type { SelectOption } from './components/ui/Select'
+import type { Tag } from './components/ui/TagInput'
 
 /** Board columns, in order. Status is the column. */
 export const STATUSES: { id: CardStatus; title: string; accent?: string; hint: string }[] = [
@@ -147,4 +148,18 @@ export function gateFor(
     cur = prev
   }
   return { open: true }
+}
+
+/**
+ * Every tag used across `cards`, once each, A to Z, for the tag field to offer.
+ * Labels match in any case; the first card's spelling and tone win.
+ * Mirrors "Tags in use" in the Card Maker prompt.
+ */
+export function tagsInUse(cards: { tags: CardTag[] }[]): Tag[] {
+  const byLabel = new Map<string, Tag>()
+  for (const t of cards.flatMap((c) => c.tags)) {
+    const key = t.label.toLowerCase()
+    if (!byLabel.has(key)) byLabel.set(key, { label: t.label, tone: t.tone ?? undefined })
+  }
+  return [...byLabel.values()].sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }))
 }

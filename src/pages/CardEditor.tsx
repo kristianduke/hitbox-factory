@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { CheckCheck, Eye, FileDiff, Play, Sparkles, Square } from 'lucide-react'
 import { errorMessage } from '../api/client'
-import { useCheckpoints, useCreateCard, useDeleteCard, useProject, useUpdateCard } from '../api/queries'
+import { useCards, useCheckpoints, useCreateCard, useDeleteCard, useProject, useUpdateCard } from '../api/queries'
 import { useCardProfileSetups, useProfileRuns, useRunProfiles, useStartProfileRun } from '../api/profiles'
 import { isMainDirty, useCardDiff, useCardRuns, useCardThread, useRunActions, useStopRun } from '../api/runs'
 import type { Card, CardKind, CardPriority, ChecklistItem } from '../bindings'
@@ -21,7 +21,7 @@ import { SelectField } from '../components/ui/SelectField'
 import { TextAreaField } from '../components/ui/TextAreaField'
 import { TextField } from '../components/ui/TextField'
 import { useToast } from '../components/ui/Toast'
-import { EFFORTS, KINDS, MODELS, PRIORITIES, effortLabel, modelLabel, statusTitle, trackColour, tracksOf } from '../domain'
+import { EFFORTS, KINDS, MODELS, PRIORITIES, effortLabel, modelLabel, statusTitle, tagsInUse, trackColour, tracksOf } from '../domain'
 import { AttachmentsSection } from './AttachmentsSection'
 import { ProfileRunPanel } from './ProfileRunPanel'
 
@@ -73,6 +73,7 @@ export function CardEditor({
 }) {
   const project = useProject(projectId)
   const checkpoints = useCheckpoints(projectId)
+  const cards = useCards(projectId)
   const create = useCreateCard(projectId)
   const update = useUpdateCard()
   const remove = useDeleteCard(projectId)
@@ -93,6 +94,7 @@ export function CardEditor({
 
   const cps = checkpoints.data ?? []
   const tracks = tracksOf(cps)
+  const tagSuggestions = tagsInUse(cards.data ?? [])
   const defaults = project.data
 
   const draft: CardDraft | null = isNew
@@ -321,6 +323,7 @@ export function CardEditor({
         code={card?.code}
         columns={[]}
         fields={{ status: false, assignee: false }}
+        tagSuggestions={tagSuggestions}
         descriptionLabel="Prompt"
         descriptionPlaceholder="What should the agent build? Be specific about behaviour, scope, and where it lives in the codebase."
         onSave={save}
