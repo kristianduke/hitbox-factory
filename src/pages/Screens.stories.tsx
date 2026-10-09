@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { emit } from '@tauri-apps/api/event'
-import { expect, userEvent, waitFor, within } from 'storybook/test'
+import { expect, spyOn, userEvent, waitFor, within } from 'storybook/test'
 import type { TranscriptItem } from '../bindings'
 import completeJson from '../fixtures/transcripts/complete.json'
 import { AppStory } from '../mocks/AppStory'
@@ -621,6 +621,105 @@ export const BoardDropNoFlash: Story = {
     await new Promise((r) => setTimeout(r, 700))
     await expect(within(backlog).queryByText('Main menu')).toBeNull()
     await expect(flash.seen()).toBe(false)
+  },
+}
+
+/** Right click a card on the board; the menu lists only what that card can do. */
+async function cardMenu(title: string) {
+  const card = (await page().findByText(title)).closest('[role="button"]') as HTMLElement
+  await userEvent.pointer({ keys: '[MouseRight]', target: card })
+  const menu = await page().findByRole('menu', { name: 'Card actions' })
+  const items = within(menu)
+    .getAllByRole('menuitem')
+    .map((i) => i.textContent)
+  return { menu, items }
+}
+
+/** Backlog: Start and Move to Queued, no agent actions it can't take; moving lands it in Queued. */
+export const BoardMenuMove: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const { menu, items } = await cardMenu('Main menu')
+    await expect(items).toEqual(['Open', 'Start now', 'Move to Queued', 'Copy codeFGT-7', 'Delete'])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Move to Queued' }))
+    const queued = page().getByRole('region', { name: 'Queued' })
+    await waitFor(() => expect(within(queued).getByText('Main menu')).toBeInTheDocument())
+    await expect(within(page().getByRole('region', { name: 'Backlog' })).queryByText('Main menu')).toBeNull()
+  },
+}
+
+/** Start now from the menu hands the card to an agent. */
+export const BoardMenuStart: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const { menu } = await cardMenu('Main menu')
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Start now' }))
+    await expect(await page().findByText('FGT-7 handed to an agent.')).toBeInTheDocument()
+    const running = page().getByRole('region', { name: 'Running' })
+    await waitFor(() => expect(within(running).getByText('Main menu')).toBeInTheDocument())
+  },
+}
+
+/** Review: Approve & merge asks first, like a drop on Done. */
+export const BoardMenuApprove: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const { menu, items } = await cardMenu('Hello file')
+    await expect(items).toEqual(['Open', 'Approve & merge', 'Move to Backlog', 'Copy codeFGT-6', 'Delete'])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Approve & merge' }))
+    const dialog = await page().findByRole('dialog', { name: 'Merge FGT-6?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve & merge' }))
+    await expect(await page().findByText('FGT-6 approved and merged.')).toBeInTheDocument()
+    const done = page().getByRole('region', { name: 'Done' })
+    await waitFor(() => expect(within(done).getByText('Hello file')).toBeInTheDocument())
+  },
+}
+
+/** Running: Stop run (and nothing to move); the stopped card waits in Needs input. */
+export const BoardMenuStop: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const { menu, items } = await cardMenu('Pause menu')
+    await expect(items).toEqual(['Open', 'Stop run', 'Copy codeFGT-4', 'Delete'])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Stop run' }))
+    const needsInput = page().getByRole('region', { name: 'Needs input' })
+    await waitFor(() => expect(within(needsInput).getByText('Pause menu')).toBeInTheDocument())
+  },
+}
+
+/** Delete asks first; Cancel keeps the card, Delete removes it. */
+export const BoardMenuDelete: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    let { menu } = await cardMenu('Main menu')
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Delete' }))
+    let dialog = await page().findByRole('dialog', { name: 'Delete FGT-7?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+    await expect(page().getByText('Main menu')).toBeInTheDocument()
+
+    ;({ menu } = await cardMenu('Main menu'))
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Delete' }))
+    dialog = await page().findByRole('dialog', { name: 'Delete FGT-7?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await expect(await page().findByText('FGT-7 deleted.')).toBeInTheDocument()
+    await waitFor(() => expect(page().queryByText('Main menu')).toBeNull())
+  },
+}
+
+/** Copy code puts the card's code on the clipboard. */
+export const BoardMenuCopyCode: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    try {
+      const { menu } = await cardMenu('Hello file')
+      await userEvent.click(within(menu).getByRole('menuitem', { name: /^Copy code/ }))
+      await expect(await page().findByText('FGT-6 copied.')).toBeInTheDocument()
+      await expect(write).toHaveBeenCalledWith('FGT-6')
+    } finally {
+      write.mockRestore()
+    }
   },
 }
 

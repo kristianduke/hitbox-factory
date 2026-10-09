@@ -27,12 +27,14 @@ export function useRuns(projectId: string | null = null, limit = 100) {
   return useQuery({ queryKey: runKeys.list(projectId), queryFn: () => unwrap(commands.listRuns(projectId, limit)) })
 }
 
+/** A card's runs, newest first. Also for fetching outside a component (a menu action). */
+export const cardRunsQuery = (cardId: string) => ({
+  queryKey: runKeys.cardRuns(cardId),
+  queryFn: () => unwrap(commands.listCardRuns(cardId)),
+})
+
 export function useCardRuns(cardId: string | undefined) {
-  return useQuery({
-    queryKey: runKeys.cardRuns(cardId ?? ''),
-    queryFn: () => unwrap(commands.listCardRuns(cardId!)),
-    enabled: !!cardId,
-  })
+  return useQuery({ ...cardRunsQuery(cardId ?? ''), enabled: !!cardId })
 }
 
 /** A run's transcript: loaded once, then extended live by `useBackendEvents`. */

@@ -28,6 +28,8 @@ import {
 import { CSS } from '@dnd-kit/utilities'
 import { Plus } from 'lucide-react'
 import { cx } from '../../lib/cx'
+import { ContextMenu, menuPoint } from '../ui/ContextMenu'
+import type { ContextMenuEntry, ContextMenuPoint } from '../ui/ContextMenu'
 
 export interface KanbanColumnData<T extends { id: string }> {
   id: string
@@ -88,6 +90,11 @@ export interface KanbanBoardProps<T extends { id: string }> {
    * card's own column is always allowed.
    */
   canMove?: (item: T, fromColumnId: string, toColumnId: string) => boolean
+  /**
+   * A card's right click menu (also the menu key, Shift+F10): the items that
+   * fit that card now. Built when it opens, and again as the card changes.
+   */
+  cardMenu?: (item: T) => ContextMenuEntry[]
   /** Shown in an empty column. */
   emptyLabel?: ReactNode
   className?: string
@@ -119,6 +126,7 @@ export function KanbanBoard<T extends { id: string }>({
   onAddCard,
   addActions,
   canMove,
+  cardMenu,
   emptyLabel = 'Nothing here',
   className,
 }: KanbanBoardProps<T>) {
@@ -135,6 +143,8 @@ export function KanbanBoard<T extends { id: string }>({
   const blockedRef = useRef<Set<string>>(new Set())
   // The last drop, while the draft waits for `columns` to show it.
   const [landing, setLanding] = useState<KanbanMove | null>(null)
+  // The card whose right click menu is open, and where.
+  const [menu, setMenu] = useState<{ id: string; at: ContextMenuPoint } | null>(null)
 
   const board = draft ?? columns
 
@@ -217,6 +227,7 @@ export function KanbanBoard<T extends { id: string }>({
     const id = String(active.id)
     // Picked up again before the last drop landed: start from what's on screen.
     const start = draftRef.current ?? columns
+    setMenu(null)
     setLanding(null)
     setActiveId(id)
     startRef.current = start
@@ -309,6 +320,8 @@ export function KanbanBoard<T extends { id: string }>({
   }
 
   const activeItem = activeId ? findItem(board, activeId) : null
+  // Gone (deleted, filtered out) while its menu was open: the menu goes too.
+  const menuItem = menu ? findItem(board, menu.id) : null
 
   return (
     <DndContext
@@ -330,6 +343,7 @@ export function KanbanBoard<T extends { id: string }>({
             onToggleSelect={onToggleSelect}
             onAddCard={column.addable === false ? undefined : onAddCard}
             addActions={addActions}
+            onCardMenu={cardMenu ? (item, at) => setMenu({ id: item.id, at }) : undefined}
             emptyLabel={emptyLabel}
             blocked={activeItem !== null && !allowed(activeItem, column.id)}
           />
@@ -343,6 +357,15 @@ export function KanbanBoard<T extends { id: string }>({
           </div>
         )}
       </DragOverlay>
+
+      {cardMenu && (
+        <ContextMenu
+          at={menuItem ? menu!.at : null}
+          onClose={() => setMenu(null)}
+          items={menuItem ? cardMenu(menuItem) : []}
+          aria-label="Card actions"
+        />
+      )}
     </DndContext>
   )
 }
@@ -355,6 +378,7 @@ function Column<T extends { id: string }>({
   onToggleSelect,
   onAddCard,
   addActions = [],
+  onCardMenu,
   emptyLabel,
   blocked,
 }: {
@@ -365,6 +389,7 @@ function Column<T extends { id: string }>({
   onToggleSelect?: (item: T) => void
   onAddCard?: (columnId: string) => void
   addActions?: KanbanAddAction[]
+  onCardMenu?: (item: T, at: ContextMenuPoint) => void
   emptyLabel: ReactNode
   /** A drag is in progress and this column can't take the card. */
   blocked: boolean
@@ -418,6 +443,7 @@ function Column<T extends { id: string }>({
               onOpen={onOpenCard ? () => onOpenCard(item) : undefined}
               selected={selectedIds?.has(item.id) ?? false}
               onToggleSelect={onToggleSelect ? () => onToggleSelect(item) : undefined}
+              onMenu={onCardMenu ? (at) => onCardMenu(item, at) : undefined}
             >
               {renderCard(item)}
             </SortableItem>
@@ -479,12 +505,14 @@ function SortableItem({
   onOpen,
   selected,
   onToggleSelect,
+  onMenu,
   children,
 }: {
   id: UniqueIdentifier
   onOpen?: () => void
   selected: boolean
   onToggleSelect?: () => void
+  onMenu?: (at: ContextMenuPoint) => void
   children: ReactNode
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -524,6 +552,15 @@ function SortableItem({
         if ((e.ctrlKey || e.metaKey || e.shiftKey) && onToggleSelect) onToggleSelect()
         else onOpen?.()
       }}
+      // Right click: the pointer sensor only lifts on the primary button, so no drag starts.
+      onContextMenu={
+        onMenu
+          ? (e) => {
+              e.preventDefault()
+              onMenu(menuPoint(e))
+            }
+          : undefined
+      }
     >
       {children}
     </div>

@@ -1,15 +1,33 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Archive, CheckCheck, HelpCircle, ListPlus, LoaderCircle, Lock, Paperclip, Sparkles, X } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  Archive,
+  ArrowRight,
+  CheckCheck,
+  Copy,
+  HelpCircle,
+  ListPlus,
+  LoaderCircle,
+  Lock,
+  Maximize2,
+  Paperclip,
+  Play,
+  Sparkles,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { useParams, useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
-import { useCards, useCheckpoints, useMoveCard, useMoveCards, useProject } from '../api/queries'
-import { isMainDirty, useRunActions } from '../api/runs'
+import { useCards, useCheckpoints, useDeleteCard, useMoveCard, useMoveCards, useProject } from '../api/queries'
+import { cardRunsQuery, isMainDirty, useRunActions, useStopRun } from '../api/runs'
 import type { Card, CardStatus } from '../bindings'
 import { KanbanBoard } from '../components/kanban/KanbanBoard'
 import type { KanbanColumnData } from '../components/kanban/KanbanBoard'
 import { KanbanCard } from '../components/kanban/KanbanCard'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
+import type { ContextMenuEntry } from '../components/ui/ContextMenu'
 import { Dialog } from '../components/ui/Dialog'
 import { Skeleton } from '../components/ui/Loading'
 import { Select } from '../components/ui/Select'
@@ -39,7 +57,10 @@ export function BoardPage() {
   const checkpoints = useCheckpoints(projectId)
   const move = useMoveCard(projectId)
   const moveMany = useMoveCards(projectId)
-  const { approve } = useRunActions(projectId)
+  const remove = useDeleteCard(projectId)
+  const { start, approve } = useRunActions(projectId)
+  const stop = useStopRun()
+  const qc = useQueryClient()
   const toast = useToast()
   const [selected, setSelected] = useState<Set<string>>(new Set())
   // The Card Maker, open with this request to start from (null: closed).
@@ -48,6 +69,8 @@ export function BoardPage() {
   const [merging, setMerging] = useState<Card | null>(null)
   // A card whose approve was blocked by uncommitted changes in the project folder.
   const [blocked, setBlocked] = useState<Card | null>(null)
+  // A card picked for Delete from its menu, waiting on the confirm.
+  const [deleting, setDeleting] = useState<Card | null>(null)
 
   // Escape clears a selection (when no dialog is open to take the key first).
   useEffect(() => {
@@ -121,6 +144,76 @@ export function BoardPage() {
 
   const editingCard = editing?.kind === 'edit' ? all.find((c) => c.id === editing.id) ?? null : null
 
+  const moveFailed = (status: CardStatus) => (e: unknown) =>
+    toast.error(`Couldn’t move to ${statusTitle(status)}: ${errorMessage(e)}`)
+
+  /** A card's right click menu: only what its state lets you do now. */
+  function cardMenu(card: Card): ContextMenuEntry[] {
+    const targets = STATUSES.filter((s) => s.id !== card.status && canMoveManually(card.status, s.id))
+    return [
+      { label: 'Open', icon: Maximize2, onSelect: () => setEditing({ kind: 'edit', id: card.id }) },
+      ...agentActions(card),
+      'separator',
+      ...targets.map((s) => ({ label: `Move to ${s.title}`, icon: ArrowRight, onSelect: () => moveToEnd(card, s.id) })),
+      { label: 'Copy code', icon: Copy, hint: card.code, onSelect: () => copyCode(card) },
+      'separator',
+      { label: 'Delete', icon: Trash2, destructive: true, onSelect: () => setDeleting(card) },
+    ]
+  }
+
+  /** Start, approve or stop: the agent work the card's column allows. */
+  function agentActions(card: Card): ContextMenuEntry[] {
+    switch (card.status) {
+      case 'backlog':
+      case 'queued':
+        return [
+          {
+            label: 'Start now',
+            icon: Play,
+            onSelect: () =>
+              start.mutate(card.id, {
+                onSuccess: (r) =>
+                  r.kind === 'queued'
+                    ? toast.show(`${card.code} queued. Agent limit reached.`)
+                    : toast.success(`${card.code} handed to an agent.`),
+                onError: (e) => toast.error(`Couldn’t start: ${errorMessage(e)}`),
+              }),
+          },
+        ]
+      case 'review':
+        // The same confirm as a drop on Done.
+        return [{ label: 'Approve & merge', icon: CheckCheck, onSelect: () => setMerging(card) }]
+      case 'running':
+        return [{ label: 'Stop run', icon: Square, onSelect: () => stopRun(card) }]
+      default:
+        return []
+    }
+  }
+
+  /** The board only knows the card; its running run is looked up when asked. */
+  function stopRun(card: Card) {
+    const fail = (e: unknown) => toast.error(`Couldn’t stop: ${errorMessage(e)}`)
+    qc.fetchQuery({ ...cardRunsQuery(card.id), staleTime: 0 }).then((runs) => {
+      const run = runs.find((r) => r.status === 'running')
+      if (run) stop.mutate(run.id, { onError: fail })
+      else toast.show(`${card.code} isn’t running.`)
+    }, fail)
+  }
+
+  /** Move to another column, at its foot. */
+  function moveToEnd(card: Card, status: CardStatus) {
+    const index = all.filter((c) => c.status === status).length
+    const optimistic = all.map((c) => (c.id === card.id ? { ...c, status, position: index } : c))
+    move.mutate({ id: card.id, status, index, optimistic }, { onError: moveFailed(status) })
+  }
+
+  function copyCode(card: Card) {
+    navigator.clipboard.writeText(card.code).then(
+      () => toast.show(`${card.code} copied.`),
+      () => toast.error('Couldn’t copy to the clipboard.'),
+    )
+  }
+
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-3 px-6 pt-5 pb-3">
@@ -172,10 +265,7 @@ export function BoardPage() {
           const index = after ? fullColumn.findIndex((c) => c.id === after.id) + 1 : 0
           move.mutate(
             { id: m.itemId, status: m.toColumnId as CardStatus, index, optimistic },
-            {
-              onError: (e) =>
-                toast.error(`Couldn’t move to ${statusTitle(m.toColumnId as CardStatus)}: ${errorMessage(e)}`),
-            },
+            { onError: moveFailed(m.toColumnId as CardStatus) },
           )
         }}
         onOpenCard={(c) => setEditing({ kind: 'edit', id: c.id })}
@@ -188,6 +278,7 @@ export function BoardPage() {
             return next
           })
         }
+        cardMenu={cardMenu}
         onAddCard={() => setEditing({ kind: 'new' })}
         addActions={[{ label: 'Card Maker', icon: Sparkles, onSelect: () => setMaking('') }]}
         renderCard={(card) => {
@@ -301,6 +392,43 @@ export function BoardPage() {
               }}
             >
               Approve & merge
+            </Button>
+          </>
+        }
+      />
+
+      <Dialog
+        open={deleting !== null}
+        onClose={() => setDeleting(null)}
+        title={`Delete ${deleting?.code ?? 'card'}?`}
+        description="This cannot be undone."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleting(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              icon={Trash2}
+              loading={remove.isPending}
+              onClick={() => {
+                if (!deleting) return
+                const card = deleting
+                remove.mutate(card.id, {
+                  onSuccess: () => {
+                    toast.show(`${card.code} deleted.`)
+                    setSelected((s) => {
+                      const next = new Set(s)
+                      next.delete(card.id)
+                      return next
+                    })
+                  },
+                  onError: (e) => toast.error(`Couldn’t delete: ${errorMessage(e)}`),
+                  onSettled: () => setDeleting(null),
+                })
+              }}
+            >
+              Delete
             </Button>
           </>
         }

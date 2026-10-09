@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from './App'
 import { ErrorBoundary } from './app/ErrorBoundary'
 import { ToastProvider } from './components/ui/Toast'
+import { limitNativeContextMenu } from './lib/nativeMenu'
 import { ThemeProvider } from './theme/ThemeProvider'
 import './index.css'
 
@@ -18,6 +19,8 @@ const queryClient = new QueryClient({
     },
   },
 })
+
+limitNativeContextMenu()
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
