@@ -42,7 +42,12 @@ export const Board: Story = {
   play: async () => {
     const running = await page().findByRole('region', { name: 'Running' })
     await expect(within(running).getByText('Pause menu')).toBeInTheDocument()
-    await expect(within(running).getByText('working')).toBeInTheDocument()
+    const mark = within(running).getByText('working')
+    await expect(mark).toBeInTheDocument()
+    // The status mark is bare icon and word: no border, no fill.
+    const style = getComputedStyle(mark)
+    await expect(style.borderTopWidth).toBe('0px')
+    await expect(style.backgroundColor).toBe('rgba(0, 0, 0, 0)')
     // Review cards carry no chip; the column hint says it.
     const review = page().getByRole('region', { name: 'Review' })
     await expect(within(review).getByText('Hello file')).toBeInTheDocument()

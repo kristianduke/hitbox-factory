@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { HelpCircle, LoaderCircle } from 'lucide-react'
 import { expect, within } from 'storybook/test'
-import { Badge } from '../ui/Badge'
 import { KanbanCard } from './KanbanCard'
 
 const meta = {
@@ -20,10 +19,12 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+/** The board's status mark: icon and word in the tone colour, no chip. */
 const working = (
-  <Badge tone="accent" icon={(p) => <LoaderCircle {...p} className="animate-spin" />} className="normal-case tracking-normal">
+  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-accent">
+    <LoaderCircle size={11} className="animate-spin" />
     working
-  </Badge>
+  </span>
 )
 
 const longTitle = 'Hurtbox editor with drag handles, pixel snapping and undo for every box'
@@ -56,9 +57,10 @@ export const CornerWithoutCode: Story = {
     code: undefined,
     title: longTitle,
     corner: (
-      <Badge tone="warn" icon={HelpCircle} className="normal-case tracking-normal">
+      <span className="inline-flex items-center gap-1 text-[10px] font-medium text-warn">
+        <HelpCircle size={11} />
         needs you
-      </Badge>
+      </span>
     ),
   },
   play: async ({ canvasElement }) => expectTitleClear(canvasElement, longTitle),
