@@ -176,8 +176,8 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
   return (
     <Card aria-label={label}>
       <p className="text-xs text-fg-muted">{label}</p>
-      <p className="mt-1 text-2xl font-semibold text-fg">{value}</p>
-      {sub && <p className="mt-1 text-[11px] text-fg-faint">{sub}</p>}
+      <p className="mt-1 text-4xl font-semibold text-fg md:max-lg:text-3xl">{value}</p>
+      {sub && <p className="mt-2 text-[11px] text-fg-faint">{sub}</p>}
     </Card>
   )
 }
