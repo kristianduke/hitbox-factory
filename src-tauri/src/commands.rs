@@ -227,6 +227,21 @@ pub fn cancel_profile_draft(request_id: String) -> AppResult<()> {
     crate::profile_maker::cancel(&request_id)
 }
 
+/// Ask: answer a question about the project by reading its repository, in
+/// markdown. Read-only; nothing is saved. `request_id` is the UI's own, for
+/// `cancel_question`.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn ask_project(app: AppHandle, project_id: String, question: String, request_id: String) -> AppResult<String> {
+    crate::ask::ask(&app, &project_id, &question, &request_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn cancel_question(request_id: String) -> AppResult<()> {
+    crate::ask::cancel(&request_id)
+}
+
 // ------------------------------------------------------------- attachments
 
 /// Copy files into the card's attachment folder. Ours are copies on purpose:

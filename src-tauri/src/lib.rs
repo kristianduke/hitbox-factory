@@ -1,5 +1,6 @@
 mod commands;
 // Public for the integration tests in `tests/`.
+pub mod ask;
 pub mod card_maker;
 pub mod db;
 pub mod diff;
@@ -108,6 +109,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::card_profile_setups,
         commands::draft_run_profile,
         commands::cancel_profile_draft,
+        commands::ask_project,
+        commands::cancel_question,
     ])
     .events(collect_events![
         models::RunEvent,

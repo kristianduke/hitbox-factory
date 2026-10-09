@@ -437,6 +437,36 @@ fn change_word(change: FileChange) -> &'static str {
     }
 }
 
+// ---------------------------------------------------------------------- ask
+
+/// Appended to Claude Code's system prompt when answering a question.
+pub fn ask_rules() -> String {
+    "You answer questions about this repository for the person who works on it. They ask how something works, \
+where something lives, or why something goes wrong; you investigate and explain.
+
+How to work:
+- Read the code (Read, Glob, Grep) to ground every answer. Don't guess at what the code does when you can look.
+- Cite the files you rely on as `path:line`, with paths relative to the repository root.
+- You are here to explain, not to change anything. Don't edit files or run commands. If a fix is needed, describe it.
+- If the code doesn't settle the question, say what you found and what is still unclear.
+- Answer in markdown: lead with the direct answer, then the detail. Keep it as short as the question allows.
+- Plain, concrete language. No em dashes."
+        .to_string()
+}
+
+/// What Ask is asked: the question, with the project's brief for context.
+pub fn ask_prompt(project: &Project, question: &str) -> String {
+    let mut p = String::new();
+    if !project.brief.trim().is_empty() {
+        p.push_str("# Project\n\n");
+        p.push_str(project.brief.trim());
+        p.push_str("\n\n");
+    }
+    p.push_str("# Question\n\n");
+    p.push_str(question.trim());
+    p
+}
+
 fn status_word(status: crate::models::CardStatus) -> &'static str {
     use crate::models::CardStatus::*;
     match status {
