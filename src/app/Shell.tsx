@@ -29,7 +29,7 @@ export function Shell() {
   const navigate = useNavigate()
 
   return (
-    <div className="flex h-dvh flex-col bg-canvas text-fg">
+    <div className="flex h-dvh flex-col bg-ground text-fg">
       <AppBar
         home={homeLink}
         trail={open ? [<ProjectCrumb key="p" id={open.id} />] : []}

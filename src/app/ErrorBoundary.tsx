@@ -43,7 +43,7 @@ export function CrashScreen({
   onHome?: () => void
 }) {
   return (
-    <div className="flex h-dvh flex-col bg-canvas text-fg">
+    <div className="flex h-dvh flex-col bg-ground text-fg">
       <AppBar />
       <main className="relative min-h-0 flex-1">
         <GridBackground />
