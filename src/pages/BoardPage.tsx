@@ -161,7 +161,7 @@ export function BoardPage() {
           for (const col of cols) col.items.forEach((c, i) => placed.set(c.id, { status: col.id as CardStatus, position: i }))
           const optimistic = all.map((c) => (placed.has(c.id) ? { ...c, ...placed.get(c.id)! } : c))
           // The filtered view's index → an index in the full column.
-          const target = cols.find((c) => c.id === m.toColumnId)!.items
+          const target = cols.find((c) => c.id === m.toColumnId)?.items ?? []
           const after = target[m.toIndex - 1]
           const fullColumn = all
             .filter((c) => c.status === m.toColumnId && c.id !== m.itemId)

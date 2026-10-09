@@ -602,6 +602,102 @@ function LateBoard({ onMove, refuse = false }: { onMove: (move: KanbanMove) => v
   )
 }
 
+/**
+ * Another card changes column while one is held (a run finishing, say): the
+ * board shows it, and the drop keeps it there rather than putting back the
+ * arrangement from when the drag began.
+ */
+export const OtherCardMovesMidDrag: Story = {
+  render: (args) => <LiveBoard {...args} />,
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    cardEl(canvasElement, 'Undo / redo stack').focus()
+    await userEvent.keyboard(' ')
+    await userEvent.keyboard('{ArrowRight}')
+    live.move('HB-104', 'review')
+
+    const review = canvas.getByRole('region', { name: 'Review' })
+    await waitFor(() => expect(within(review).getByText('Hurtbox editor')).toBeInTheDocument())
+    await userEvent.keyboard(' ')
+
+    await expect(args.onMove).toHaveBeenCalledWith(
+      expect.objectContaining({ itemId: 'HB-106', fromColumnId: 'review', toColumnId: 'done' }),
+    )
+    await expect(within(canvas.getByRole('region', { name: 'Done' })).getByText('Undo / redo stack')).toBeInTheDocument()
+    await new Promise((r) => setTimeout(r, 300))
+    await expect(within(review).getByText('Hurtbox editor')).toBeInTheDocument()
+    await expect(within(canvas.getByRole('region', { name: 'In progress' })).queryByText('Hurtbox editor')).toBeNull()
+  },
+}
+
+/** The held card itself moves under the drag: the drag cancels and the card shows where it is now. */
+export const HeldCardMovesMidDrag: Story = {
+  render: (args) => <LiveBoard {...args} />,
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    const card = cardEl(canvasElement, 'Undo / redo stack')
+    card.focus()
+    await userEvent.keyboard(' ')
+    await userEvent.keyboard('{ArrowRight}')
+    live.move('HB-106', 'doing')
+
+    const doing = canvas.getByRole('region', { name: 'In progress' })
+    await waitFor(() => expect(within(doing).getByText('Undo / redo stack')).toBeInTheDocument())
+    await expect(within(canvas.getByRole('region', { name: 'Done' })).queryByText('Undo / redo stack')).toBeNull()
+    // No drag left to drop.
+    await userEvent.keyboard(' ')
+    await expect(args.onMove).not.toHaveBeenCalled()
+  },
+}
+
+/** The held card is deleted under the drag: the drag cancels and nothing is reported. */
+export const HeldCardRemovedMidDrag: Story = {
+  render: (args) => <LiveBoard {...args} />,
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    cardEl(canvasElement, 'Undo / redo stack').focus()
+    await userEvent.keyboard(' ')
+    await userEvent.keyboard('{ArrowRight}')
+    live.remove('HB-106')
+
+    await waitFor(() => expect(canvas.queryByText('Undo / redo stack')).toBeNull())
+    await userEvent.keyboard(' ')
+    await expect(args.onMove).not.toHaveBeenCalled()
+    await expect(canvas.getByText('Hurtbox editor')).toBeInTheDocument()
+  },
+}
+
+/** Changes the board from outside, as a refetch would. Set by the mounted `LiveBoard`. */
+const live = {
+  move: (_id: string, _to: string) => {},
+  remove: (_id: string) => {},
+}
+
+/** Applies drops at once, and takes changes from `live` mid-drag. */
+function LiveBoard({ onMove }: { onMove: (move: KanbanMove) => void }) {
+  const [columns, setColumns] = useState(initial)
+  live.move = (id, to) =>
+    setColumns((cols) => {
+      const item = cols.flatMap((c) => c.items).find((i) => i.id === id)!
+      return cols.map((c) => {
+        const items = c.items.filter((i) => i.id !== id)
+        return { ...c, items: c.id === to ? [...items, item] : items }
+      })
+    })
+  live.remove = (id) => setColumns((cols) => cols.map((c) => ({ ...c, items: c.items.filter((i) => i.id !== id) })))
+  return (
+    <KanbanBoard
+      columns={columns}
+      onChange={(cols, move) => {
+        setColumns(cols)
+        onMove(move)
+      }}
+      renderCard={(t) => <KanbanCard code={t.id} title={t.title} />}
+      className="h-[32rem]"
+    />
+  )
+}
+
 /** Ctrl/⌘-click (or Ctrl/⌘+Space) selects instead of opening; plain click still opens. */
 export const MultiSelect: Story = {
   render: () => <SelectBoard />,
