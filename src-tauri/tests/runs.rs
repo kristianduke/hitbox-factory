@@ -26,6 +26,7 @@ fn setup(db: &Connection) -> (Project, Card) {
             acceptance: Some(vec![ChecklistItem { id: "a".into(), text: "Dash covers 3 units".into(), done: false }]),
             tags: None,
             checkpoint_id: None,
+            depends_on: None,
             model: None,
             effort: None,
             budget_usd: None,
@@ -131,7 +132,8 @@ fn initial_prompt_has_everything_the_agent_needs() {
         description: "Walking and running.".into(),
         cards: vec![("FGT-0".into(), "Walk".into(), Some("Added CharacterController movement.\n\nMore detail.".into()))],
     }];
-    let p = prompt::initial_prompt(&project, &card, Some(&cp), &prior, Some("C:/data/attachments/x"));
+    let deps = vec![("FGT-2".to_string(), "Stamina bar".to_string(), Some("Added a stamina meter.".to_string()))];
+    let p = prompt::initial_prompt(&project, &card, Some(&cp), &prior, &deps, Some("C:/data/attachments/x"));
 
     for needle in [
         "A 2D fighter in Unity 6.",
@@ -142,6 +144,8 @@ fn initial_prompt_has_everything_the_agent_needs() {
         "- Dash covers 3 units",
         "## Already built",
         "- FGT-0 Walk: Added CharacterController movement.",
+        "This card depends on these cards",
+        "- FGT-2 Stamina bar: Added a stamina meter.",
     ] {
         assert!(p.contains(needle), "missing {needle:?} in:\n{p}");
     }

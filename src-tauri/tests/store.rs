@@ -28,6 +28,7 @@ fn card(db: &Connection, p: &Project, title: &str) -> Card {
             acceptance: None,
             tags: None,
             checkpoint_id: None,
+            depends_on: None,
             model: None,
             effort: None,
             budget_usd: None,
@@ -82,6 +83,91 @@ fn priority_defaults_to_normal_and_updates() {
     // Other edits leave it alone.
     let a = update_card(&db, &a.id, CardPatch { title: Some("Renamed".into()), ..Default::default() }).unwrap();
     assert_eq!(a.priority, CardPriority::Urgent);
+}
+
+#[test]
+fn dependencies_are_added_removed_and_kept() {
+    let db = open_in_memory().unwrap();
+    let p = project(&db);
+    let a = card(&db, &p, "A");
+    let b = card(&db, &p, "B");
+    let c = card(&db, &p, "C");
+
+    // Repeats collapse; the list comes back in card order.
+    let deps = vec![c.id.clone(), a.id.clone(), a.id.clone()];
+    let b = update_card(&db, &b.id, CardPatch { depends_on: Some(deps), ..Default::default() }).unwrap();
+    assert_eq!(b.depends_on, vec![a.id.clone(), c.id.clone()]);
+    let listed = list_cards(&db, &p.id).unwrap();
+    assert_eq!(listed.iter().find(|x| x.id == b.id).unwrap().depends_on, b.depends_on);
+    assert!(listed.iter().find(|x| x.id == a.id).unwrap().depends_on.is_empty());
+
+    // Other edits leave them alone; a new list replaces the old.
+    let b = update_card(&db, &b.id, CardPatch { title: Some("Renamed".into()), ..Default::default() }).unwrap();
+    assert_eq!(b.depends_on.len(), 2);
+    let b = update_card(&db, &b.id, CardPatch { depends_on: Some(vec![c.id.clone()]), ..Default::default() }).unwrap();
+    assert_eq!(b.depends_on, vec![c.id.clone()]);
+
+    // Deleting a card drops it from what others wait on.
+    delete_card(&db, &c.id).unwrap();
+    assert!(get_card(&db, &b.id).unwrap().depends_on.is_empty());
+
+    // Set on create, too.
+    let d = create_card(
+        &db,
+        &p.id,
+        NewCard {
+            title: "D".into(),
+            kind: None,
+            priority: None,
+            prompt: None,
+            details: None,
+            acceptance: None,
+            tags: None,
+            checkpoint_id: None,
+            depends_on: Some(vec![a.id.clone()]),
+            model: None,
+            effort: None,
+            budget_usd: None,
+            status: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(d.depends_on, vec![a.id.clone()]);
+}
+
+#[test]
+fn dependencies_refuse_self_other_projects_and_loops() {
+    let db = open_in_memory().unwrap();
+    let p = project(&db);
+    let a = card(&db, &p, "A");
+    let b = card(&db, &p, "B");
+    let c = card(&db, &p, "C");
+    let deps = |ids: &[&str]| CardPatch { depends_on: Some(ids.iter().map(|s| s.to_string()).collect()), ..Default::default() };
+
+    assert!(matches!(update_card(&db, &a.id, deps(&[&a.id])), Err(AppError::Invalid(_))));
+
+    let other = create_project(
+        &db,
+        NewProject { name: "Other".into(), key: "OT".into(), repo_path: "C:/other".into(), base_branch: "main".into() },
+        false,
+    )
+    .unwrap();
+    let elsewhere = card(&db, &other, "Elsewhere");
+    assert!(matches!(update_card(&db, &a.id, deps(&[&elsewhere.id])), Err(AppError::Invalid(_))));
+
+    // C waits on B, B waits on A: A can't then wait on C, directly or not.
+    update_card(&db, &c.id, deps(&[&b.id])).unwrap();
+    update_card(&db, &b.id, deps(&[&a.id])).unwrap();
+    match update_card(&db, &a.id, deps(&[&c.id])) {
+        Err(AppError::Invalid(m)) => assert!(m.contains("HB-3") && m.contains("loop"), "{m}"),
+        other => panic!("expected a loop error, got {other:?}"),
+    }
+    assert!(matches!(update_card(&db, &a.id, deps(&[&b.id])), Err(AppError::Invalid(_))));
+
+    // A refused list changes nothing.
+    assert!(get_card(&db, &a.id).unwrap().depends_on.is_empty());
+    // Waiting on the same card by two routes isn't a loop.
+    update_card(&db, &c.id, deps(&[&b.id, &a.id])).unwrap();
 }
 
 #[test]

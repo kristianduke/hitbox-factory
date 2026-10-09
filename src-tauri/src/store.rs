@@ -355,6 +355,7 @@ fn card_row(r: &Row) -> rusqlite::Result<Card> {
         acceptance: dec_json(r.get(8)?)?,
         tags: dec_json(r.get(9)?)?,
         checkpoint_id: r.get(10)?,
+        depends_on: Vec::new(),
         batch_id: r.get(22)?,
         model: r.get(11)?,
         effort: r.get(12)?,
@@ -387,8 +388,20 @@ pub fn list_cards(db: &Connection, project_id: &str) -> AppResult<Vec<Card>> {
         let a = a?;
         by_card.entry(a.card_id.clone()).or_default().push(a);
     }
+    // And the same for dependencies.
+    let mut stmt = db.prepare(
+        "SELECT d.card_id, d.depends_on_card_id FROM card_dependencies d
+         JOIN cards c ON c.id = d.card_id JOIN cards dep ON dep.id = d.depends_on_card_id
+         WHERE c.project_id = ?1 ORDER BY dep.number",
+    )?;
+    let mut deps: HashMap<String, Vec<String>> = HashMap::new();
+    for row in stmt.query_map([project_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let (card, on) = row?;
+        deps.entry(card).or_default().push(on);
+    }
     for card in &mut cards {
         card.attachments = by_card.remove(&card.id).unwrap_or_default();
+        card.depends_on = deps.remove(&card.id).unwrap_or_default();
     }
     Ok(cards)
 }
@@ -403,7 +416,75 @@ pub fn get_card(db: &Connection, id: &str) -> AppResult<Card> {
         .optional()?
         .ok_or_else(|| AppError::NotFound("That card no longer exists.".into()))?;
     card.attachments = list_attachments(db, id)?;
+    card.depends_on = list_dependencies(db, id)?;
     Ok(card)
+}
+
+fn list_dependencies(db: &Connection, card_id: &str) -> AppResult<Vec<String>> {
+    let mut stmt = db.prepare(
+        "SELECT d.depends_on_card_id FROM card_dependencies d JOIN cards dep ON dep.id = d.depends_on_card_id
+         WHERE d.card_id = ?1 ORDER BY dep.number",
+    )?;
+    let rows = stmt.query_map([card_id], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Replace what a card depends on. Each must be another card in the same
+/// project, and none may already wait on this card, directly or further up:
+/// a loop would hold every card in it in Queued forever.
+fn set_dependencies(db: &Connection, card_id: &str, project_id: &str, ids: &[String]) -> AppResult<()> {
+    let mut wanted: Vec<&str> = Vec::new();
+    for id in ids {
+        if !wanted.contains(&id.as_str()) {
+            wanted.push(id);
+        }
+    }
+    for &id in &wanted {
+        if id == card_id {
+            return Err(AppError::Invalid("A card can't depend on itself.".into()));
+        }
+        let dep: Option<(String, String)> = db
+            .query_row(
+                "SELECT c.project_id, p.key || '-' || c.number FROM cards c JOIN projects p ON p.id = c.project_id WHERE c.id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((dep_project, code)) = dep else {
+            return Err(AppError::NotFound("A card it depends on no longer exists.".into()));
+        };
+        if dep_project != project_id {
+            return Err(AppError::Invalid("A card can only depend on cards in the same project.".into()));
+        }
+        if waits_on(db, id, card_id)? {
+            return Err(AppError::Invalid(format!("{code} already waits on this card, so that would make a loop.")));
+        }
+    }
+    db.execute("DELETE FROM card_dependencies WHERE card_id = ?1", [card_id])?;
+    for id in wanted {
+        db.execute(
+            "INSERT INTO card_dependencies (card_id, depends_on_card_id) VALUES (?1, ?2)",
+            params![card_id, id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Whether `from` depends on `target`, directly or through other cards.
+fn waits_on(db: &Connection, from: &str, target: &str) -> AppResult<bool> {
+    let found: Option<i32> = db
+        .query_row(
+            "WITH RECURSIVE up(id) AS (
+                 SELECT depends_on_card_id FROM card_dependencies WHERE card_id = ?1
+                 UNION
+                 SELECT d.depends_on_card_id FROM card_dependencies d JOIN up ON d.card_id = up.id
+             )
+             SELECT 1 FROM up WHERE id = ?2 LIMIT 1",
+            params![from, target],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(found.is_some())
 }
 
 fn check_checkpoint_in_project(db: &Connection, project_id: &str, checkpoint_id: &str) -> AppResult<()> {
@@ -461,6 +542,9 @@ pub fn create_card(db: &Connection, project_id: &str, input: NewCard) -> AppResu
             enc(&input.priority.unwrap_or(CardPriority::Normal))
         ],
     )?;
+    if let Some(deps) = &input.depends_on {
+        set_dependencies(&tx, &id, project_id, deps)?;
+    }
     tx.commit()?;
     get_card(db, &id)
 }
@@ -485,7 +569,12 @@ pub fn update_card(db: &Connection, id: &str, p: CardPatch) -> AppResult<Card> {
     if let Some(v) = p.model { sets.push(("model", v.map(V::Text).unwrap_or(V::Null))) }
     if let Some(v) = p.effort { sets.push(("effort", v.map(V::Text).unwrap_or(V::Null))) }
     if let Some(v) = p.budget_usd { sets.push(("budget_usd", v.map(V::Real).unwrap_or(V::Null))) }
-    apply_patch(db, "cards", id, sets)?;
+    let tx = db.unchecked_transaction()?;
+    if let Some(deps) = &p.depends_on {
+        set_dependencies(&tx, id, &current.project_id, deps)?;
+    }
+    apply_patch(&tx, "cards", id, sets)?;
+    tx.commit()?;
     get_card(db, id)
 }
 

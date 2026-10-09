@@ -53,9 +53,26 @@ export const Board: Story = {
     const review = page().getByRole('region', { name: 'Review' })
     await expect(within(review).getByText('Hello file')).toBeInTheDocument()
     await expect(within(review).queryByText('test it')).toBeNull()
-    // Dash waits on Movement, which isn't complete.
+    // Dash waits on Movement, which isn't complete, and on Jump (FGT-2), still queued.
     const queued = page().getByRole('region', { name: 'Queued' })
     await expect(within(queued).getByText('after Movement')).toBeInTheDocument()
+    const waits = within(queued).getByText('waits on FGT-2')
+    await expect(waits.closest('[title]')).toHaveAttribute('title', 'Waits on FGT-2 Jump with coyote time')
+  },
+}
+
+/** Once Jump is done, Dash no longer shows it waits on it; Walk (done) never counted. */
+export const BoardDependencyDone: Story = {
+  args: {
+    path: '/projects/fighter',
+    onBackend: (b) => {
+      Object.assign(b.cards.find((c) => c.id === 'c2')!, { status: 'done', batchId: null })
+    },
+  },
+  play: async () => {
+    const queued = await page().findByRole('region', { name: 'Queued' })
+    await expect(within(queued).getByText('Dash ability')).toBeInTheDocument()
+    await expect(within(queued).queryByText(/waits on/)).toBeNull()
   },
 }
 
@@ -261,6 +278,80 @@ export const CardStartAtLimit: Story = {
     const dialog = await page().findByRole('dialog', { name: /Main menu/ })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start now' }))
     await expect(await page().findByText('FGT-7 queued. Agent limit reached.')).toBeInTheDocument()
+    await waitFor(() => expect(within(dialog).getAllByText('Queued').length).toBeGreaterThan(0))
+  },
+}
+
+/**
+ * Depends on: the card's dependencies, removable; other cards to add, minus
+ * any that already wait on it (a loop). Saved, they come back on reopening.
+ */
+export const CardDependsOn: Story = {
+  args: {
+    path: '/projects/fighter?card=c3',
+    onBackend: (b) => {
+      backend = b
+      // Main menu waits on Dash: Dash can't then wait on Main menu.
+      b.cards.find((c) => c.id === 'c7')!.dependsOn = ['c3']
+    },
+  },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Dash ability/ })
+    await expect(within(dialog).getByText('Walk and run')).toBeInTheDocument()
+    await expect(within(dialog).getByText('Jump with coyote time')).toBeInTheDocument()
+
+    await userEvent.click(within(dialog).getByLabelText('Depends on'))
+    const list = await page().findByRole('listbox')
+    const offered = within(list).getAllByRole('option').map((o) => o.textContent ?? '')
+    await expect(offered.some((o) => o.includes('FGT-4 Pause menu'))).toBe(true)
+    await expect(offered.some((o) => /FGT-[1237] /.test(o))).toBe(false)
+    await userEvent.click(within(list).getByRole('option', { name: /FGT-4/ }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove FGT-2' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(backend!.cards.find((c) => c.id === 'c3')!.dependsOn).toEqual(['c1', 'c4']))
+
+    await waitFor(() => expect(page().queryByRole('dialog', { name: /Dash ability/ })).toBeNull())
+    await userEvent.click(await page().findByText('Dash ability'))
+    const reopened = await page().findByRole('dialog', { name: /Dash ability/ })
+    await expect(within(reopened).getByRole('button', { name: 'Remove FGT-4' })).toBeInTheDocument()
+    await expect(within(reopened).queryByRole('button', { name: 'Remove FGT-2' })).toBeNull()
+  },
+}
+
+/** A dependency the backend refuses (here, a loop it knows of) leaves the card as it was, with the reason. */
+export const CardDependencyRefused: Story = {
+  args: {
+    path: '/projects/fighter?card=c3',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Dash ability/ })
+    await userEvent.click(within(dialog).getByLabelText('Depends on'))
+    await userEvent.click(await page().findByRole('option', { name: /FGT-4/ }))
+    // Picked while offered; before it saves, Pause menu comes to wait on Dash.
+    backend!.cards.find((c) => c.id === 'c4')!.dependsOn = ['c3']
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await expect(
+      await page().findByText('Couldn’t save: FGT-4 already waits on this card, so that would make a loop.'),
+    ).toBeInTheDocument()
+    await expect(backend!.cards.find((c) => c.id === 'c3')!.dependsOn).toEqual(['c1', 'c2'])
+  },
+}
+
+/** Start now on a card whose dependencies aren't done queues it, and says what it waits on. */
+export const CardStartWaitsOnDependency: Story = {
+  args: {
+    path: '/projects/fighter?card=c7',
+    onBackend: (b) => {
+      b.cards.find((c) => c.id === 'c7')!.dependsOn = ['c4']
+    },
+  },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Main menu/ })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Start now' }))
+    await expect(await page().findByText('FGT-7 queued. Waits on FGT-4.')).toBeInTheDocument()
     await waitFor(() => expect(within(dialog).getAllByText('Queued').length).toBeGreaterThan(0))
   },
 }

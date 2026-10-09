@@ -11,6 +11,7 @@ import type { ComposerMode } from '../components/agent/Conversation'
 import { formatAgo, formatCost } from '../components/agent/format'
 import { RunStatusBadge } from '../components/agent/RunStatus'
 import { KanbanCardEditor } from '../components/kanban/KanbanCardEditor'
+import { DependsOnField } from '../components/kanban/DependsOnField'
 import { RunButton } from '../components/run/RunButton'
 import type { KanbanCardDraft } from '../components/kanban/KanbanCardEditor'
 import { Badge } from '../components/ui/Badge'
@@ -21,7 +22,20 @@ import { Overlay, OverlayField, OverlaySection } from '../components/ui/Overlay'
 import { SelectField } from '../components/ui/SelectField'
 import { TextField } from '../components/ui/TextField'
 import { useToast } from '../components/ui/Toast'
-import { EFFORTS, KINDS, MODELS, PRIORITIES, effortLabel, modelLabel, statusTitle, tagsInUse, trackColour, tracksOf } from '../domain'
+import {
+  EFFORTS,
+  KINDS,
+  MODELS,
+  PRIORITIES,
+  effortLabel,
+  modelLabel,
+  statusTitle,
+  tagsInUse,
+  trackColour,
+  tracksOf,
+  queuedMessage,
+  waitingOnCard,
+} from '../domain'
 import { AttachmentsSection } from './AttachmentsSection'
 import { ProfileRunPanel } from './ProfileRunPanel'
 
@@ -35,6 +49,8 @@ interface CardDraft extends KanbanCardDraft {
   details: string
   acceptance: ChecklistItem[]
   checkpointId: string
+  /** Card ids this one waits on. */
+  dependsOn: string[]
   model: string
   effort: string
   budget: string
@@ -109,6 +125,7 @@ export function CardEditor({
         details: '',
         acceptance: [],
         checkpointId: defaultCheckpointId ?? '',
+        dependsOn: [],
         model: '',
         effort: '',
         budget: '',
@@ -125,6 +142,7 @@ export function CardEditor({
           details: card.details,
           acceptance: card.acceptance,
           checkpointId: card.checkpointId ?? '',
+          dependsOn: card.dependsOn,
           model: card.model ?? '',
           effort: card.effort ?? '',
           budget: card.budgetUsd === null ? '' : String(card.budgetUsd),
@@ -142,6 +160,7 @@ export function CardEditor({
       acceptance: d.acceptance,
       tags: d.tags.map((t) => ({ label: t.label, tone: t.tone ?? null })),
       checkpointId: d.checkpointId || null,
+      dependsOn: d.dependsOn,
       model: d.model || null,
       effort: d.effort || null,
       budgetUsd: budget !== null && Number.isFinite(budget) && budget > 0 ? budget : null,
@@ -221,6 +240,20 @@ export function CardEditor({
     </OverlaySection>
   ) : null
 
+  // Any other card in the project, bar the ones already waiting on this one.
+  const loops = card ? waitingOnCard(card.id, cards.data ?? []) : new Set<string>()
+  const dependencyOptions = (cards.data ?? [])
+    .filter((c) => c.id !== card?.id)
+    .sort((a, b) => a.number - b.number)
+    .map((c) => ({
+      id: c.id,
+      code: c.code,
+      title: c.title,
+      status: statusTitle(c.status),
+      done: c.status === 'done',
+      loops: loops.has(c.id),
+    }))
+
   const checkpointOptions = [
     { value: '', label: 'No checkpoint', description: 'Can start any time' },
     ...cps.map((c) => {
@@ -256,7 +289,7 @@ export function CardEditor({
                 actions.start.mutate(card.id, {
                   onSuccess: (r) =>
                     r.kind === 'queued'
-                      ? toast.show(`${card.code} queued. Agent limit reached.`)
+                      ? toast.show(queuedMessage(card.code, r.waitingOn))
                       : toast.success(`${card.code} handed to an agent.`),
                   onError: fail('Couldn’t start'),
                 }),
@@ -382,6 +415,12 @@ export function CardEditor({
               value={draft.checkpointId}
               onChange={(checkpointId) => update({ checkpointId })}
               options={checkpointOptions}
+            />
+            <DependsOnField
+              value={draft.dependsOn}
+              onChange={(dependsOn) => update({ dependsOn })}
+              options={dependencyOptions}
+              hint="Starts once these are done."
             />
             <SelectField
               label="Model"

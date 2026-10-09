@@ -78,7 +78,7 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
     }
 
     // Gather everything under one short lock.
-    let (project, card, settings, checkpoint, prior) = {
+    let (project, card, settings, checkpoint, prior, (deps, waiting)) = {
         let db = state.db()?;
         let card = store::get_card(&db, card_id)?;
         let project = store::get_project(&db, &card.project_id)?;
@@ -86,7 +86,8 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
         let checkpoints = store::list_checkpoints(&db, &project.id)?;
         let checkpoint = card.checkpoint_id.as_ref().and_then(|id| checkpoints.iter().find(|c| &c.id == id)).cloned();
         let prior = prior_work(&db, &project.id, checkpoint.as_ref(), &checkpoints)?;
-        (project, card, settings, checkpoint, prior)
+        let deps = dependency_work(&db, &card)?;
+        (project, card, settings, checkpoint, prior, deps)
     };
 
     let (kind, prompt_text, resume) = match instruction {
@@ -100,12 +101,20 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
                     )));
                 }
             }
+            if !waiting.is_empty() {
+                return Err(AppError::Invalid(format!(
+                    "{} can't start yet: it waits on {}, which isn't done.",
+                    card.code,
+                    waiting.join(", ")
+                )));
+            }
             let attachments_dir = attachments_dir(&state.data_dir, &card.id);
             let text = prompt::initial_prompt(
                 &project,
                 &card,
                 checkpoint.as_ref(),
                 &prior,
+                &deps,
                 attachments_dir.as_deref().map(|p| p.to_str().unwrap_or_default()),
             );
             (RunKind::Initial, text, None)
@@ -921,10 +930,7 @@ fn prior_work(
         let Some(prev) = by_id.get(id) else { break };
         let mut done = Vec::new();
         for c in cards.iter().filter(|c| c.checkpoint_id.as_deref() == Some(id) && c.status == CardStatus::Done) {
-            let summary = run_store::list_card_runs(db, &c.id)?
-                .into_iter()
-                .find_map(|r| r.report.filter(|rep| rep.status == ReportStatus::Complete).map(|rep| rep.summary));
-            done.push((c.code.clone(), c.title.clone(), summary));
+            done.push((c.code.clone(), c.title.clone(), done_summary(db, &c.id)?));
         }
         out.push(PriorWork { checkpoint: prev.name.clone(), description: prev.description.clone(), cards: done });
         cur = prev.after_checkpoint_id.as_deref();
@@ -935,6 +941,30 @@ fn prior_work(
     }
     out.reverse(); // earliest first
     Ok(out)
+}
+
+/// The cards this one depends on: the Done ones with their agents' summaries
+/// (for the prompt), and the codes of any still unfinished.
+fn dependency_work(db: &rusqlite::Connection, card: &Card) -> AppResult<(Vec<(String, String, Option<String>)>, Vec<String>)> {
+    if card.depends_on.is_empty() {
+        return Ok((vec![], vec![]));
+    }
+    let (mut done, mut waiting) = (Vec::new(), Vec::new());
+    for c in store::list_cards(db, &card.project_id)?.iter().filter(|c| card.depends_on.contains(&c.id)) {
+        if c.status == CardStatus::Done {
+            done.push((c.code.clone(), c.title.clone(), done_summary(db, &c.id)?));
+        } else {
+            waiting.push(c.code.clone());
+        }
+    }
+    Ok((done, waiting))
+}
+
+/// The summary from a card's latest complete report.
+fn done_summary(db: &rusqlite::Connection, card_id: &str) -> AppResult<Option<String>> {
+    Ok(run_store::list_card_runs(db, card_id)?
+        .into_iter()
+        .find_map(|r| r.report.filter(|rep| rep.status == ReportStatus::Complete).map(|rep| rep.summary)))
 }
 
 fn poisoned<T>(_: T) -> AppError {

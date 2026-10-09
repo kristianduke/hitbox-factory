@@ -251,6 +251,8 @@ pub struct Card {
     pub acceptance: Vec<ChecklistItem>,
     pub tags: Vec<Tag>,
     pub checkpoint_id: Option<String>,
+    /// Ids of cards in the same project that must be Done before this one starts.
+    pub depends_on: Vec<String>,
     /// The batch it was put in, once Done. Batched cards stay Done but leave the board.
     pub batch_id: Option<String>,
     pub model: Option<String>,
@@ -287,6 +289,9 @@ pub struct NewCard {
     pub tags: Option<Vec<Tag>>,
     #[serde(default)]
     pub checkpoint_id: Option<String>,
+    /// Card ids this one waits on.
+    #[serde(default)]
+    pub depends_on: Option<Vec<String>>,
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
@@ -318,6 +323,9 @@ pub struct CardPatch {
     #[serde(default, deserialize_with = "nullable")]
     #[specta(optional, type = Option<String>)]
     pub checkpoint_id: Option<Option<String>>,
+    /// Replaces the whole list.
+    #[serde(default)]
+    pub depends_on: Option<Vec<String>>,
     #[serde(default, deserialize_with = "nullable")]
     #[specta(optional, type = Option<String>)]
     pub model: Option<Option<String>>,
@@ -515,12 +523,17 @@ pub struct Run {
 }
 
 /// What Start now did: started an agent, or queued the card because the
-/// project or the app was at its agent limit.
+/// project or the app was at its agent limit, or because cards it depends on
+/// aren't Done yet.
 #[derive(Serialize, Type, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StartOutcome {
     Started { run: Run },
-    Queued,
+    Queued {
+        /// Codes of the unfinished cards it waits on; empty when it's the agent limit.
+        #[serde(rename = "waitingOn")]
+        waiting_on: Vec<String>,
+    },
 }
 
 /// A usage window from the CLI's rate-limit events (subscription plans).

@@ -123,6 +123,7 @@ fn the_request_comes_with_the_project_around_it() {
                 acceptance: None,
                 tags: Some(vec![Tag { label: "movement".into(), tone: None }]),
                 checkpoint_id: None,
+                depends_on: None,
                 model: None,
                 effort: None,
                 budget_usd: None,

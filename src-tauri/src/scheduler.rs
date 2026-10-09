@@ -3,13 +3,14 @@
 //! The rules, in one place (`plan_starts`, pure, so they can be tested):
 //! - A card starts only if its checkpoint's gate is open: every checkpoint up
 //!   its chain is complete. Unlinked chains are independent tracks.
+//! - And only once every card it depends on (`Card::depends_on`) is Done.
 //! - Order: checkpoint priority first, then position in the Queued column.
 //!   Cards with no checkpoint come after checkpointed ones.
 //! - At most `project.max_concurrent` agents per project, `max_concurrent`
 //!   across the app. Paused projects start nothing.
 //!
 //! Start now (`commands::start_card`) checks the same limits (`has_slot`), and
-//! queues the card when there's no slot. Both paths hold `start_lock` from
+//! queues the card when there's no slot or its dependencies aren't Done. Both paths hold `start_lock` from
 //! counting to starting, so they can't race each other past a limit.
 //!
 //! The scheduler runs on its own thread. Anything that could free a slot or
@@ -169,7 +170,7 @@ pub fn plan_starts(input: &SchedulerInput) -> Vec<String> {
             break;
         }
         let free = project_free.get_mut(card.project_id.as_str()).expect("filtered above");
-        if *free <= 0 || !gate_open(card, &by_id, &input.cards) {
+        if *free <= 0 || !gate_open(card, &by_id, &input.cards) || !waiting_on(card, &input.cards).is_empty() {
             continue;
         }
         *free -= 1;
@@ -198,6 +199,15 @@ pub fn gate_open(card: &Card, by_id: &HashMap<&str, &Checkpoint>, cards: &[Card]
         }
     }
     true
+}
+
+/// The cards this one depends on that aren't Done yet. Batched cards stay
+/// Done, so they count as finished.
+pub fn waiting_on<'a>(card: &Card, cards: &'a [Card]) -> Vec<&'a Card> {
+    cards
+        .iter()
+        .filter(|c| card.depends_on.contains(&c.id) && c.status != CardStatus::Done)
+        .collect()
 }
 
 pub fn checkpoint_complete(cp: &Checkpoint, cards: &[Card]) -> bool {

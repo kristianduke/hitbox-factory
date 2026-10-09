@@ -44,6 +44,8 @@ export type { KanbanAddAction, KanbanBoardProps, KanbanColumnData, KanbanMove } 
 export { KanbanCard } from './kanban/KanbanCard'
 export type { KanbanCardTag } from './kanban/KanbanCard'
 export { KanbanCardEditor } from './kanban/KanbanCardEditor'
+export { DependsOnField } from './kanban/DependsOnField'
+export type { DependencyOption, DependsOnFieldProps } from './kanban/DependsOnField'
 export type {
   KanbanCardDraft,
   KanbanPerson,

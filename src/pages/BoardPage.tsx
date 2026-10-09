@@ -44,9 +44,11 @@ import {
   modelLabel,
   onBoard,
   priorityOf,
+  queuedMessage,
   statusTitle,
   trackColour,
   tracksOf,
+  waitingOn,
 } from '../domain'
 import { useCardDensity } from '../lib/cardDensity'
 import { cx } from '../lib/cx'
@@ -122,7 +124,7 @@ export function BoardPage() {
       .mutateAsync(card.id)
       .then((r) =>
         r.kind === 'queued'
-          ? toast.show(`${card.code} queued. Agent limit reached.`)
+          ? toast.show(queuedMessage(card.code, r.waitingOn))
           : toast.success(`${card.code} handed to an agent.`),
       )
       .catch((e) => toast.error(`Couldn’t start: ${errorMessage(e)}`))
@@ -368,6 +370,7 @@ export function BoardPage() {
           const cp = card.checkpointId ? checkpointById.get(card.checkpointId) : undefined
           const track = card.checkpointId ? tracks.get(card.checkpointId) : undefined
           const gate = card.status === 'queued' ? gateFor(card.checkpointId, cps, all) : { open: true as const }
+          const waits = card.status === 'queued' ? waitingOn(card, all) : []
           const kind = kindOf(card.kind)
           const priority = priorityOf(card.priority)
           return (
@@ -405,6 +408,13 @@ export function BoardPage() {
                     <Badge tone="warn" icon={Lock} className="normal-case tracking-normal">
                       after {gate.waitingOn.name}
                     </Badge>
+                  )}
+                  {waits.length > 0 && (
+                    <span title={`Waits on ${waits.map((w) => `${w.code} ${w.title}`).join(', ')}`}>
+                      <Badge tone="warn" icon={Lock} className="normal-case tracking-normal">
+                        waits on {waits.map((w) => w.code).join(', ')}
+                      </Badge>
+                    </span>
                   )}
                 </span>
               }

@@ -73,6 +73,8 @@ pub fn initial_prompt(
     card: &Card,
     checkpoint: Option<&Checkpoint>,
     prior: &[PriorWork],
+    // Done cards this one depends on: (code, title, the agent's summary).
+    deps: &[(String, String, Option<String>)],
     attachments_dir: Option<&str>,
 ) -> String {
     let mut p = String::new();
@@ -124,25 +126,38 @@ pub fn initial_prompt(
     }
 
     let done: Vec<&PriorWork> = prior.iter().filter(|w| !w.cards.is_empty()).collect();
+    if !done.is_empty() || !deps.is_empty() {
+        p.push_str("## Already built\n\n");
+    }
     if !done.is_empty() {
-        p.push_str("## Already built\n\nThis card's checkpoint comes after work that's finished and merged. Build on it rather than re-creating it:\n\n");
+        p.push_str("This card's checkpoint comes after work that's finished and merged. Build on it rather than re-creating it:\n\n");
         for w in done {
             p.push_str(&format!("### {}\n", w.checkpoint));
             if !w.description.trim().is_empty() {
                 p.push_str(&format!("{}\n", w.description.trim()));
             }
-            for (code, title, summary) in &w.cards {
-                match summary {
-                    Some(s) => p.push_str(&format!("- {code} {title}: {}\n", one_paragraph(s))),
-                    None => p.push_str(&format!("- {code} {title}\n")),
-                }
-            }
+            push_cards(&mut p, &w.cards);
             p.push('\n');
         }
+    }
+    if !deps.is_empty() {
+        p.push_str("This card depends on these cards, which are finished and merged. Build on them rather than re-creating them:\n\n");
+        push_cards(&mut p, deps);
+        p.push('\n');
     }
 
     p.push_str("Work through the task, commit on your branch, then report.");
     p
+}
+
+/// `- CODE Title: first paragraph of its summary`, one line per card.
+fn push_cards(p: &mut String, cards: &[(String, String, Option<String>)]) {
+    for (code, title, summary) in cards {
+        match summary {
+            Some(s) => p.push_str(&format!("- {code} {title}: {}\n", one_paragraph(s))),
+            None => p.push_str(&format!("- {code} {title}\n")),
+        }
+    }
 }
 
 pub fn answer_prompt(questions: &[AgentQuestion], answers: &str) -> String {
