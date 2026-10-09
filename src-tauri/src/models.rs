@@ -365,16 +365,36 @@ pub struct DraftDependency {
     pub code: String,
 }
 
-/// What the Card Maker came back with: the request as one card, and, when it
-/// thinks the request is really several pieces of work, those pieces.
-/// An answer in Ask, and the session to resume for the next question.
+/// A saved Ask conversation, listed in the Ask tab's side panel.
 #[derive(Serialize, Type, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct AskAnswer {
-    pub answer: String,
-    pub session_id: Option<String>,
+pub struct AskConversation {
+    pub id: String,
+    pub project_id: String,
+    /// The first question, cut short.
+    pub title: String,
+    #[specta(type = specta_typescript::Number)]
+    pub created_at: f64,
+    /// When a question was last asked in it.
+    #[specta(type = specta_typescript::Number)]
+    pub updated_at: f64,
 }
 
+/// One question in an Ask conversation and what came of it: an answer, an
+/// error, or neither when it was cancelled.
+#[derive(Serialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AskTurn {
+    pub id: String,
+    pub question: String,
+    pub answer: Option<String>,
+    pub error: Option<String>,
+    #[specta(type = specta_typescript::Number)]
+    pub asked_at: f64,
+}
+
+/// What the Card Maker came back with: the request as one card, and, when it
+/// thinks the request is really several pieces of work, those pieces.
 #[derive(Serialize, Type, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CardDrafts {

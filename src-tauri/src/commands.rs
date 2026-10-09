@@ -274,25 +274,46 @@ pub fn cancel_profile_draft(request_id: String) -> AppResult<()> {
 }
 
 /// Ask: answer a question about the project by reading its repository, in
-/// markdown. Read-only. `session_id` is the one the last answer returned, to
-/// continue that thread; none starts a new one. `request_id` is the UI's own,
-/// for `cancel_question`.
+/// markdown. Read-only. The question goes in `conversation_id`, made if it's
+/// new (the UI picks its id), and continues that conversation's session. The
+/// turn is saved, answered or not. `request_id` is the UI's own, for
+/// `cancel_question`, and becomes the turn's id.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn ask_project(
     app: AppHandle,
     project_id: String,
+    conversation_id: String,
     question: String,
     request_id: String,
-    session_id: Option<String>,
-) -> AppResult<crate::models::AskAnswer> {
-    crate::ask::ask(&app, &project_id, &question, &request_id, session_id.as_deref())
+) -> AppResult<AskTurn> {
+    crate::ask::ask(&app, &project_id, &conversation_id, &question, &request_id)
 }
 
 #[tauri::command(async)]
 #[specta::specta]
 pub fn cancel_question(request_id: String) -> AppResult<()> {
     crate::ask::cancel(&request_id)
+}
+
+/// The project's saved Ask conversations, the one asked in last first.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_ask_conversations(state: State<AppState>, project_id: String) -> AppResult<Vec<AskConversation>> {
+    store::list_ask_conversations(&*state.db()?, &project_id)
+}
+
+/// A saved Ask conversation's turns, oldest first.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn list_ask_turns(state: State<AppState>, conversation_id: String) -> AppResult<Vec<AskTurn>> {
+    store::list_ask_turns(&*state.db()?, &conversation_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn delete_ask_conversation(state: State<AppState>, id: String) -> AppResult<()> {
+    store::delete_ask_conversation(&*state.db()?, &id)
 }
 
 // ------------------------------------------------------------- attachments

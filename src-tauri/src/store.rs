@@ -830,6 +830,122 @@ fn back_to_done(db: &Connection, project_id: &str, ids: &[String]) -> AppResult<
     Ok(())
 }
 
+// --------------------------------------------------------------------- ask
+
+const ASK_CONVERSATION_COLS: &str = "id, project_id, title, created_at, updated_at";
+
+fn ask_conversation_row(r: &Row) -> rusqlite::Result<AskConversation> {
+    Ok(AskConversation {
+        id: r.get(0)?,
+        project_id: r.get(1)?,
+        title: r.get(2)?,
+        created_at: r.get(3)?,
+        updated_at: r.get(4)?,
+    })
+}
+
+/// The project's Ask conversations, the one asked in last first.
+pub fn list_ask_conversations(db: &Connection, project_id: &str) -> AppResult<Vec<AskConversation>> {
+    let mut stmt = db.prepare(&format!(
+        "SELECT {ASK_CONVERSATION_COLS} FROM ask_conversations WHERE project_id = ?1
+         ORDER BY updated_at DESC, rowid DESC"
+    ))?;
+    let rows = stmt.query_map([project_id], ask_conversation_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn get_ask_conversation(db: &Connection, id: &str) -> AppResult<AskConversation> {
+    db.query_row(
+        &format!("SELECT {ASK_CONVERSATION_COLS} FROM ask_conversations WHERE id = ?1"),
+        [id],
+        ask_conversation_row,
+    )
+    .optional()?
+    .ok_or_else(|| AppError::NotFound("That conversation no longer exists.".into()))
+}
+
+/// A conversation's turns, oldest first.
+pub fn list_ask_turns(db: &Connection, conversation_id: &str) -> AppResult<Vec<AskTurn>> {
+    let mut stmt = db.prepare(
+        "SELECT id, question, answer, error, asked_at FROM ask_turns WHERE conversation_id = ?1
+         ORDER BY asked_at, rowid",
+    )?;
+    let rows = stmt.query_map([conversation_id], |r| {
+        Ok(AskTurn { id: r.get(0)?, question: r.get(1)?, answer: r.get(2)?, error: r.get(3)?, asked_at: r.get(4)? })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Ready a conversation for `question`: made, titled after it, if it's new.
+/// Returns the session the question resumes, if any.
+pub fn start_ask_turn(
+    db: &Connection,
+    project_id: &str,
+    conversation_id: &str,
+    question: &str,
+) -> AppResult<Option<String>> {
+    get_project(db, project_id)?;
+    let found: Option<(String, Option<String>)> = db
+        .query_row(
+            "SELECT project_id, session_id FROM ask_conversations WHERE id = ?1",
+            [conversation_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    match found {
+        Some((owner, _)) if owner != project_id => {
+            Err(AppError::Invalid("That conversation belongs to a different project.".into()))
+        }
+        Some((_, session_id)) => Ok(session_id),
+        None => {
+            let at = now();
+            db.execute(
+                "INSERT INTO ask_conversations (id, project_id, title, session_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, NULL, ?4, ?4)",
+                params![conversation_id, project_id, ask_title(question), at],
+            )?;
+            Ok(None)
+        }
+    }
+}
+
+/// Save a settled turn, and the session the next question resumes when it
+/// brought one. A conversation deleted meanwhile stays deleted.
+pub fn save_ask_turn(db: &Connection, conversation_id: &str, turn: &AskTurn, session_id: Option<&str>) -> AppResult<()> {
+    let tx = db.unchecked_transaction()?;
+    let updated = tx.execute(
+        "UPDATE ask_conversations SET updated_at = ?1, session_id = COALESCE(?2, session_id) WHERE id = ?3",
+        params![now(), session_id, conversation_id],
+    )?;
+    if updated == 0 {
+        return Ok(());
+    }
+    tx.execute(
+        "INSERT INTO ask_turns (id, conversation_id, question, answer, error, asked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![turn.id, conversation_id, turn.question, turn.answer, turn.error, turn.asked_at],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// The conversation and its turns go.
+pub fn delete_ask_conversation(db: &Connection, id: &str) -> AppResult<()> {
+    get_ask_conversation(db, id)?;
+    db.execute("DELETE FROM ask_conversations WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+/// A conversation's label: its first question's first line, cut short.
+pub fn ask_title(question: &str) -> String {
+    const MAX: usize = 80;
+    let line = question.trim().lines().next().unwrap_or("").trim();
+    if line.chars().count() <= MAX {
+        return line.to_string();
+    }
+    let cut: String = line.chars().take(MAX - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
 // ------------------------------------------------------------- attachments
 
 const ATTACHMENT_COLS: &str = "a.id, a.card_id, a.file_name, a.stored_path, a.kind, a.size_bytes, a.created_at";

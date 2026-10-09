@@ -250,6 +250,33 @@ pub fn migrations() -> Migrations<'static> {
         ALTER TABLE run_profiles DROP COLUMN command;
         "#,
     ),
+    // Ask conversations, saved per project, and their turns. A turn is saved
+    // once it settles: answered, failed (error) or cancelled (neither).
+    M::up(
+        r#"
+        CREATE TABLE ask_conversations (
+            id         TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            -- The first question, cut short.
+            title      TEXT NOT NULL,
+            -- The Claude Code session the next question resumes.
+            session_id TEXT,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        CREATE INDEX ask_conversations_project ON ask_conversations(project_id, updated_at);
+
+        CREATE TABLE ask_turns (
+            id              TEXT PRIMARY KEY,
+            conversation_id TEXT NOT NULL REFERENCES ask_conversations(id) ON DELETE CASCADE,
+            question        TEXT NOT NULL,
+            answer          TEXT,
+            error           TEXT,
+            asked_at        REAL NOT NULL
+        );
+        CREATE INDEX ask_turns_conversation ON ask_turns(conversation_id, asked_at);
+        "#,
+    ),
     ])
 }
 

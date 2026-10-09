@@ -3,9 +3,10 @@
 //!
 //! Asked the way the Card Maker asks (`card_maker::ask`): one short, read-only
 //! `claude -p` in the repository, cancellable by request id. No schema: the
-//! answer is markdown. The session is kept and its id goes back with the
-//! answer; the UI hands it back with the next question, which `--resume`s it,
-//! so the agent sees the thread. The thread itself lives in the UI.
+//! answer is markdown. Each question belongs to a saved conversation
+//! (`store::start_ask_turn`); the conversation keeps the agent's session, and
+//! the next question `--resume`s it, so the agent sees the thread. Each turn
+//! is saved once it settles, cancelled and failed ones included.
 
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
@@ -13,25 +14,47 @@ use tauri::{AppHandle, Manager};
 use crate::card_maker;
 use crate::commands::AppState;
 use crate::error::{AppError, AppResult};
-use crate::models::AskAnswer;
+use crate::models::{AskTurn, Project};
 use crate::{prompt, store};
 
-/// Answer `question`, continuing the thread's `session_id` if there is one.
-/// Blocks until the agent answers (tens of seconds); `cancel` from another
-/// call stops it. A cancelled or failed question returns no session, so the
-/// caller's last good one stands.
+/// Answer `question` in `conversation_id`, made if it's new, continuing its
+/// session. Blocks until the agent answers (tens of seconds); `cancel` from
+/// another call stops it. The turn is saved under `request_id` whatever comes
+/// of it; a cancelled or failed one keeps no session, so the last good one
+/// stands.
 pub fn ask(
     app: &AppHandle,
     project_id: &str,
+    conversation_id: &str,
     question: &str,
     request_id: &str,
-    session_id: Option<&str>,
-) -> AppResult<AskAnswer> {
+) -> AppResult<AskTurn> {
     let question = question.trim();
     if question.is_empty() {
         return Err(AppError::Invalid("Type a question first.".into()));
     }
-    card_maker::tracked(request_id, || answer(app, project_id, question, request_id, session_id))
+    let (project, session_id) = {
+        let state = app.state::<AppState>();
+        let db = state.db()?;
+        let session_id = store::start_ask_turn(&db, project_id, conversation_id, question)?;
+        (store::get_project(&db, project_id)?, session_id)
+    };
+    let asked_at = store::now();
+    let result =
+        card_maker::tracked(request_id, || answer(app, &project, question, request_id, session_id.as_deref()));
+
+    let (answer, error, session_id) = match &result {
+        Ok((answer, session_id)) => (Some(answer.clone()), None, session_id.clone()),
+        Err(e) if cancelled(e) => (None, None, None),
+        Err(e) => (None, Some(e.to_string()), None),
+    };
+    let turn = AskTurn { id: request_id.to_string(), question: question.to_string(), answer, error, asked_at };
+    {
+        let state = app.state::<AppState>();
+        let db = state.db()?;
+        store::save_ask_turn(&db, conversation_id, &turn, session_id.as_deref())?;
+    }
+    result.map(|_| turn)
 }
 
 /// Stop a question in flight. Unknown or finished ids are fine.
@@ -39,24 +62,25 @@ pub fn cancel(request_id: &str) -> AppResult<()> {
     card_maker::cancel(request_id)
 }
 
+/// What `card_maker::tracked` answers for a stopped question.
+fn cancelled(e: &AppError) -> bool {
+    matches!(e, AppError::Invalid(m) if m == "Cancelled.")
+}
+
+/// The answer, and the session to resume next.
 fn answer(
     app: &AppHandle,
-    project_id: &str,
+    project: &Project,
     question: &str,
     request_id: &str,
     session_id: Option<&str>,
-) -> AppResult<AskAnswer> {
-    let project = {
-        let state = app.state::<AppState>();
-        let db = state.db()?;
-        store::get_project(&db, project_id)?
-    };
-    let text = prompt::ask_prompt(&project, question);
+) -> AppResult<(String, Option<String>)> {
+    let text = prompt::ask_prompt(project, question);
     let session = card_maker::Session::Keep(session_id.filter(|s| !s.is_empty()));
-    let result = card_maker::ask_in_session(app, &project, None, &prompt::ask_rules(), &text, request_id, session)?;
+    let result = card_maker::ask_in_session(app, project, None, &prompt::ask_rules(), &text, request_id, session)?;
     let answer = answer_or_why(&result).map_err(|why| AppError::Other(format!("Claude didn't answer: {why}.")))?;
     let session_id = result["session_id"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
-    Ok(AskAnswer { answer, session_id })
+    Ok((answer, session_id))
 }
 
 /// The answer in a `result` event, or why there isn't one.
