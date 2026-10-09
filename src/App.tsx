@@ -2,6 +2,7 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router'
 import { Shell } from './app/Shell'
 import { AgentsPage } from './pages/AgentsPage'
 import { AskPage } from './pages/AskPage'
+import { AskThreadsProvider } from './pages/askThreads'
 import { BatchesPage } from './pages/BatchesPage'
 import { BoardPage } from './pages/BoardPage'
 import { CheckpointsPage } from './pages/CheckpointsPage'
@@ -28,23 +29,25 @@ export default function App() {
 /** The route tree, router-agnostic; Storybook mounts it in a MemoryRouter. */
 export function AppRoutes() {
   return (
-    <Routes>
-      <Route element={<Shell />}>
-        <Route index element={<ProjectsPage />} />
-        <Route path="projects/:projectId" element={<ProjectLayout />}>
-          <Route index element={<BoardPage />} />
-          <Route path="checkpoints" element={<CheckpointsPage />} />
-          <Route path="batches" element={<BatchesPage />} />
-          <Route path="docs" element={<DocsPage />} />
-          <Route path="ask" element={<AskPage />} />
-          <Route path="settings" element={<ProjectSettingsPage />} />
+    <AskThreadsProvider>
+      <Routes>
+        <Route element={<Shell />}>
+          <Route index element={<ProjectsPage />} />
+          <Route path="projects/:projectId" element={<ProjectLayout />}>
+            <Route index element={<BoardPage />} />
+            <Route path="checkpoints" element={<CheckpointsPage />} />
+            <Route path="batches" element={<BatchesPage />} />
+            <Route path="docs" element={<DocsPage />} />
+            <Route path="ask" element={<AskPage />} />
+            <Route path="settings" element={<ProjectSettingsPage />} />
+          </Route>
+          <Route path="agents" element={<AgentsPage />} />
+          <Route path="inbox" element={<InboxPage />} />
+          <Route path="usage" element={<UsagePage />} />
+          <Route path="settings" element={<SettingsPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
-        <Route path="agents" element={<AgentsPage />} />
-        <Route path="inbox" element={<InboxPage />} />
-        <Route path="usage" element={<UsagePage />} />
-        <Route path="settings" element={<SettingsPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Route>
-    </Routes>
+      </Routes>
+    </AskThreadsProvider>
   )
 }

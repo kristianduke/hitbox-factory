@@ -124,13 +124,36 @@ pub(crate) fn ask(
     text: &str,
     request_id: &str,
 ) -> AppResult<Value> {
+    ask_in_session(app, project, schema, rules, text, request_id, Session::None)
+}
+
+/// Whether a `claude -p` keeps its session, and which one it picks up.
+#[derive(Clone, Copy)]
+pub enum Session<'a> {
+    /// One-off: nothing is saved.
+    None,
+    /// Saved, so a later run can `--resume` it. Starts a new session, or
+    /// continues the given one.
+    Keep(Option<&'a str>),
+}
+
+/// `ask`, optionally keeping the session so the next call can resume it.
+pub(crate) fn ask_in_session(
+    app: &AppHandle,
+    project: &Project,
+    schema: Option<&str>,
+    rules: &str,
+    text: &str,
+    request_id: &str,
+    session: Session,
+) -> AppResult<Value> {
     let state = app.state::<AppState>();
     let settings = run_store::get_settings(&*state.db()?)?;
     let api_key = runner::api_key_for(project)?;
     let remaining = runner::budget_remaining(&state, project)?;
     let claude = runner::resolve_claude(&settings)?;
 
-    let mut cmd = read_only_command(&claude, project, schema, rules, remaining);
+    let mut cmd = read_only_command_in(&claude, project, schema, rules, remaining, session);
     runner::set_billing_env(&mut cmd, api_key.as_deref());
     run(cmd, text, request_id, &mut |_| {})
 }
@@ -162,7 +185,18 @@ pub fn read_only_command(
     rules: &str,
     budget_cap: Option<f64>,
 ) -> Command {
-    command(
+    read_only_command_in(claude, project, schema, rules, budget_cap, Session::None)
+}
+
+pub fn read_only_command_in(
+    claude: &Path,
+    project: &Project,
+    schema: Option<&str>,
+    rules: &str,
+    budget_cap: Option<f64>,
+    session: Session,
+) -> Command {
+    command_in(
         claude,
         &Call {
             cwd: Path::new(&project.repo_path),
@@ -173,6 +207,7 @@ pub fn read_only_command(
             allow_edits: false,
             git_reads: false,
         },
+        session,
     )
 }
 
@@ -180,6 +215,11 @@ pub fn read_only_command(
 /// permission is refused; the shell is off (but for reading git history, if
 /// allowed), and so are edits unless allowed.
 pub fn command(claude: &Path, call: &Call) -> Command {
+    command_in(claude, call, Session::None)
+}
+
+/// `command`, with the session kept or not.
+pub fn command_in(claude: &Path, call: &Call, session: Session) -> Command {
     let mut cmd = Command::new(claude);
     cmd.current_dir(call.cwd)
         .args(["-p", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json"])
@@ -188,7 +228,16 @@ pub fn command(claude: &Path, call: &Call) -> Command {
         cmd.args(["--json-schema", schema]);
     }
     cmd.args(["--append-system-prompt", call.rules])
-        .args(["--permission-mode", "dontAsk", "--strict-mcp-config", "--no-session-persistence"]);
+        .args(["--permission-mode", "dontAsk", "--strict-mcp-config"]);
+    match session {
+        Session::None => {
+            cmd.arg("--no-session-persistence");
+        }
+        Session::Keep(Some(id)) => {
+            cmd.args(["--resume", id]);
+        }
+        Session::Keep(None) => {}
+    }
     if let Some(cap) = call.budget_cap {
         cmd.args(["--max-budget-usd", &format!("{cap:.4}")]);
     }
