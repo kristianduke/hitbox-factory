@@ -2,8 +2,8 @@ import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { commands, events } from '../bindings'
-import type { RateLimit, RunEventRecord, SettingsPatch } from '../bindings'
-import { unwrap } from './client'
+import type { CardDiff, RateLimit, RunEventRecord, SettingsPatch } from '../bindings'
+import { ApiError, unwrap } from './client'
 import { keys } from './queries'
 
 export const runKeys = {
@@ -16,6 +16,7 @@ export const runKeys = {
   settings: ['settings'] as const,
   attention: ['attention'] as const,
   diff: (cardId: string) => ['card', cardId, 'diff'] as const,
+  mainChanges: (projectId: string) => ['project', projectId, 'main-changes'] as const,
   usage: (since: number) => ['usage', since] as const,
   spend: (projectId: string) => ['usage', 'spend', projectId] as const,
   apiKey: ['settings', 'api-key'] as const,
@@ -109,6 +110,32 @@ export function useRunActions(projectId: string) {
       mutationFn: (cardId: string) => unwrap(commands.approveCard(cardId)),
       onSettled: (_r, _e, cardId) => after(cardId)(),
     }),
+  }
+}
+
+/** Approving failed because the project folder has uncommitted changes: open the resolver. */
+export const isMainDirty = (e: unknown) => e instanceof ApiError && e.kind === 'main_dirty'
+
+/** The project folder's uncommitted changes to tracked files: what blocks a merge. */
+export function useMainChanges(projectId: string, enabled = true) {
+  return useQuery({
+    queryKey: runKeys.mainChanges(projectId),
+    queryFn: () => unwrap(commands.mainChanges(projectId)),
+    enabled,
+  })
+}
+
+/** Commit, stash or discard the project folder's changes. Each answers with what's left. */
+export function useClearMain(projectId: string) {
+  const qc = useQueryClient()
+  const onSuccess = (left: CardDiff) => qc.setQueryData(runKeys.mainChanges(projectId), left)
+  return {
+    commit: useMutation({
+      mutationFn: (message: string) => unwrap(commands.commitMainChanges(projectId, message)),
+      onSuccess,
+    }),
+    stash: useMutation({ mutationFn: () => unwrap(commands.stashMainChanges(projectId)), onSuccess }),
+    discard: useMutation({ mutationFn: () => unwrap(commands.discardMainChanges(projectId)), onSuccess }),
   }
 }
 

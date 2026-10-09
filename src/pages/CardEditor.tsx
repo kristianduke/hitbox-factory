@@ -3,7 +3,7 @@ import { CheckCheck, Eye, FileDiff, Play, Sparkles, Square } from 'lucide-react'
 import { errorMessage } from '../api/client'
 import { useCheckpoints, useCreateCard, useDeleteCard, useProject, useUpdateCard } from '../api/queries'
 import { useCardProfileSetups, useProfileRuns, useRunProfiles, useStartProfileRun } from '../api/profiles'
-import { useCardDiff, useCardRuns, useCardThread, useRunActions, useStopRun } from '../api/runs'
+import { isMainDirty, useCardDiff, useCardRuns, useCardThread, useRunActions, useStopRun } from '../api/runs'
 import type { Card, CardKind, CardPriority, ChecklistItem } from '../bindings'
 import { Conversation } from '../components/agent/Conversation'
 import { DiffView } from '../components/agent/DiffView'
@@ -58,6 +58,7 @@ export function CardEditor({
   defaultCheckpointId,
   onClose,
   onCardMaker,
+  onApproveBlocked,
 }: {
   projectId: string
   open: boolean
@@ -67,6 +68,8 @@ export function CardEditor({
   onClose: () => void
   /** Hand a new card over to the Card Maker, with what's been typed so far as the request. */
   onCardMaker?: (request: string) => void
+  /** Approving was blocked by uncommitted changes in the project folder: open the resolver. */
+  onApproveBlocked?: (card: Card) => void
 }) {
   const project = useProject(projectId)
   const checkpoints = useCheckpoints(projectId)
@@ -294,7 +297,8 @@ export function CardEditor({
               void afterSaving(ctx, () =>
                 actions.approve.mutate(card.id, {
                   onSuccess: () => toast.success(`${card.code} approved and merged.`),
-                  onError: fail('Couldn’t merge'),
+                  onError: (e) =>
+                    isMainDirty(e) && onApproveBlocked ? onApproveBlocked(card) : fail('Couldn’t merge')(e),
                 }),
               )
             }
