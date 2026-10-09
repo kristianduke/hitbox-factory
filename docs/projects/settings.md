@@ -1,0 +1,44 @@
+# Project settings
+
+The Settings tab inside a project. Changes are saved with the form's Save button, except [run profiles](../run-profiles.md), which save one at a time.
+
+## Project
+
+- **Name**, **Key** (changing the key renames every card code), **Repository folder**, **Base branch**.
+- **Active**: a paused project starts no new agents.
+
+## Brief
+
+Free text added to every agent's prompt. Use it for the stack, where code lives and house rules.
+
+## Agents
+
+- **Default model** and **Default effort**: used by cards that don't set their own. Models are Fable, Opus, Sonnet and Haiku.
+- **Concurrent agents**: 1 to 16 at once in this project. There is also an app-wide limit in [App settings](../app/settings-and-updates.md).
+- **Permissions**, how much agents may do without asking:
+  - *Edits + allowlisted commands*: file edits are automatic, and only the commands in **Allowed commands** may run. Entries are Claude Code permission rules, such as `Bash(dotnet test:*)`. Anything else is refused.
+  - *Automatic*: Claude Code decides. Anything needing approval is refused.
+  - *Fully autonomous*: no checks. Agents can run any command on this machine.
+- **MCP config**: optional path to an MCP servers JSON file.
+
+## Billing
+
+- **Claude subscription**: uses the CLI's own login. Costs shown are equivalents.
+- **API key**: uses the key set in [App settings](../app/settings-and-updates.md). Costs are real spend.
+- **Project budget (USD)**: a ceiling across all runs. Nothing new starts once it is reached, and a running agent is capped at what is left.
+
+## Remote
+
+Shows the repository's origin and how many commits on the base branch are not pushed. Push sends them. **Push after approving** pushes after each merge. A local-only project can be published to GitHub from here. See [GitHub](github.md).
+
+## Run profiles
+
+See [Run profiles](../run-profiles.md).
+
+## Danger zone
+
+Delete the project. Cards and checkpoints go, the repository stays.
+
+## Where it lives
+
+`src/pages/ProjectSettingsPage.tsx`; limits and options are read in `src-tauri/src/runner.rs` and `scheduler.rs`.
