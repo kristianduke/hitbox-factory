@@ -13,7 +13,7 @@ pub mod profile_runner;
 pub mod profile_store;
 pub mod prompt;
 pub mod run_store;
-mod runner;
+pub mod runner;
 pub mod scheduler;
 pub mod secrets;
 pub mod store;
