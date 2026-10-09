@@ -1,6 +1,6 @@
 //! What an agent is told. Pure text assembly; the runner gathers the data.
 
-use crate::models::{AgentQuestion, Card, Checkpoint, Project, RunProfile};
+use crate::models::{AgentQuestion, Card, CardDiff, Checkpoint, FileChange, Project, RunProfile};
 
 /// The `--json-schema` for the agent's final report. Mirrors `AgentReport`.
 pub const REPORT_SCHEMA: &str = r#"{
@@ -362,6 +362,79 @@ pub fn profile_prompt(project: &Project, profiles: &[RunProfile], hint: &str) ->
     }
     p.push_str("\n\nDraft the profile.");
     p
+}
+
+// ------------------------------------------------- uncommitted changes on main
+
+/// The `--json-schema` for the AI resolution's answer: what it did, for the
+/// person whose changes they are.
+pub const MAIN_RESOLUTION_SCHEMA: &str = r#"{
+  "type": "object",
+  "properties": {
+    "summary": { "type": "string", "description": "What you did with the changes and why, in one or two plain sentences: what you committed (and as what), what you stashed. No em dashes." }
+  },
+  "required": ["summary"]
+}"#;
+
+/// Appended to Claude Code's system prompt when resolving the project
+/// folder's uncommitted changes. The allowed actions here match the git
+/// commands `main_resolver` lets through; everything else is refused.
+pub fn main_resolver_rules(base: &str) -> String {
+    format!(
+        "You tidy up a project folder for Hitbox Factory, an app that merges finished work from coding agents into this folder. The folder has uncommitted changes on `{base}`, and the merge has to wait until they're out of the way. They are a person's own work in progress, in their real project folder: keep every line of it.
+
+What you may do:
+- Look at the changes: `git status`, `git diff`, `git diff --staged`, `git log`, `git show`, and Read, Glob, Grep.
+- Commit them on `{base}`: `git add <paths>` (or `git add -u`) then `git commit -m \"<message>\"`. Split them into a few logical commits when they're clearly separate pieces of work; otherwise one commit. Write each message in the style of the recent `git log`, saying what the change does.
+- Stash them: `git stash push -m \"Hitbox Factory: <what they are>\" -- <paths>`, for changes that don't look ready to commit: half finished, broken, debug output, secrets or credentials, or edits you can't make sense of. You may commit some and stash the rest.
+
+What you must not do:
+- Never discard, revert or edit anything. No `git checkout`, `git restore`, `git reset`, `git clean`, `git stash drop`, `git stash pop`, no editing or deleting files. Those are refused anyway.
+- Don't amend or rewrite existing commits, switch branches, merge, rebase or push.
+- Only changes to tracked files block the merge. Leave untracked files alone: don't add, commit or stash them.
+- Don't skip hooks (`--no-verify`). If a commit fails, stash those changes instead.
+- Run one git command per call: no `&&`, `;` or pipes.
+
+You're done when `git status --porcelain --untracked-files=no` prints nothing. Then answer with the structured output: a short summary of what you did, for the person whose changes these are. Plain, concrete language. No em dashes."
+    )
+}
+
+/// What the AI resolution is asked: the changed files, with the project
+/// around them.
+pub fn main_resolver_prompt(project: &Project, changes: &CardDiff) -> String {
+    let mut p = String::new();
+
+    if !project.brief.trim().is_empty() {
+        p.push_str("# Project
+
+");
+        p.push_str(project.brief.trim());
+        p.push_str("
+
+");
+    }
+
+    p.push_str(&format!("# Uncommitted changes on `{}`
+
+", project.base_branch));
+    for f in &changes.files {
+        p.push_str(&format!("- {} ({}, +{} -{})
+", f.path, change_word(f.change), f.additions, f.deletions));
+    }
+    p.push_str(
+        "
+Review them with `git diff`, then commit or stash every one, so the folder is clean and approved work can merge.",
+    );
+    p
+}
+
+fn change_word(change: FileChange) -> &'static str {
+    match change {
+        FileChange::Added => "added",
+        FileChange::Modified => "modified",
+        FileChange::Deleted => "deleted",
+        FileChange::Renamed => "renamed",
+    }
 }
 
 fn status_word(status: crate::models::CardStatus) -> &'static str {

@@ -131,7 +131,7 @@ fn out(dir: &Path, args: &[&str]) -> AppResult<String> {
     Ok(String::from_utf8_lossy(&o.stdout).to_string())
 }
 
-fn commits(repo: &Path, range: &str) -> AppResult<Vec<DiffCommit>> {
+pub(crate) fn commits(repo: &Path, range: &str) -> AppResult<Vec<DiffCommit>> {
     let text = out(repo, &["log", "--format=%H%x1f%s%x1f%an%x1f%at", range])?;
     Ok(text
         .lines()

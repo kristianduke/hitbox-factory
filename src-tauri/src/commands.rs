@@ -653,6 +653,21 @@ pub fn discard_main_changes(state: State<AppState>, project_id: String) -> AppRe
     crate::diff::main_diff(repo, &project.base_branch)
 }
 
+/// AI resolution: an agent reviews the project folder's changes and commits
+/// or stashes them, never discarding. Blocks until it's done; `request_id` is
+/// the UI's own, for `cancel_main_resolution`.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn resolve_main_changes(app: AppHandle, project_id: String, request_id: String) -> AppResult<MainResolution> {
+    crate::main_resolver::resolve(&app, &project_id, &request_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn cancel_main_resolution(request_id: String) -> AppResult<()> {
+    crate::main_resolver::cancel(&request_id)
+}
+
 // ------------------------------------------------------------------- usage
 
 #[tauri::command(async)]

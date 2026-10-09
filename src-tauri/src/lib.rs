@@ -6,6 +6,7 @@ pub mod diff;
 pub mod error;
 pub mod git;
 pub mod github;
+pub mod main_resolver;
 pub mod models;
 pub mod plan_usage;
 pub mod profile_maker;
@@ -75,6 +76,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::commit_main_changes,
         commands::stash_main_changes,
         commands::discard_main_changes,
+        commands::resolve_main_changes,
+        commands::cancel_main_resolution,
         commands::usage_records,
         commands::project_spend,
         commands::api_key_status,
@@ -112,6 +115,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         models::RateLimitChanged,
         models::ProfileOutput,
         models::ProfileRunChanged,
+        models::MainResolutionStep,
         github::GithubChanged,
         updates::UpdateProgress
     ])

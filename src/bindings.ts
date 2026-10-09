@@ -95,6 +95,13 @@ export const commands = {
 	stashMainChanges: (projectId: string) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("stash_main_changes", { projectId })),
 	/**  Throw away the project folder's changes. The UI asks first. */
 	discardMainChanges: (projectId: string) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("discard_main_changes", { projectId })),
+	/**
+	 *  AI resolution: an agent reviews the project folder's changes and commits
+	 *  or stashes them, never discarding. Blocks until it's done; `request_id` is
+	 *  the UI's own, for `cancel_main_resolution`.
+	 */
+	resolveMainChanges: (projectId: string, requestId: string) => typedError<MainResolution, ErrorPayload>(__TAURI_INVOKE("resolve_main_changes", { projectId, requestId })),
+	cancelMainResolution: (requestId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_main_resolution", { requestId })),
 	usageRecords: (since: number | null) => typedError<UsageRecord[], ErrorPayload>(__TAURI_INVOKE("usage_records", { since })),
 	/**  All-time spend per project, for budgets. */
 	projectSpend: (projectId: string) => typedError<number | null, ErrorPayload>(__TAURI_INVOKE("project_spend", { projectId })),
@@ -161,6 +168,7 @@ export const commands = {
 export const events = {
 	cardChanged: makeEvent<CardChanged>("card-changed"),
 	githubChanged: makeEvent<GithubChanged>("github-changed"),
+	mainResolutionStep: makeEvent<MainResolutionStep>("main-resolution-step"),
 	profileOutput: makeEvent<ProfileOutput>("profile-output"),
 	profileRunChanged: makeEvent<ProfileRunChanged>("profile-run-changed"),
 	rateLimitChanged: makeEvent<RateLimitChanged>("rate-limit-changed"),
@@ -465,6 +473,24 @@ export type GithubStatus = {
 	installed: boolean,
 	/**  Who it's signed in as, if anyone. */
 	login: string | null,
+};
+
+/**  What the AI resolution did with the project folder's uncommitted changes. */
+export type MainResolution = {
+	/**  The agent's own account, in a sentence or two. */
+	summary: string,
+	/**  Commits it made on the base branch, newest first. */
+	commits: DiffCommit[],
+	/**  It set changes aside on the stash. */
+	stashed: boolean,
+	/**  What's still uncommitted afterwards; no files: clean. */
+	left: CardDiff,
+};
+
+/**  A step the AI resolution is taking (`Bash: git commit -m …`), as it goes. */
+export type MainResolutionStep = {
+	requestId: string,
+	step: string,
 };
 
 export type NewCard = {

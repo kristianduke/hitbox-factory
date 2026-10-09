@@ -1,12 +1,17 @@
 //! Clearing uncommitted changes out of the project folder so approved work
-//! can merge, against a real `git` in a temp repo.
+//! can merge, by hand or by the AI resolution, against a real `git` in a
+//! temp repo.
 
 use std::path::{Path, PathBuf};
 
+use hitbox_factory_lib::db::open_in_memory;
 use hitbox_factory_lib::diff::main_diff;
 use hitbox_factory_lib::error::AppError;
 use hitbox_factory_lib::git::{self, git, MergeOutcome};
-use hitbox_factory_lib::models::{DiffSource, FileChange};
+use hitbox_factory_lib::main_resolver::what_changed;
+use hitbox_factory_lib::models::{DiffSource, FileChange, NewProject};
+use hitbox_factory_lib::prompt;
+use hitbox_factory_lib::store::create_project;
 
 fn sh(dir: &Path, args: &[&str]) -> String {
     let out = git(dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap();
@@ -150,4 +155,63 @@ fn clearing_main_needs_the_base_branch_checked_out() {
     assert!(git::stash_main(&d.repo, "main", git::MAIN_STASH_MESSAGE).is_err());
     assert!(git::discard_main(&d.repo, "main").is_err());
     assert_eq!(d.player(), "class Player { float speed; }\n", "nothing touched");
+}
+
+// ------------------------------------------------------------ AI resolution
+
+/// After the agent commits part and stashes the rest, git says so: the new
+/// commit, a new stash entry, nothing left.
+#[test]
+fn what_the_agent_did_is_read_back_from_git() {
+    let d = Dirty::new();
+    std::fs::write(d.repo.join("Enemy.cs"), "class Enemy { int hp; }\n").unwrap();
+    let head = git::rev_parse(&d.repo, "HEAD").unwrap();
+    let stash = git::stash_top(&d.repo);
+    assert!(stash.is_none());
+
+    let nothing = what_changed(&d.repo, "main", &head, stash.as_deref(), String::new()).unwrap();
+    assert!(nothing.commits.is_empty() && !nothing.stashed);
+    assert_eq!(nothing.left.files.len(), 2);
+
+    sh(&d.repo, &["add", "Player.cs"]);
+    sh(&d.repo, &["commit", "-m", "Give the player a speed"]);
+    sh(&d.repo, &["stash", "push", "-m", "Hitbox Factory: enemy hp, half done", "--", "Enemy.cs"]);
+    let r = what_changed(&d.repo, "main", &head, stash.as_deref(), "Committed one, stashed one.".into()).unwrap();
+    assert_eq!(r.summary, "Committed one, stashed one.");
+    assert_eq!(r.commits.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), vec!["Give the player a speed"]);
+    assert!(r.stashed);
+    assert!(r.left.files.is_empty());
+    assert_eq!(d.player(), "class Player { float speed; }\n", "the commit kept the edit");
+    d.assert_clean_and_mergeable();
+
+    // An older stash entry isn't this run's.
+    let stash = git::stash_top(&d.repo);
+    let head = git::rev_parse(&d.repo, "HEAD").unwrap();
+    let again = what_changed(&d.repo, "main", &head, stash.as_deref(), String::new()).unwrap();
+    assert!(!again.stashed && again.commits.is_empty());
+}
+
+#[test]
+fn the_resolver_is_told_to_keep_every_change() {
+    let d = Dirty::new();
+    let db = open_in_memory().unwrap();
+    let mut project = create_project(
+        &db,
+        NewProject { name: "Fighter".into(), key: "FGT".into(), repo_path: "C:/game".into(), base_branch: "main".into() },
+        true,
+    )
+    .unwrap();
+    project.brief = "A 2D fighter in Unity 6.".into();
+
+    let changes = main_diff(&d.repo, "main").unwrap();
+    let p = prompt::main_resolver_prompt(&project, &changes);
+    for needle in ["A 2D fighter", "Uncommitted changes on `main`", "- Player.cs (modified, +1 -1)", "commit or stash"] {
+        assert!(p.contains(needle), "missing {needle:?} in:\n{p}");
+    }
+
+    let rules = prompt::main_resolver_rules("main");
+    for needle in ["git commit -m", "git stash push", "Never discard, revert or edit", "Leave untracked files alone", "on `main`"] {
+        assert!(rules.contains(needle), "missing {needle:?} in:\n{rules}");
+    }
+    assert!(!rules.contains('—') && !p.contains('—'), "no em dashes");
 }

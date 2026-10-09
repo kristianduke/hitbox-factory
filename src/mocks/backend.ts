@@ -18,6 +18,7 @@ import type {
   Checkpoint,
   ErrorPayload,
   GithubRepo,
+  MainResolution,
   GithubStatus,
   OutputLine,
   ProfileRun,
@@ -64,8 +65,19 @@ export class MockBackend {
   updates = false
   /** Uncommitted changes in a project's folder, by project id; none means clean. See `dirtyMain`. */
   mainChanges = new Map<string, CardDiff>()
-  /** What was done to clear a project folder, in order: `commit: <message>`, `stash`, `discard`. */
+  /** What was done to clear a project folder, in order: `commit: <message>`, `stash`, `discard`, `ai: <outcome>`. */
   mainActions: string[] = []
+  /**
+   * How the AI resolution goes: commits everything, stashes everything,
+   * commits one file and leaves the rest, or fails.
+   */
+  aiOutcome: 'commit' | 'stash' | 'partial' | 'error' = 'commit'
+  /** How long the AI resolution takes, in ms. */
+  aiDelay = 600
+  /** AI resolutions cancelled, by request id. */
+  cancelledResolutions: string[] = []
+  /** AI resolutions in flight, so Cancel can stop one. */
+  private resolutions = new Map<string, () => void>()
   /** Folders that are git repositories; any path containing "nogit" isn't, until initialised. */
   initialised = new Set<string>()
   /** How long the Card Maker and Profile Maker take to answer, in ms. */
@@ -287,6 +299,13 @@ export class MockBackend {
     },
     stash_main_changes: ({ projectId }: Args) => this.clearMain(projectId as string, 'stash'),
     discard_main_changes: ({ projectId }: Args) => this.clearMain(projectId as string, 'discard'),
+    resolve_main_changes: ({ projectId, requestId }: Args) => this.resolveMain(projectId as string, requestId as string),
+    cancel_main_resolution: ({ requestId }: Args) => {
+      this.cancelledResolutions.push(requestId as string)
+      this.resolutions.get(requestId as string)?.()
+      this.resolutions.delete(requestId as string)
+      return null
+    },
     usage_records: ({ since }: Args) => this.usage.filter((u) => u.startedAt >= (since as number)),
     project_spend: ({ projectId }: Args) => this.usage.filter((u) => u.projectId === projectId).reduce((s, u) => s + u.costUsd, 0),
     api_key_status: () => ({ set: !!this.apiKey, hint: this.apiKey ? `…${this.apiKey.slice(-4)}` : null }),
@@ -556,6 +575,51 @@ export class MockBackend {
     this.mainChanges.delete(projectId)
     this.mainActions.push(action)
     return this.mainDiff(projectId)
+  }
+
+  /** The AI resolution: a few steps as events, then the outcome `aiOutcome` says, after `aiDelay`. */
+  private resolveMain(projectId: string, requestId: string) {
+    const before = this.mainDiff(projectId)
+    const outcome = this.aiOutcome
+    const steps =
+      outcome === 'stash'
+        ? ['Bash: git diff', 'Bash: git stash push -m "Hitbox Factory: tuning, half done"']
+        : ['Bash: git diff', 'Bash: git add -u', 'Bash: git commit -m "Tune player speed"']
+    return new Promise<MainResolution>((resolve, reject) => {
+      const timers = steps.map((step, i) =>
+        setTimeout(() => void emit('main-resolution-step', { requestId, step }), (i + 1) * 50),
+      )
+      timers.push(
+        setTimeout(() => {
+          this.resolutions.delete(requestId)
+          if (outcome === 'error') {
+            return reject({ kind: 'internal', message: 'The agent didn’t resolve the changes: Claude Code exited with code 1.' } satisfies ErrorPayload)
+          }
+          const commit = { sha: '4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39', subject: 'Tune player speed', author: 'You', at: Date.now() }
+          if (outcome === 'partial') {
+            const files = before.files.slice(1)
+            this.mainChanges.set(projectId, { ...before, files })
+          } else {
+            this.mainChanges.delete(projectId)
+          }
+          this.mainActions.push(`ai: ${outcome}`)
+          resolve({
+            summary: {
+              commit: 'Committed the speed tweaks as `Tune player speed`.',
+              stash: 'Stashed the changes: they look half finished.',
+              partial: `Committed ${before.files[0]?.path}. The rest wouldn’t commit, so I left them.`,
+            }[outcome],
+            commits: outcome === 'stash' ? [] : [commit],
+            stashed: outcome === 'stash',
+            left: this.mainDiff(projectId),
+          })
+        }, Math.max(this.aiDelay, (steps.length + 1) * 50)),
+      )
+      this.resolutions.set(requestId, () => {
+        timers.forEach(clearTimeout)
+        reject({ kind: 'invalid', message: 'Cancelled.' } satisfies ErrorPayload)
+      })
+    })
   }
 
   /** Whether one more agent may start in a project, within its limit and the app's. */

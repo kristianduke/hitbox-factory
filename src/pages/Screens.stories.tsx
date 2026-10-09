@@ -565,11 +565,12 @@ export const BoardDropOnDoneDeclined: Story = {
 }
 
 /** The project folder has uncommitted edits, so approving opens the resolver. */
-const blockedByMain = (path: string) => ({
+const blockedByMain = (path: string, setup?: (b: MockBackend) => void) => ({
   path,
   seed: (b: MockBackend) => {
     seedDemo(b)
     dirtyMain(b)
+    setup?.(b)
   },
   onBackend: (b: MockBackend) => {
     backend = b
@@ -586,10 +587,10 @@ async function resolver() {
   return dialog
 }
 
-async function approvedAfter(action: string) {
+async function approvedAfter(...actions: string[]) {
   await expect(await page().findByText('FGT-6 approved and merged.')).toBeInTheDocument()
   await waitFor(() => expect(page().queryByRole('dialog', { name: /Uncommitted changes/ })).toBeNull())
-  await expect(backend!.mainActions).toEqual([action])
+  await expect(backend!.mainActions).toEqual(actions)
   await expect(backend!.cards.find((c) => c.id === 'c6')!.status).toBe('done')
 }
 
@@ -641,6 +642,115 @@ export const CardApproveBlockedDiscard: Story = {
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Discard' }))
     confirm = await page().findByRole('dialog', { name: 'Discard changes?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Discard' }))
+    await approvedAfter('discard')
+  },
+}
+
+/** Approve from the card with a dirty folder, then hand the changes to the AI resolution. */
+async function resolveWithAi() {
+  const editor = await page().findByRole('dialog', { name: /Hello file/ })
+  await userEvent.click(within(editor).getByRole('button', { name: 'Approve & merge' }))
+  const dialog = await resolver()
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Resolve with AI' }))
+  return { dialog, ai: await within(dialog).findByRole('region', { name: 'AI resolution' }) }
+}
+
+/** The AI resolution running: its steps show, the manual actions wait, and closing cancels it. */
+export const CardApproveBlockedAiRunning: Story = {
+  args: blockedByMain('/projects/fighter?card=c6', (b) => {
+    b.aiDelay = 600_000
+  }),
+  play: async () => {
+    const { dialog, ai } = await resolveWithAi()
+    await expect(within(ai).getByText(/Committing or stashing/)).toBeInTheDocument()
+    await expect(await within(ai).findByText('Bash: git commit -m "Tune player speed"')).toBeInTheDocument()
+    await expect(within(dialog).queryByRole('button', { name: 'Resolve with AI' })).toBeNull()
+    for (const name of ['Discard', 'Stash', 'Commit']) await expect(within(dialog).getByRole('button', { name })).toBeDisabled()
+
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(page().queryByRole('dialog', { name: /Uncommitted changes/ })).toBeNull())
+    await expect(backend!.cancelledResolutions).toHaveLength(1)
+    await expect(backend!.cards.find((c) => c.id === 'c6')!.status).toBe('review')
+  },
+}
+
+/** The AI commits everything: it says what it did, the folder is clean, and Approve & merge goes through. */
+export const CardApproveBlockedAiClean: Story = {
+  args: blockedByMain('/projects/fighter?card=c6'),
+  play: async () => {
+    const { dialog, ai } = await resolveWithAi()
+    await expect(await within(ai).findByText('Clean. Ready to merge.')).toBeInTheDocument()
+    await expect(within(ai).getByText(/Committed the speed tweaks/)).toBeInTheDocument()
+    const commits = within(ai).getByRole('list', { name: 'Commits' })
+    await expect(within(commits).getByText('4f2a9c1')).toBeInTheDocument()
+    await expect(within(commits).getByText('Tune player speed')).toBeInTheDocument()
+    // Nothing merges until you've seen what it did.
+    await expect(backend!.cards.find((c) => c.id === 'c6')!.status).toBe('review')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve & merge' }))
+    await approvedAfter('ai: commit')
+  },
+}
+
+/** The AI stashes everything: it says so, and the folder is clean. */
+export const CardApproveBlockedAiStashed: Story = {
+  args: blockedByMain('/projects/fighter?card=c6', (b) => {
+    b.aiOutcome = 'stash'
+  }),
+  play: async () => {
+    const { dialog, ai } = await resolveWithAi()
+    await expect(await within(ai).findByText('Clean. Ready to merge.')).toBeInTheDocument()
+    await expect(within(ai).getByText('Some changes are on the stash.')).toBeInTheDocument()
+    await expect(within(ai).queryByRole('list', { name: 'Commits' })).toBeNull()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve & merge' }))
+    await approvedAfter('ai: stash')
+  },
+}
+
+/** The AI leaves some behind: the resolver says so, shows what's left, and Stash still clears it. */
+export const CardApproveBlockedAiStillDirty: Story = {
+  args: blockedByMain('/projects/fighter?card=c6', (b) => {
+    b.aiOutcome = 'partial'
+  }),
+  play: async () => {
+    const { dialog, ai } = await resolveWithAi()
+    await expect(await within(ai).findByText(/^Still uncommitted: \d+ files?\.$/)).toBeInTheDocument()
+    await expect(within(ai).getByText(/wouldn’t commit/)).toBeInTheDocument()
+    await expect(within(dialog).queryByRole('button', { name: 'Approve & merge' })).toBeNull()
+    await expect(within(dialog).getByRole('button', { name: 'Resolve with AI' })).toBeEnabled()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stash' }))
+    await approvedAfter('ai: partial', 'stash')
+  },
+}
+
+/** Cancelled: it says so, nothing changed, and the manual options are back. */
+export const CardApproveBlockedAiCancelled: Story = {
+  args: blockedByMain('/projects/fighter?card=c6', (b) => {
+    b.aiDelay = 600_000
+  }),
+  play: async () => {
+    const { dialog, ai } = await resolveWithAi()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await expect(await within(ai).findByText(/^Cancelled\./)).toBeInTheDocument()
+    await expect(await within(ai).findByText(/^Still uncommitted/)).toBeInTheDocument()
+    await expect(backend!.cancelledResolutions).toHaveLength(1)
+    await expect(backend!.mainActions).toEqual([])
+    await expect(within(dialog).getByRole('button', { name: 'Resolve with AI' })).toBeEnabled()
+    await expect(within(dialog).getByRole('button', { name: 'Commit' })).toBeEnabled()
+  },
+}
+
+/** The run fails: the error shows, the folder is as it was, and the manual options still work. */
+export const CardApproveBlockedAiError: Story = {
+  args: blockedByMain('/projects/fighter?card=c6', (b) => {
+    b.aiOutcome = 'error'
+  }),
+  play: async () => {
+    const { dialog, ai } = await resolveWithAi()
+    await expect(await within(ai).findByText(/Claude Code exited with code 1/)).toBeInTheDocument()
+    await expect(await within(ai).findByText(/^Still uncommitted/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Discard' }))
+    const confirm = await page().findByRole('dialog', { name: 'Discard changes?' })
     await userEvent.click(within(confirm).getByRole('button', { name: 'Discard' }))
     await approvedAfter('discard')
   },

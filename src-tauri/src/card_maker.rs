@@ -149,7 +149,7 @@ pub(crate) fn ask(
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
 
-    run(cmd, &claude, text, request_id)
+    run(cmd, &claude, text, request_id, &mut |_| {})
 }
 
 /// Why a `result` event carries no usable answer, for an error message.
@@ -162,7 +162,16 @@ pub(crate) fn failure(result: &Value) -> String {
     runner::failure_reason(outcome, &errors)
 }
 
-fn run(mut cmd: Command, claude: &Path, text: &str, request_id: &str) -> AppResult<Value> {
+/// Start `cmd` (a `claude -p` taking stream-json), send it `text`, and wait
+/// for its `result` event. Every stdout line goes past `on_line` on the way.
+/// Call inside `tracked`, so Cancel can reach it.
+pub(crate) fn run(
+    mut cmd: Command,
+    claude: &Path,
+    text: &str,
+    request_id: &str,
+    on_line: &mut dyn FnMut(&str),
+) -> AppResult<Value> {
     let mut child = cmd
         .spawn()
         .map_err(|e| AppError::Other(format!("Couldn't start Claude Code ({}): {e}", claude.display())))?;
@@ -205,6 +214,7 @@ fn run(mut cmd: Command, claude: &Path, text: &str, request_id: &str) -> AppResu
     let mut result: Option<Value> = None;
     for line in BufReader::new(stdout).lines() {
         let Ok(line) = line else { break };
+        on_line(&line);
         let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
         if event["type"] == "result" {
             result = Some(event);
