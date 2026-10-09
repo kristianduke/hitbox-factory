@@ -6,6 +6,7 @@ import {
   envToText,
   linesFromText,
   profileSummary,
+  stepOk,
   stepProblems,
   useDeleteRunProfile,
   useRunProfiles,
@@ -218,7 +219,7 @@ function RunProfileEditor({
   const plain = (x: Draft) => JSON.stringify({ ...x, steps: x.steps.map(stepOf) })
   const dirty = plain(d) !== plain(saved)
   const steps = d.steps.map(stepOf)
-  const ready = !!d.name.trim() && stepProblems(steps).every((p) => !p.name && !p.command)
+  const ready = !!d.name.trim() && stepProblems(steps).every(stepOk)
 
   function submit() {
     save.mutate(

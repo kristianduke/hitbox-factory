@@ -5,7 +5,7 @@ import type { TranscriptItem } from '../bindings'
 import completeJson from '../fixtures/transcripts/complete.json'
 import { CARD_DENSITY_KEY } from '../lib/cardDensity'
 import { AppStory } from '../mocks/AppStory'
-import { dirtyMain, makeCard, seedBatches, seedDemo, seedRelease } from '../mocks/backend'
+import { dirtyMain, makeCard, seedBatches, seedDemo, seedRelease, seedReleaseNotes } from '../mocks/backend'
 import type { MockBackend } from '../mocks/backend'
 import { dragTo, pickUp } from '../mocks/drag'
 import { watchAdded } from '../mocks/watchAdded'
@@ -2243,6 +2243,42 @@ export const CardRunProfileStepsCancelled: Story = {
     await expect(within(panel).queryByRole('group', { name: 'Approval' })).toBeNull()
     await expect(within(panel).getByRole('tab', { name: /serve, Skipped/ })).toBeInTheDocument()
     await expect(within(panel).getByRole('button', { name: 'Run again' })).toBeInTheDocument()
+  },
+}
+
+let releaseBackend: MockBackend | undefined
+
+/**
+ * The Release example: a check, release notes from Claude (answer and cost
+ * on show), a pause to edit them, then the release with the notes as a file.
+ * The edited notes are what the release gets.
+ */
+export const ProjectRunProfileRelease: Story = {
+  args: {
+    path: '/projects/fighter',
+    seed: (b) => {
+      seedReleaseNotes(b)
+      releaseBackend = b
+      localStorage.setItem(ACTIVE_PROFILE, 'release-notes')
+    },
+  },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'Run Release' }))
+    const panel = await page().findByRole('region', { name: 'Release output' })
+    const approval = await within(panel).findByRole('group', { name: 'Approval' }, { timeout: 8000 })
+    await expect(within(panel).getByRole('tab', { name: /edit-notes, Waiting for approval/ })).toHaveAttribute('aria-selected', 'true')
+    await expect(within(panel).getByRole('tab', { name: 'notes, Done, $0.04' })).toBeInTheDocument()
+    await expect(within(panel).getByRole('log')).toHaveTextContent('Rematch button on the results screen.')
+
+    const notes = within(approval).getByLabelText('Result of notes')
+    await expect((notes as HTMLTextAreaElement).value).toContain('The round timer no longer pauses after a KO.')
+    await userEvent.clear(notes)
+    await userEvent.type(notes, 'Rematch button on the results screen.')
+    await userEvent.click(within(approval).getByRole('button', { name: 'Continue' }))
+    await expect(await within(panel).findByText('Exited with code 0', {}, { timeout: 5000 })).toBeInTheDocument()
+    await expect(within(panel).getByRole('tab', { name: /release, Done/ })).toBeInTheDocument()
+    const run = releaseBackend!.profileRuns.find((r) => r.profileId === 'release-notes')!
+    await expect(run.steps[1].result).toBe('Rematch button on the results screen.')
   },
 }
 

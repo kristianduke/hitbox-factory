@@ -593,7 +593,7 @@ fn execute<H: Host>(host: &H, plan: &Plan) -> Ending {
                     if let (Some(text), Some(before)) = (edited, i.checked_sub(1)) {
                         if result(host, id, before).is_some() {
                             set_result(host, id, before, text, None);
-                            system(host, id, format!("Edited {}'s result.", steps[before].name()));
+                            system(host, id, format!("Edited the result of {}.", steps[before].name()));
                         }
                     }
                     step_moved(host, id, i, StepStatus::Done, None);

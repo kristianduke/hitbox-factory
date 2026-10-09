@@ -1,33 +1,62 @@
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
-import { stepProblems } from '../../api/profiles'
+import { STEP_MODELS, stepProblems } from '../../api/profiles'
 import type { ProfileStep } from '../../bindings'
 import { cx } from '../../lib/cx'
 import { Button } from '../ui/Button'
 import { fieldClass } from '../ui/Field'
 import { IconButton } from '../ui/IconButton'
+import { Segmented } from '../ui/Segmented'
 import { Select } from '../ui/Select'
 import { TextField } from '../ui/TextField'
+import { Toggle } from '../ui/Toggle'
 
 /**
- * A step as the editor holds it: a key for the list, and the command kept
- * while the type is Approve, so switching back loses nothing.
+ * A step as the editor holds it: a key for the list, and every type's
+ * settings kept while it's another type, so switching back loses nothing.
+ * The budget is as typed.
  */
 export interface StepDraft {
   key: string
   kind: ProfileStep['kind']
   name: string
   command: string
+  prompt: string
+  model: string
+  budget: string
+  allowEdits: boolean
 }
 
 let nextKey = 0
 const newKey = () => `step-${++nextKey}`
 
+const blank = { command: '', prompt: '', model: 'sonnet', budget: '', allowEdits: false }
+
 export function stepDraft(s: ProfileStep): StepDraft {
-  return { key: newKey(), kind: s.kind, name: s.name, command: s.kind === 'command' ? s.command : '' }
+  const d: StepDraft = { ...blank, key: newKey(), kind: s.kind, name: s.name }
+  if (s.kind === 'command') d.command = s.command
+  if (s.kind === 'claude') {
+    Object.assign(d, { prompt: s.prompt, model: s.model, budget: s.budgetUsd === null ? '' : String(s.budgetUsd), allowEdits: s.allowEdits })
+  }
+  return d
 }
 
 export function stepOf(d: StepDraft): ProfileStep {
-  return d.kind === 'command' ? { kind: 'command', name: d.name.trim(), command: d.command } : { kind: 'approve', name: d.name.trim() }
+  const name = d.name.trim()
+  switch (d.kind) {
+    case 'command':
+      return { kind: 'command', name, command: d.command }
+    case 'approve':
+      return { kind: 'approve', name }
+    case 'claude':
+      return {
+        kind: 'claude',
+        name,
+        prompt: d.prompt,
+        model: d.model,
+        budgetUsd: d.budget.trim() ? Number(d.budget.trim().replace(/^\$/, '')) : null,
+        allowEdits: d.allowEdits,
+      }
+  }
 }
 
 /** A name no other step has: `step-2`, `step-3`… */
@@ -40,7 +69,8 @@ function freshName(steps: StepDraft[]): string {
 
 const kinds = [
   { value: 'command', label: 'Command', description: 'Runs a command. Must succeed for the next step to start.' },
-  { value: 'approve', label: 'Approve', description: 'Pauses on the step before it, for you to continue or cancel.' },
+  { value: 'claude', label: 'Claude', description: 'Asks Claude Code. Its answer is the step’s result.' },
+  { value: 'approve', label: 'Approve', description: 'Pauses on the step before it, for you to check, edit and continue.' },
 ]
 
 const COMMAND_HINT = "Runs in the card's worktree. $PORT is a free port, different for every run."
@@ -58,7 +88,7 @@ export function StepEditor({ steps, onChange }: { steps: StepDraft[]; onChange: 
     ;[next[i], next[i + by]] = [next[i + by], next[i]]
     onChange(next)
   }
-  const add = () => onChange([...steps, { key: newKey(), kind: 'command', name: freshName(steps), command: '' }])
+  const add = () => onChange([...steps, { ...blank, key: newKey(), kind: 'command', name: freshName(steps) }])
   const addButton = (
     <Button size="sm" variant="ghost" icon={Plus} onClick={add} className="self-start">
       Add step
@@ -93,7 +123,7 @@ export function StepEditor({ steps, onChange }: { steps: StepDraft[]; onChange: 
             <li key={s.key} aria-label={`Step ${n}`} className="flex flex-col gap-2 border-b border-line p-3 last:border-b-0">
               <div className="flex items-center gap-2">
                 <span className="w-4 shrink-0 font-mono text-xs text-fg-faint">{n}</span>
-                <div className="w-32 shrink-0">
+                <div className="w-36 shrink-0">
                   <Select
                     aria-label={`Step ${n} type`}
                     value={s.kind}
@@ -141,9 +171,13 @@ export function StepEditor({ steps, onChange }: { steps: StepDraft[]; onChange: 
                     spellCheck={false}
                     className={cx(fieldClass, 'font-mono')}
                   />
+                ) : s.kind === 'claude' ? (
+                  <ClaudeStep n={n} step={s} problem={problem} onChange={(change) => set(i, change)} />
                 ) : (
                   <p className="text-xs text-fg-muted">
-                    {i === 0 ? 'Pauses before anything runs.' : 'Pauses on the output of the step before, to continue or cancel.'}
+                    {i === 0
+                      ? 'Pauses before anything runs.'
+                      : 'Pauses on the output of the step before, to edit its result and continue, or cancel.'}
                   </p>
                 )}
               </div>
@@ -154,7 +188,62 @@ export function StepEditor({ steps, onChange }: { steps: StepDraft[]; onChange: 
       <p className="text-[11px] text-fg-faint">
         In order, each once the one before succeeds. Only the last may keep running, like a dev server. {COMMAND_HINT}
       </p>
+      <p className="text-[11px] text-fg-faint">
+        <code className="font-mono text-fg-muted">{'{{name}}'}</code> in a command, variable or prompt is an earlier
+        step’s result; <code className="font-mono text-fg-muted">{'{{name.file}}'}</code> is a file holding it, safer in
+        commands.
+      </p>
       {addButton}
+    </div>
+  )
+}
+
+/** A Claude step's settings: the prompt, the model, a budget and whether it may edit files. */
+function ClaudeStep({
+  n,
+  step,
+  problem,
+  onChange,
+}: {
+  n: number
+  step: StepDraft
+  problem: { budget?: string }
+  onChange: (change: Partial<StepDraft>) => void
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <textarea
+        aria-label={`Step ${n} prompt`}
+        value={step.prompt}
+        onChange={(e) => onChange({ prompt: e.target.value })}
+        rows={3}
+        placeholder="Write release notes from git log since the last release."
+        className={cx(fieldClass, 'field-sizing-content min-h-20 resize-y leading-relaxed')}
+      />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Segmented label={`Step ${n} model`} value={step.model} onChange={(model) => onChange({ model })} options={STEP_MODELS} />
+        <label className="flex items-center gap-1.5 text-xs text-fg-muted">
+          Budget $
+          <input
+            aria-label={`Step ${n} budget`}
+            aria-invalid={problem.budget ? true : undefined}
+            value={step.budget}
+            onChange={(e) => onChange({ budget: e.target.value })}
+            inputMode="decimal"
+            placeholder="No limit"
+            className={cx(fieldClass, 'w-24 px-2 py-1.5 font-mono', problem.budget && 'border-danger-line')}
+          />
+        </label>
+        <div className="flex items-center gap-2 text-xs text-fg-muted">
+          <Toggle label={`Step ${n} may edit files`} checked={step.allowEdits} onChange={(allowEdits) => onChange({ allowEdits })} />
+          Edit files
+        </div>
+      </div>
+      {problem.budget && <p className="text-xs text-danger">{problem.budget}</p>}
+      <p className="text-[11px] text-fg-faint">
+        {step.allowEdits ? 'May edit files in the run’s folder.' : 'Reads the code and git history only.'} No other commands.
+        The project’s budget still applies.
+      </p>
     </div>
   )
 }

@@ -577,7 +577,7 @@ export class MockBackend {
       if (r.endedAt === null) this.endProfileRun(r, 'stopped')
       return null
     },
-    answer_profile_step: ({ runId, proceed }: Args) => {
+    answer_profile_step: ({ runId, proceed, edited }: Args) => {
       const r = this.profileRuns.find((x) => x.id === runId) ?? this.fail('That run is gone.', 'not_found')
       const resume = this.profilePaused.get(r.id) ?? this.fail("That run isn't waiting for approval.")
       this.profilePaused.delete(r.id)
@@ -586,6 +586,11 @@ export class MockBackend {
         r.steps[i].status = 'done'
         r.status = 'running'
         this.profileLine(r, 'system', 'Continued.', i)
+        const before = r.steps[i - 1]
+        if (typeof edited === 'string' && before?.result != null) {
+          before.result = edited
+          this.profileLine(r, 'system', `Edited the result of ${before.step.name}.`, i)
+        }
         this.emitRun(r)
         resume()
       } else {
@@ -614,12 +619,18 @@ export class MockBackend {
       if (p.name === 'Another step has this name.') this.fail(`Two steps are named “${name}”.`)
       if (p.name) this.fail(`“${name}” isn't a valid step name. Use letters, digits, - and _, starting with a letter.`)
       if (p.command) this.fail(`Step ${n + 1} needs a command.`)
+      if (p.prompt) this.fail(`Step ${n + 1} needs a prompt.`)
+      if (p.budget) this.fail(`Step ${n + 1}'s budget must be more than $0.`)
     })
     return {
       name: i.name.trim(),
       steps: i.steps.map(
         (s): ProfileStep =>
-          s.kind === 'command' ? { ...s, name: s.name.trim(), command: s.command.trim() } : { ...s, name: s.name.trim() },
+          s.kind === 'command'
+            ? { ...s, name: s.name.trim(), command: s.command.trim() }
+            : s.kind === 'claude'
+              ? { ...s, name: s.name.trim(), prompt: s.prompt.trim(), model: s.model.toLowerCase() }
+              : { ...s, name: s.name.trim() },
       ),
       workingDir: (i.workingDir ?? '').trim(),
       env: (i.env ?? []).filter((v) => v.key.trim()),
@@ -664,7 +675,7 @@ export class MockBackend {
       url: profile.url ? fill(profile.url) : null,
       ready: false,
       status: setup && profile.setupCommand ? 'setting_up' : 'running',
-      steps: profile.steps.map((step) => ({ step: structuredClone(step), status: 'waiting', exitCode: null })),
+      steps: profile.steps.map((step) => ({ step: structuredClone(step), status: 'waiting', exitCode: null, result: null, costUsd: null })),
       exitCode: null,
       error: null,
       startedAt: Date.now(),
@@ -681,6 +692,11 @@ export class MockBackend {
     const moved = (i: number, status: StepRun['status'], exitCode: number | null = null) =>
       script.push(() => {
         Object.assign(run.steps[i], { status, exitCode })
+        // A command's result is what it printed.
+        if (status === 'done' && run.steps[i].step.kind === 'command') {
+          const printed = (this.profileOutput.get(run.id) ?? []).filter((l) => l.step === i && l.stream === 'stdout')
+          run.steps[i].result = printed.map((l) => l.text).join('\n')
+        }
         if (status === 'running') run.status = 'running'
         if (exitCode !== null) run.exitCode = exitCode
         this.emitRun(run)
@@ -712,6 +728,23 @@ export class MockBackend {
         if (last) script.push(() => this.endProfileRun(run, 'exited'))
         return
       }
+      if (step.kind === 'claude') {
+        // Claude reads a little, then answers; the answer is the result.
+        moved(i, 'running')
+        const model = step.model.charAt(0).toUpperCase() + step.model.slice(1)
+        say(`${step.name}: asking Claude (${model}, ${step.allowEdits ? 'may edit files' : 'reading only'})`, 'system', i)
+        say('Bash: git log --oneline', 'system', i)
+        say('Read CHANGELOG.md', 'system', i)
+        const answer = claudeAnswer(step.prompt)
+        for (const line of answer.split('\n')) say(line, 'stdout', i)
+        say('Cost $0.04.', 'system', i)
+        script.push(() => {
+          Object.assign(run.steps[i], { status: 'done', result: answer, costUsd: 0.0412 })
+          this.emitRun(run)
+        })
+        if (last) script.push(() => this.endProfileRun(run, 'exited'))
+        return
+      }
       moved(i, 'running')
       say(`${several ? `${step.name}: ` : ''}${fill(step.command)}  (port ${port})`, 'system', i)
       if (!last) {
@@ -730,9 +763,14 @@ export class MockBackend {
           this.emitRun(run)
         })
       } else {
-        // Anything else: does its thing and exits.
-        say('Starting test execution, please wait...', 'stdout', i)
-        say('Passed!  - Failed: 0, Passed: 24, Skipped: 0, Total: 24', 'stdout', i)
+        // Anything else: does its thing and exits. A release, or tests.
+        if (/release/.test(step.command)) {
+          say('Bumped 0.2.0 to 0.2.1, with 3 lines of notes.', 'stdout', i)
+          say('Tagged v0.2.1.', 'stdout', i)
+        } else {
+          say('Starting test execution, please wait...', 'stdout', i)
+          say('Passed!  - Failed: 0, Passed: 24, Skipped: 0, Total: 24', 'stdout', i)
+        }
         moved(i, 'done', 0)
         script.push(() => this.endProfileRun(run, 'exited'))
       }
@@ -953,6 +991,16 @@ function docTree(pages: Record<string, string>): DocNode[] {
 /** Profile run ids, counted across every backend. */
 let profileRunSerial = 0
 
+/** What the mock Claude says to a Claude step's prompt: release notes, or a line of something. */
+function claudeAnswer(prompt: string): string {
+  if (/release notes/i.test(prompt)) {
+    return ['Rematch button on the results screen.', 'The round timer no longer pauses after a KO.', 'Faster loading on the stage select.'].join(
+      '\n',
+    )
+  }
+  return 'Done: nothing stood out.'
+}
+
 function draftProfile(hint: string): RunProfileInput {
   const name = hint.trim().replace(/^the\s+/i, '')
   return {
@@ -1063,6 +1111,31 @@ export function dirtyMain(b: MockBackend, projectId = 'fighter') {
  * The demo, plus a profile of several steps: build, a look at the build
  * before going on, then a preview server.
  */
+/**
+ * The card's Release example: a check, release notes from Claude, a pause to
+ * edit them, then the release with the notes as a file.
+ */
+export const releaseSteps: ProfileStep[] = [
+  { kind: 'command', name: 'check', command: 'npm run check' },
+  {
+    kind: 'claude',
+    name: 'notes',
+    prompt:
+      'Write release notes from git log since the last commit titled Release. One short line per user-facing change, no em dashes, skip internal changes.',
+    model: 'sonnet',
+    budgetUsd: null,
+    allowEdits: false,
+  },
+  { kind: 'approve', name: 'edit-notes' },
+  { kind: 'command', name: 'release', command: 'npm run release -- --bump patch --notes-file {{notes.file}}' },
+]
+
+/** The demo, with the Release example as a run profile. */
+export function seedReleaseNotes(b: MockBackend) {
+  seedDemo(b)
+  b.runProfiles.push(makeProfile({ id: 'release-notes', projectId: 'fighter', name: 'Release', steps: releaseSteps, sortOrder: 3 }))
+}
+
 export function seedRelease(b: MockBackend) {
   seedDemo(b)
   b.runProfiles.push(

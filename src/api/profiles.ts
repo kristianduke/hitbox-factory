@@ -140,10 +140,14 @@ export function useStopProfileRun() {
   return useMutation({ mutationFn: (runId: string) => unwrap(commands.stopProfileRun(runId)) })
 }
 
-/** Answer a run waiting at an approve step: Continue (`proceed`) or Cancel. */
+/**
+ * Answer a run waiting at an approve step: Continue (`proceed`) or Cancel.
+ * `edited` replaces the previous step's result for the steps after.
+ */
 export function useAnswerProfileStep() {
   return useMutation({
-    mutationFn: ({ runId, proceed }: { runId: string; proceed: boolean }) => unwrap(commands.answerProfileStep(runId, proceed)),
+    mutationFn: ({ runId, proceed, edited }: { runId: string; proceed: boolean; edited?: string }) =>
+      unwrap(commands.answerProfileStep(runId, proceed, edited ?? null)),
   })
 }
 
@@ -215,8 +219,15 @@ export function profileSummary(p: { steps: ProfileStep[] }): string {
 /** A step name: a short identifier (`build`, `run-tests`), as the backend checks it. */
 export const STEP_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
 
-/** What's wrong with each step's name and command, if anything; the backend checks the same. */
-export function stepProblems(steps: ProfileStep[]): { name?: string; command?: string }[] {
+export interface StepProblem {
+  name?: string
+  command?: string
+  prompt?: string
+  budget?: string
+}
+
+/** What's wrong with each step, if anything; the backend checks the same. */
+export function stepProblems(steps: ProfileStep[]): StepProblem[] {
   return steps.map((s, i) => {
     const name = s.name.trim()
     return {
@@ -228,9 +239,20 @@ export function stepProblems(steps: ProfileStep[]): { name?: string; command?: s
             ? 'Another step has this name.'
             : undefined,
       command: s.kind === 'command' && !s.command.trim() ? 'Needs a command.' : undefined,
+      prompt: s.kind === 'claude' && !s.prompt.trim() ? 'Needs a prompt.' : undefined,
+      budget: s.kind === 'claude' && s.budgetUsd !== null && !(s.budgetUsd > 0) ? 'Dollars, more than 0.' : undefined,
     }
   })
 }
+
+/** No problems at all. */
+export const stepOk = (p: StepProblem) => !p.name && !p.command && !p.prompt && !p.budget
+
+/** The models a Claude step may run on. */
+export const STEP_MODELS = [
+  { value: 'sonnet', label: 'Sonnet' },
+  { value: 'opus', label: 'Opus' },
+]
 
 /** `KEY=value` lines, as the profile editor shows environment variables. */
 export function envToText(env: { key: string; value: string }[]): string {
