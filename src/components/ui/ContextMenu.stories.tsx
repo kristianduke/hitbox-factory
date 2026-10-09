@@ -129,6 +129,17 @@ export const OutsideClickCloses: Story = {
   },
 }
 
+/** Scrolling closes it; a scroll the page makes itself (focus scrolling into view) doesn't. */
+export const ScrollCloses: Story = {
+  play: async ({ canvasElement }) => {
+    await openMenu(canvasElement)
+    window.dispatchEvent(new Event('scroll'))
+    await expect(page().getByRole('menu')).toBeInTheDocument()
+    document.body.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 }))
+    await waitFor(() => expect(page().queryByRole('menu')).toBeNull())
+  },
+}
+
 /** Opened in the window's corner: it shifts left and opens upward, staying inside. */
 export const NearTheEdge: Story = {
   play: async ({ canvasElement }) => {

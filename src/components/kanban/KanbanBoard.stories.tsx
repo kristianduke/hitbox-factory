@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
-import { LayoutTemplate } from 'lucide-react'
+import { ArrowRight, LayoutTemplate, Maximize2 } from 'lucide-react'
 import { KanbanBoard } from './KanbanBoard'
 import type { KanbanColumnData, KanbanMove } from './KanbanBoard'
 import { KanbanCard } from './KanbanCard'
@@ -150,6 +150,20 @@ function Board({
     })
   }
 
+  /** The right click menu's Move to: the card goes to the foot of that column. */
+  function moveTo(t: Task, toColumnId: string) {
+    const fromColumnId = columns.find((c) => c.items.some((i) => i.id === t.id))!.id
+    const target = columns.find((c) => c.id === toColumnId)!
+    setColumns((cols) =>
+      cols.map((c) => {
+        if (c.id === fromColumnId) return { ...c, items: c.items.filter((i) => i.id !== t.id) }
+        if (c.id === toColumnId) return { ...c, items: [...c.items, t] }
+        return c
+      }),
+    )
+    onMove({ itemId: t.id, fromColumnId, toColumnId, toIndex: target.items.length })
+  }
+
   function remove() {
     if (editing?.kind !== 'edit') return
     setColumns((cols) => cols.map((c) => ({ ...c, items: c.items.filter((i) => i.id !== editing.id) })))
@@ -166,6 +180,13 @@ function Board({
         onOpenCard={(t) => setEditing({ kind: 'edit', id: t.id })}
         onAddCard={(columnId) => setEditing({ kind: 'new', columnId })}
         addActions={[{ label: 'Template', icon: LayoutTemplate, onSelect: onTemplate }]}
+        cardMenu={(t) => [
+          { label: 'Open', icon: Maximize2, onSelect: () => setEditing({ kind: 'edit', id: t.id }) },
+          'separator',
+          ...columns
+            .filter((c) => !c.items.some((i) => i.id === t.id))
+            .map((c) => ({ label: `Move to ${c.title}`, icon: ArrowRight, onSelect: () => moveTo(t, c.id) })),
+        ]}
         renderCard={(t) => (
           <KanbanCard
             code={t.id}
@@ -257,6 +278,33 @@ export const KeyboardMove: Story = {
 
 // The editor is portalled to <body>, so these query the whole document.
 const page = () => within(document.body)
+
+/** Right click a card: its menu at the pointer; arrows and Enter pick Move to Done. */
+export const RightClickMenu: Story = {
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    const card = canvas.getByText('Frame data table').closest('[role="button"]') as HTMLElement
+    await userEvent.pointer({ keys: '[MouseRight]', target: card })
+    const menu = await page().findByRole('menu', { name: 'Card actions' })
+    // Its own column isn't offered.
+    await expect(within(menu).queryByRole('menuitem', { name: 'Move to Backlog' })).toBeNull()
+    await userEvent.keyboard('{End}{Enter}')
+    await waitFor(() => expect(page().queryByRole('menu')).toBeNull())
+    await expect(args.onMove).toHaveBeenCalledWith(
+      expect.objectContaining({ itemId: 'HB-102', fromColumnId: 'backlog', toColumnId: 'done' }),
+    )
+    await expect(within(canvas.getByRole('region', { name: 'Done' })).getByText('Frame data table')).toBeInTheDocument()
+
+    // Open, from the menu: the same as a click. Escape on a menu closes only the menu.
+    await userEvent.pointer({ keys: '[MouseRight]', target: canvas.getByText('Onion skinning') })
+    await page().findByRole('menu', { name: 'Card actions' })
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(page().queryByRole('menu')).toBeNull())
+    await userEvent.pointer({ keys: '[MouseRight]', target: canvas.getByText('Onion skinning') })
+    await userEvent.click(await page().findByRole('menuitem', { name: 'Open' }))
+    await expect(await page().findByRole('dialog', { name: 'Edit Onion skinning' })).toBeInTheDocument()
+  },
+}
 
 /** Enter on a focused card opens the editor; Escape (nothing changed) closes and hands focus back. */
 export const OpenWithKeyboard: Story = {

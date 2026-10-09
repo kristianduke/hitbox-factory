@@ -45,7 +45,7 @@ export function menuPoint(e: MouseEvent): ContextMenuPoint {
  *
  * Portalled to <body> at `z-70`, so it opens over dialogs too, and kept inside
  * the window: near the right edge it shifts left, near the foot it opens
- * upward. Closes on a click outside, Escape, Tab, scrolling, the window
+ * upward. Closes on a click outside, Escape, Tab, scrolling (the wheel), the window
  * resizing or losing focus, and on picking an item (closed before the item
  * runs). Focus returns to where it was.
  *
@@ -92,17 +92,19 @@ export function ContextMenu({
     menu.focus()
 
     const close = () => onCloseRef.current()
-    const onDown = (e: PointerEvent) => {
+    const outside = (e: Event) => {
       if (!menu.contains(e.target as Node)) close()
     }
-    // Capture: a scroll anywhere (a column, the board) moves what the menu was opened on.
-    document.addEventListener('pointerdown', onDown, true)
-    window.addEventListener('scroll', close, true)
+    document.addEventListener('pointerdown', outside, true)
+    // Scrolling anywhere (a column, the board) moves what the menu was opened
+    // on. The wheel, not `scroll`: the right click's own focus can scroll a
+    // half-hidden card into view, and that mustn't close the menu it opened.
+    window.addEventListener('wheel', outside, { capture: true, passive: true })
     window.addEventListener('resize', close)
     window.addEventListener('blur', close)
     return () => {
-      document.removeEventListener('pointerdown', onDown, true)
-      window.removeEventListener('scroll', close, true)
+      document.removeEventListener('pointerdown', outside, true)
+      window.removeEventListener('wheel', outside, true)
       window.removeEventListener('resize', close)
       window.removeEventListener('blur', close)
       // Back to where focus was, unless something else (a dialog) has taken it.
