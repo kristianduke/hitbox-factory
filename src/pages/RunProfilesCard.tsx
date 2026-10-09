@@ -1,7 +1,16 @@
 import { useState } from 'react'
 import { Pencil, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { errorMessage } from '../api/client'
-import { envFromText, envToText, linesFromText, useDeleteRunProfile, useRunProfiles, useSaveRunProfile } from '../api/profiles'
+import {
+  envFromText,
+  envToText,
+  linesFromText,
+  profileSummary,
+  stepProblems,
+  useDeleteRunProfile,
+  useRunProfiles,
+  useSaveRunProfile,
+} from '../api/profiles'
 import type { RunProfile, RunProfileInput } from '../bindings'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
@@ -10,6 +19,8 @@ import type { ContextMenuPoint } from '../components/ui/ContextMenu'
 import { Dialog } from '../components/ui/Dialog'
 import { IconButton } from '../components/ui/IconButton'
 import { Spinner } from '../components/ui/Loading'
+import { StepEditor, stepDraft, stepOf } from '../components/run/StepEditor'
+import type { StepDraft } from '../components/run/StepEditor'
 import { Overlay } from '../components/ui/Overlay'
 import { TextAreaField } from '../components/ui/TextAreaField'
 import { TextField } from '../components/ui/TextField'
@@ -69,7 +80,7 @@ export function RunProfilesCard({ projectId }: { projectId: string }) {
             >
               <div className="min-w-0 flex-1">
                 <p className="text-sm text-fg">{p.name}</p>
-                <p className="mt-0.5 truncate font-mono text-xs text-fg-secondary">{p.command}</p>
+                <p className="mt-0.5 truncate font-mono text-xs text-fg-secondary">{profileSummary(p)}</p>
                 <p className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-fg-faint">
                   <span>in {p.workingDir || 'the repository root'}</span>
                   {p.setupCommand && (
@@ -166,7 +177,7 @@ export function RunProfilesCard({ projectId }: { projectId: string }) {
 
 interface Draft {
   name: string
-  command: string
+  steps: StepDraft[]
   workingDir: string
   url: string
   setupCommand: string
@@ -177,7 +188,7 @@ interface Draft {
 function draftOf(p: RunProfile | RunProfileInput | null): Draft {
   return {
     name: p?.name ?? '',
-    command: p?.command ?? '',
+    steps: (p?.steps ?? [{ kind: 'command', name: 'run', command: '' }]).map(stepDraft),
     workingDir: p?.workingDir ?? '',
     url: p?.url ?? '',
     setupCommand: p?.setupCommand ?? '',
@@ -203,8 +214,11 @@ function RunProfileEditor({
   const saved = draftOf(profile)
   const [d, setD] = useState<Draft>(() => (draft ? draftOf(draft) : saved))
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }))
-  // A draft isn't saved yet, so it counts as changes.
-  const dirty = JSON.stringify(d) !== JSON.stringify(saved)
+  // A draft isn't saved yet, so it counts as changes. Step keys aren't.
+  const plain = (x: Draft) => JSON.stringify({ ...x, steps: x.steps.map(stepOf) })
+  const dirty = plain(d) !== plain(saved)
+  const steps = d.steps.map(stepOf)
+  const ready = !!d.name.trim() && stepProblems(steps).every((p) => !p.name && !p.command)
 
   function submit() {
     save.mutate(
@@ -212,7 +226,7 @@ function RunProfileEditor({
         id: profile?.id,
         input: {
           name: d.name,
-          command: d.command,
+          steps,
           workingDir: d.workingDir,
           url: d.url.trim() || null,
           setupCommand: d.setupCommand.trim() || null,
@@ -245,7 +259,7 @@ function RunProfileEditor({
           <Button
             variant="primary"
             loading={save.isPending}
-            disabled={!d.name.trim() || !d.command.trim()}
+            disabled={!ready}
             onClick={submit}
           >
             {profile ? 'Save profile' : 'Add profile'}
@@ -257,18 +271,11 @@ function RunProfileEditor({
         className="flex flex-col gap-5"
         onSubmit={(e) => {
           e.preventDefault()
-          if (d.name.trim() && d.command.trim()) submit()
+          if (ready) submit()
         }}
       >
         <TextField label="Name" value={d.name} onChange={(v) => set('name', v)} placeholder="Dev server" autoFocus />
-        <TextField
-          label="Command"
-          value={d.command}
-          onChange={(v) => set('command', v)}
-          placeholder="npm run dev -- --port $PORT"
-          className="[&_input]:font-mono"
-          hint="Runs in the card's worktree. $PORT is a free port, different for every run."
-        />
+        <StepEditor steps={d.steps} onChange={(v) => set('steps', v)} />
         <div className="grid gap-3 sm:grid-cols-2">
           <TextField
             label="Working folder"

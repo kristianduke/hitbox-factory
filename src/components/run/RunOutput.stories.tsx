@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
-import type { OutputLine, ProfileRun } from '../../bindings'
+import type { OutputLine, ProfileRun, StepRun } from '../../bindings'
 import { RunOutput } from './RunOutput'
 
 const meta = {
@@ -23,6 +23,7 @@ const run = (r: Partial<ProfileRun> = {}): ProfileRun => ({
   url: 'http://localhost:5174',
   ready: true,
   status: 'running',
+  steps: [{ step: { kind: 'command', name: 'run', command: 'npm run dev -- --port $PORT' }, status: 'running', exitCode: null }],
   exitCode: null,
   error: null,
   startedAt: Date.now() - 60_000,
@@ -42,7 +43,9 @@ const script: [OutputLine['stream'], string][] = [
   ['stdout', 'VITE v6.2.0  ready in 312 ms'],
   ['stdout', '➜  Local:   http://localhost:5174/'],
 ]
-const lines = (n = script.length): OutputLine[] => script.slice(0, n).map(([stream, text], seq) => ({ seq, stream, text }))
+// Setup's lines, then the one step's.
+const lines = (n = script.length): OutputLine[] =>
+  script.slice(0, n).map(([stream, text], seq) => ({ seq, stream, text, step: seq < 4 ? null : 0 }))
 
 /**
  * Lines arriving one by one, as `profile-output` events would deliver them,
@@ -62,7 +65,7 @@ function LiveOutput({ onStop, onOpenUrl }: { onStop: () => void; onOpenUrl: (url
     <RunOutput
       className="w-[40rem]"
       run={run({ status, ready: count >= script.length, endedAt: stopped ? Date.now() : null })}
-      lines={stopped ? [...shown, { seq: shown.length, stream: 'system', text: 'Stopped.' }] : shown}
+      lines={stopped ? [...shown, { seq: shown.length, stream: 'system', text: 'Stopped.', step: 0 }] : shown}
       onStop={() => {
         setStopped(true)
         onStop()
@@ -106,9 +109,9 @@ export const Exited: Story = {
       className="w-[40rem]"
       run={run({ profileName: 'Edit mode tests', url: null, status: 'exited', exitCode: 0, endedAt: Date.now() })}
       lines={[
-        { seq: 0, stream: 'system', text: 'dotnet test  (port 5175)' },
-        { seq: 1, stream: 'stdout', text: 'Passed!  - Failed: 0, Passed: 24, Skipped: 0, Total: 24' },
-        { seq: 2, stream: 'system', text: 'Exited with code 0.' },
+        { seq: 0, stream: 'system', text: 'dotnet test  (port 5175)', step: 0 },
+        { seq: 1, stream: 'stdout', text: 'Passed!  - Failed: 0, Passed: 24, Skipped: 0, Total: 24', step: 0 },
+        { seq: 2, stream: 'system', text: 'Exited with code 0.', step: 0 },
       ]}
       onRunAgain={fn()}
     />
@@ -121,13 +124,144 @@ export const SetupFailed: Story = {
       className="w-[40rem]"
       run={run({ status: 'failed', ready: false, error: 'Setup failed (exit code 1).', endedAt: Date.now() })}
       lines={[
-        { seq: 0, stream: 'system', text: 'Setup: npm install' },
-        { seq: 1, stream: 'stderr', text: 'npm error code ERESOLVE' },
-        { seq: 2, stream: 'stderr', text: 'npm error ERESOLVE unable to resolve dependency tree' },
-        { seq: 3, stream: 'system', text: 'Setup failed (exit code 1).' },
+        { seq: 0, stream: 'system', text: 'Setup: npm install', step: null },
+        { seq: 1, stream: 'stderr', text: 'npm error code ERESOLVE', step: null },
+        { seq: 2, stream: 'stderr', text: 'npm error ERESOLVE unable to resolve dependency tree', step: null },
+        { seq: 3, stream: 'system', text: 'Setup failed (exit code 1).', step: null },
       ]}
       onOpenUrl={fn()}
       onRunAgain={fn()}
     />
   ),
+}
+
+// ------------------------------------------------------------------ steps
+
+const step = (name: string, status: StepRun['status'], command: string | null = `npm run ${name}`, exitCode: number | null = null): StepRun => ({
+  step: command === null ? { kind: 'approve', name } : { kind: 'command', name, command },
+  status,
+  exitCode,
+})
+
+const out = (rows: [number | null, OutputLine['stream'], string][]): OutputLine[] =>
+  rows.map(([s, stream, text], seq) => ({ seq, stream, text, step: s }))
+
+const releaseLines = out([
+  [null, 'system', 'Setup: npm ci'],
+  [null, 'stdout', 'added 312 packages in 4s'],
+  [0, 'system', 'build: npm run build  (port 5174)'],
+  [0, 'stdout', 'vite v6.2.0 building for production...'],
+  [0, 'stdout', '✓ 214 modules transformed.'],
+  [0, 'stdout', 'dist/index.html  0.46 kB'],
+  [1, 'system', 'check: waiting for Continue or Cancel.'],
+])
+
+/** Three commands; the second failed, so the third never ran. Its output shows first. */
+export const StepFailed: Story = {
+  render: () => (
+    <RunOutput
+      className="w-[40rem]"
+      run={run({
+        profileName: 'Release',
+        url: null,
+        status: 'failed',
+        error: 'test failed (exit code 1).',
+        exitCode: 1,
+        endedAt: Date.now(),
+        steps: [step('build', 'done', 'npm run build', 0), step('test', 'failed', 'npm test', 1), step('serve', 'skipped')],
+      })}
+      lines={out([
+        [0, 'system', 'build: npm run build  (port 5174)'],
+        [0, 'stdout', '✓ built in 1.20s'],
+        [1, 'system', 'test: npm test  (port 5174)'],
+        [1, 'stderr', 'FAIL  src/hitbox.test.ts > hitboxes overlap'],
+        [1, 'system', 'test failed (exit code 1).'],
+      ])}
+      onRunAgain={fn()}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    const tabs = c.getByRole('tablist', { name: 'Steps' })
+    await expect(within(tabs).getByRole('tab', { name: /test, Failed, exit code 1/ })).toHaveAttribute('aria-selected', 'true')
+    await expect(within(tabs).getByRole('tab', { name: /serve, Skipped/ })).toBeInTheDocument()
+    const log = c.getByRole('log')
+    await expect(within(log).getByText(/hitboxes overlap/)).toBeInTheDocument()
+    await expect(within(log).queryByText(/built in/)).toBeNull()
+
+    await userEvent.click(within(tabs).getByRole('tab', { name: /build, Done/ }))
+    await expect(within(log).getByText(/built in/)).toBeInTheDocument()
+    await expect(within(log).queryByText(/hitboxes overlap/)).toBeNull()
+    await userEvent.click(within(tabs).getByRole('tab', { name: /serve/ }))
+    await expect(within(log).getByText('Skipped.')).toBeInTheDocument()
+  },
+}
+
+/**
+ * Paused at an approve step: the step before it shows, with Continue and
+ * Cancel. Setup's output has a tab of its own.
+ */
+export const AwaitingApproval: StoryObj<{ onAnswer: (proceed: boolean) => void; onStop: () => void }> = {
+  args: { onAnswer: fn(), onStop: fn() },
+  render: (args) => (
+    <RunOutput
+      className="w-[40rem]"
+      run={run({
+        profileName: 'Release',
+        ready: false,
+        status: 'awaiting_approval',
+        steps: [step('build', 'done', 'npm run build', 0), step('check', 'awaiting_approval', null), step('serve', 'waiting')],
+      })}
+      lines={releaseLines}
+      onAnswer={args.onAnswer}
+      onStop={args.onStop}
+      onOpenUrl={fn()}
+    />
+  ),
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await expect(c.getAllByText('Waiting for approval')[0]).toBeInTheDocument()
+    await expect(c.getByRole('tab', { name: /check, Waiting for approval/ })).toHaveAttribute('aria-selected', 'true')
+    // The build's output, to check before going on.
+    const log = c.getByRole('log')
+    await expect(within(log).getByText(/0\.46 kB/)).toBeInTheDocument()
+    await expect(within(log).queryByText(/added 312 packages/)).toBeNull()
+
+    const approval = c.getByRole('group', { name: 'Approval' })
+    await userEvent.click(within(approval).getByRole('button', { name: 'Continue' }))
+    await expect(args.onAnswer).toHaveBeenCalledWith(true)
+    await userEvent.click(within(approval).getByRole('button', { name: 'Cancel' }))
+    await expect(args.onAnswer).toHaveBeenLastCalledWith(false)
+
+    await userEvent.click(c.getByRole('tab', { name: 'Setup' }))
+    await expect(within(log).getByText(/added 312 packages/)).toBeInTheDocument()
+    // Still answerable from any step.
+    await expect(within(approval).getByRole('button', { name: 'Continue' })).toBeInTheDocument()
+  },
+}
+
+/** Cancelled at the approve step: ended, not failed; the rest skipped. */
+export const Cancelled: Story = {
+  render: () => (
+    <RunOutput
+      className="w-[40rem]"
+      run={run({
+        profileName: 'Release',
+        ready: false,
+        status: 'cancelled',
+        endedAt: Date.now(),
+        exitCode: 0,
+        steps: [step('build', 'done', 'npm run build', 0), step('check', 'cancelled', null), step('serve', 'skipped')],
+      })}
+      lines={[...releaseLines, { seq: releaseLines.length, stream: 'system', text: 'Cancelled.', step: 1 }]}
+      onRunAgain={fn()}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getAllByText('Cancelled')[0]).toBeInTheDocument()
+    await expect(c.queryByRole('group', { name: 'Approval' })).toBeNull()
+    await expect(c.getByRole('tab', { name: /check, Cancelled/ })).toHaveAttribute('aria-selected', 'true')
+    await expect(c.getByRole('button', { name: 'Run again' })).toBeInTheDocument()
+  },
 }

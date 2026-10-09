@@ -97,6 +97,8 @@ export function ProjectLayout() {
             activeId={active?.id}
             onPick={pick}
             running={live.map((r) => r.profileId)}
+            waiting={live.filter((r) => r.status === 'awaiting_approval').map((r) => r.profileId)}
+            onReview={() => setOutputFor(projectId)}
             starting={start.isPending}
             stopping={stop.isPending}
             onRun={() => active && run(active.id)}

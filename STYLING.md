@@ -119,7 +119,8 @@ Run profiles (`src/components/run/`) run a card's work from its worktree, or the
 | --- | --- |
 | `RunButton` | Runs one profile straight away, or opens a menu (upward, for footers) to pick one of several; "Run setup again" for profiles whose setup has run. Asks first while an agent is working on the card. |
 | `RunControl` | The project bar's JetBrains-style control: a `Select` for the active profile and a Play button that becomes Stop while it runs. Renders nothing without profiles. |
-| `RunOutput` | A run's live output: state dot, port, Open (the URL) and Stop / Run again on top; lines below (stderr in warn, the app's own notes faint, prefixed `›`), following new ones unless you've scrolled up. |
+| `RunOutput` | A run's live output: state dot, port, Open (the URL) and Stop / Run again on top; lines below (stderr in warn, the app's own notes faint, prefixed `›`), following new ones unless you've scrolled up. A run of several steps gets a tab per step (status icon, name) showing that step's output; an approve step shows the step before it, with Continue and Cancel in a warn bar while it waits. |
+| `StepEditor` | A profile's steps. One command step is a plain Command field; more become a numbered list with a type `Select`, a name, the command, and move up / down / remove. Name clashes show on the step. |
 
 Status colour language: **accent** = an agent is working or finished well, **warn** = waiting on you, **danger** = failed, neutral = idle.
 

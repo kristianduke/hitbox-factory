@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, RefreshCw, SquareTerminal } from 'lucide-react'
+import { ChevronDown, Hand, RefreshCw, SquareTerminal } from 'lucide-react'
+import { profileSummary } from '../../api/profiles'
 import type { RunProfile } from '../../bindings'
 import { cx } from '../../lib/cx'
+import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
 import { IconButton } from '../ui/IconButton'
@@ -16,12 +18,14 @@ interface Choice {
  * One profile runs straight away; several open a menu to pick from. Profiles
  * whose setup has run offer "Run setup again" (in the same menu, or behind
  * the chevron when there's only one). While an agent is working on the card
- * it asks first: the agent is using that folder.
+ * it asks first: the agent is using that folder. A run paused at an approve
+ * step shows as waiting.
  */
 export function RunButton({
   profiles,
   setupRan = [],
   running = [],
+  waiting = [],
   agentWorking = false,
   cardCode,
   pending = false,
@@ -32,6 +36,8 @@ export function RunButton({
   setupRan?: string[]
   /** Profiles running on this card now. */
   running?: string[]
+  /** Of those, the ones paused at an approve step. */
+  waiting?: string[]
   /** An agent is working on the card: warn before running. */
   agentWorking?: boolean
   cardCode?: string
@@ -56,12 +62,13 @@ export function RunButton({
   const canSetUpAgain = (p: RunProfile) => setupRan.includes(p.id) && (!!p.setupCommand || p.copyFiles.length > 0)
   const items = profiles.flatMap((p) => {
     const busy = running.includes(p.id)
-    const list = [{ key: p.id, label: p.name, hint: busy ? 'Running' : p.command, choice: { profileId: p.id, rerunSetup: false }, busy }]
+    const state = waiting.includes(p.id) ? 'Waiting for approval' : 'Running'
+    const list = [{ key: p.id, label: p.name, hint: busy ? state : profileSummary(p), choice: { profileId: p.id, rerunSetup: false }, busy }]
     if (canSetUpAgain(p)) {
       list.push({
         key: `${p.id}-setup`,
         label: profiles.length === 1 ? 'Run setup again' : `${p.name}: run setup again`,
-        hint: busy ? 'Running' : (p.setupCommand ?? 'Copy local files again'),
+        hint: busy ? state : (p.setupCommand ?? 'Copy local files again'),
         choice: { profileId: p.id, rerunSetup: true },
         busy,
       })
@@ -80,13 +87,18 @@ export function RunButton({
 
   return (
     <div ref={wrapper} className="relative flex items-center">
+      {profiles.some((p) => waiting.includes(p.id)) && (
+        <Badge tone="warn" icon={Hand} className="mr-2">
+          Waiting for approval
+        </Badge>
+      )}
       {single ? (
         <>
           <Button
             icon={SquareTerminal}
             loading={pending}
             disabled={singleBusy}
-            title={singleBusy ? `${single.name} is running` : single.command}
+            title={singleBusy ? `${single.name} is running` : profileSummary(single)}
             onClick={() => pick({ profileId: single.id, rerunSetup: false })}
           >
             Run {single.name}

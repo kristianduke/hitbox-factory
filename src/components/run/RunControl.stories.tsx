@@ -39,8 +39,9 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-const profile = (p: Partial<RunProfile> & Pick<RunProfile, 'id' | 'name' | 'command'>): RunProfile => ({
+const profile = ({ command, ...p }: Partial<RunProfile> & Pick<RunProfile, 'id' | 'name'> & { command: string }): RunProfile => ({
   projectId: 'fighter',
+  steps: [{ kind: 'command', name: 'run', command }],
   workingDir: '',
   env: [],
   url: null,
@@ -127,4 +128,17 @@ export const Running: Story = {
 /** Starting: Play spins until the run is under way. */
 export const Starting: Story = {
   args: { profiles: [web], starting: true },
+}
+
+/** The active profile is paused at an approve step: Waiting brings up its output to answer. */
+export const WaitingForApproval: Story = {
+  args: { profiles: [web, tests], activeId: 'web', running: ['web'], waiting: ['web'], onReview: fn() },
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'Waiting' }))
+    await expect(args.onReview).toHaveBeenCalledOnce()
+    await expect(c.getByRole('button', { name: 'Stop Web preview' })).toBeInTheDocument()
+    await userEvent.click(c.getByRole('combobox', { name: 'Run profile' }))
+    await expect(body().getByRole('option', { name: /Web preview\s*Waiting for approval/ })).toBeInTheDocument()
+  },
 }

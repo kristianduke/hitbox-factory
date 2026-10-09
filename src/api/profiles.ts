@@ -2,7 +2,7 @@ import { useEffect, useReducer } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { commands, events } from '../bindings'
-import type { OutputLine, ProfileRun, RunProfile, RunProfileInput } from '../bindings'
+import type { OutputLine, ProfileRun, ProfileStep, RunProfile, RunProfileInput } from '../bindings'
 import { unwrap } from './client'
 
 export const profileKeys = {
@@ -140,6 +140,13 @@ export function useStopProfileRun() {
   return useMutation({ mutationFn: (runId: string) => unwrap(commands.stopProfileRun(runId)) })
 }
 
+/** Answer a run waiting at an approve step: Continue (`proceed`) or Cancel. */
+export function useAnswerProfileStep() {
+  return useMutation({
+    mutationFn: ({ runId, proceed }: { runId: string; proceed: boolean }) => unwrap(commands.answerProfileStep(runId, proceed)),
+  })
+}
+
 /**
  * Put a run in its card's list, or its project's for the main folder. A new
  * run of a profile replaces that profile's ended one, as the backend does.
@@ -197,6 +204,33 @@ export function useProfileEvents() {
 }
 
 // ------------------------------------------------------------- the editor
+
+/** What a profile runs, in a line: its command, or its steps by name. */
+export function profileSummary(p: { steps: ProfileStep[] }): string {
+  const [first] = p.steps
+  if (p.steps.length === 1 && first.kind === 'command') return first.command
+  return p.steps.map((s) => s.name).join(' › ')
+}
+
+/** A step name: a short identifier (`build`, `run-tests`), as the backend checks it. */
+export const STEP_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
+
+/** What's wrong with each step's name and command, if anything; the backend checks the same. */
+export function stepProblems(steps: ProfileStep[]): { name?: string; command?: string }[] {
+  return steps.map((s, i) => {
+    const name = s.name.trim()
+    return {
+      name: !name
+        ? 'Needs a name.'
+        : !STEP_NAME.test(name)
+          ? 'Letters, digits, - and _, starting with a letter.'
+          : steps.some((o, j) => j < i && o.name.trim().toLowerCase() === name.toLowerCase())
+            ? 'Another step has this name.'
+            : undefined,
+      command: s.kind === 'command' && !s.command.trim() ? 'Needs a command.' : undefined,
+    }
+  })
+}
 
 /** `KEY=value` lines, as the profile editor shows environment variables. */
 export function envToText(env: { key: string; value: string }[]): string {
