@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { useProjects } from '../api/queries'
 import { useCardDiff, useRateLimit, useRunEvents, useRuns, useSendRunMessage, useStopRun } from '../api/runs'
-import type { Run } from '../bindings'
+import type { CardDiff, Run } from '../bindings'
 import { AgentGrid } from '../components/agent/AgentGrid'
 import { DiffView } from '../components/agent/DiffView'
 import { formatAgo, formatCost, formatDuration } from '../components/agent/format'
@@ -189,11 +189,40 @@ export function RunListItem({
   )
 }
 
-/** One working agent in the grid: who it is, its live transcript, Stop. */
+/**
+ * The card's changes (not just this run's), the same view as on the card.
+ * Polled while the run is live, so Changes shows up once the agent first
+ * writes, not only at run milestones. The run's end refreshes it one last time.
+ */
+function useRunChanges(run: Run) {
+  const [open, setOpen] = useState(false)
+  const diff = useCardDiff(run.cardId, run.status === 'running')
+  const hasChanges = !!diff.data && diff.data.source !== 'none' && diff.data.files.length > 0
+  return { diff: diff.data, hasChanges, open, setOpen }
+}
+
+function ChangesOverlay({ run, diff, open, onClose }: { run: Run; diff: CardDiff | undefined; open: boolean; onClose: () => void }) {
+  if (!diff) return null
+  return (
+    <Overlay
+      open={open}
+      onClose={onClose}
+      eyebrow={run.cardCode}
+      title={`Changes: ${run.cardTitle}`}
+      description={run.status === 'running' ? 'Updating while the agent works.' : 'Everything changed on this card, across all its runs.'}
+      size="xl"
+    >
+      <DiffView diff={diff} className="h-[70vh]" />
+    </Overlay>
+  )
+}
+
+/** One working agent in the grid: who it is, its live transcript, its changes, Stop. */
 function RunTile({ run, project, onOpen }: { run: Run; project: string; onOpen: (id: string) => void }) {
   const events = useRunEvents(run.id)
   const stop = useStopRun()
   const toast = useToast()
+  const changes = useRunChanges(run)
   return (
     <article
       aria-label={`${run.cardCode} ${run.cardTitle}`}
@@ -206,6 +235,9 @@ function RunTile({ run, project, onOpen }: { run: Run; project: string; onOpen: 
           </p>
           <h2 className="truncate text-sm text-fg">{run.cardTitle}</h2>
         </div>
+        {changes.hasChanges && (
+          <IconButton variant="bare" size="sm" icon={FileDiff} label="Changes" onClick={() => changes.setOpen(true)} />
+        )}
         <IconButton variant="bare" size="sm" icon={Maximize2} label="Open in list" onClick={() => onOpen(run.id)} />
         <IconButton
           variant="bare"
@@ -224,6 +256,7 @@ function RunTile({ run, project, onOpen }: { run: Run; project: string; onOpen: 
           <Transcript items={(events.data ?? []).map((e) => e.item)} live className="mx-auto max-w-3xl" />
         )}
       </div>
+      <ChangesOverlay run={run} diff={changes.diff} open={changes.open} onClose={() => changes.setOpen(false)} />
     </article>
   )
 }
@@ -235,12 +268,7 @@ function RunDetail({ run, project }: { run: Run; project: string }) {
   const toast = useToast()
   const [message, setMessage] = useState('')
   const live = run.status === 'running'
-  const [showDiff, setShowDiff] = useState(false)
-  // The card's changes (not just this run's), the same view as on the card.
-  // Polled while the run is live, so Changes shows up once the agent first
-  // writes, not only at run milestones. The run's end refreshes it one last time.
-  const diff = useCardDiff(run.cardId, live)
-  const hasChanges = !!diff.data && diff.data.source !== 'none' && diff.data.files.length > 0
+  const changes = useRunChanges(run)
 
   function submit() {
     const text = message.trim()
@@ -266,12 +294,12 @@ function RunDetail({ run, project }: { run: Run; project: string }) {
           {run.endedAt && <span>{formatDuration(run.endedAt - run.startedAt)}</span>}
         </p>
         <div className="ml-auto flex items-center gap-2">
-          {hasChanges && (
-            <Button size="sm" variant="ghost" icon={FileDiff} onClick={() => setShowDiff(true)}>
+          {changes.hasChanges && (
+            <Button size="sm" variant="ghost" icon={FileDiff} onClick={() => changes.setOpen(true)}>
               Changes{' '}
               <span className="font-mono text-[11px]">
-                <span className="text-accent">+{diff.data!.additions}</span>{' '}
-                <span className="text-danger">−{diff.data!.deletions}</span>
+                <span className="text-accent">+{changes.diff!.additions}</span>{' '}
+                <span className="text-danger">−{changes.diff!.deletions}</span>
               </span>
             </Button>
           )}
@@ -308,18 +336,7 @@ function RunDetail({ run, project }: { run: Run; project: string }) {
         )}
       </div>
 
-      {diff.data && (
-        <Overlay
-          open={showDiff}
-          onClose={() => setShowDiff(false)}
-          eyebrow={run.cardCode}
-          title={`Changes: ${run.cardTitle}`}
-          description={live ? 'Updating while the agent works.' : 'Everything changed on this card, across all its runs.'}
-          size="xl"
-        >
-          <DiffView diff={diff.data} className="h-[70vh]" />
-        </Overlay>
-      )}
+      <ChangesOverlay run={run} diff={changes.diff} open={changes.open} onClose={() => changes.setOpen(false)} />
 
       {live && (
         <form
