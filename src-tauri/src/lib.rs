@@ -8,6 +8,7 @@ pub mod docs;
 pub mod error;
 pub mod git;
 pub mod github;
+pub mod instance;
 pub mod main_resolver;
 pub mod models;
 pub mod plan_usage;
@@ -187,10 +188,20 @@ pub fn run() {
             // tauri.conf.json misses an overridden one.
             app.asset_protocol_scope().allow_directory(&data_dir, true)?;
             let conn = db::open(&data_dir.join("factory.db"))?;
-            // Runs from a previous session can't be reattached; settle them,
-            // and clear away any profile run's results files left by a crash.
-            run_store::sweep_orphaned_runs(&conn)?;
-            let _ = std::fs::remove_dir_all(profile_runner::results_root(&data_dir));
+            // Another copy of the app on this folder (a dev build, say) still
+            // has its agents running: leave their runs, and its queue, to it.
+            let claim = instance::claim(&data_dir)?;
+            let owner = claim.is_some();
+            if owner {
+                // Held for the life of the process.
+                std::mem::forget(claim);
+                // Runs from a previous session can't be reattached; settle them,
+                // and clear away any profile run's results files left by a crash.
+                run_store::sweep_orphaned_runs(&conn)?;
+                let _ = std::fs::remove_dir_all(profile_runner::results_root(&data_dir));
+            } else {
+                eprintln!("[hitbox-factory] another copy of the app is using {}: leaving its runs alone", data_dir.display());
+            }
             app.manage(AppState {
                 db: Mutex::new(conn),
                 data_dir,
@@ -198,8 +209,10 @@ pub fn run() {
                 profiles: Default::default(),
             });
             // Queued cards start on their own from here on.
-            scheduler::spawn(app.handle().clone());
-            scheduler::kick();
+            if owner {
+                scheduler::spawn(app.handle().clone());
+                scheduler::kick();
+            }
             // Plan usage for the Usage and Agents screens, before any run reports it.
             plan_usage::spawn(app.handle().clone());
             tray::create(app)?;

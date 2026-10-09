@@ -661,7 +661,7 @@ pub fn move_cards(db: &Connection, ids: &[String], status: CardStatus) -> AppRes
 }
 
 /// Cards waiting on a person, newest first, across projects.
-pub fn list_attention_cards(db: &Connection) -> AppResult<Vec<Card>> {
+pub fn list_attention_cards(db: &Connection) -> AppResult<Vec<AttentionCard>> {
     let mut cards = Vec::new();
     for p in list_projects(db)? {
         cards.extend(
@@ -671,7 +671,26 @@ pub fn list_attention_cards(db: &Connection) -> AppResult<Vec<Card>> {
         );
     }
     cards.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
-    Ok(cards)
+    cards
+        .into_iter()
+        .map(|card| {
+            let waiting = match card.status {
+                CardStatus::NeedsInput => waiting_on(db, &card.id)?,
+                _ => None,
+            };
+            Ok(AttentionCard { card, waiting })
+        })
+        .collect()
+}
+
+/// Why a card is in Needs input: the latest entry the agent or the app left
+/// on its thread. A report means questions; a system note, a run that ended
+/// without finishing.
+pub fn waiting_on(db: &Connection, card_id: &str) -> AppResult<Option<ThreadEntry>> {
+    Ok(crate::run_store::list_thread(db, card_id)?
+        .into_iter()
+        .rev()
+        .find(|e| matches!(e.kind, ThreadKind::Report | ThreadKind::System)))
 }
 
 pub fn delete_card(db: &Connection, id: &str) -> AppResult<Vec<String>> {

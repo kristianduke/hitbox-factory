@@ -91,3 +91,47 @@ fn reports_are_normalised() {
     assert_eq!(r.testing_notes.as_deref(), Some("n/a"));
     assert!(r.follow_ups.is_empty());
 }
+
+/// A turn that leaves a background task going still ends in a `result`; when
+/// the task finishes the CLI runs another turn, with its own `result`. Shapes
+/// from a recording against Claude Code 2.1 (trimmed). The run's outcome is
+/// the last one, so the runner keeps the latest `Finished` and only ends the
+/// run when the process exits.
+#[test]
+fn background_task_brings_a_second_result() {
+    let lines = [
+        r#"{"type":"system","subtype":"init","cwd":"C:\w","session_id":"s1","model":"claude-haiku-5-5"}"#,
+        r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep 25","run_in_background":true}}]}}"#,
+        r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash"}]}"#,
+        r#"{"type":"system","subtype":"task_started","task_id":"b1","is_backgrounded":true}"#,
+        r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"Command running in background with ID: b1."}]}}"#,
+        r#"{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"t2","name":"StructuredOutput","input":{}}]}}"#,
+        r#"{"type":"result","subtype":"success","is_error":false,"num_turns":4,"structured_output":{"status":"needs_input","summary":"Waiting on the background task.","questions":[]}}"#,
+        r#"{"type":"system","subtype":"task_notification","task_id":"b1","status":"completed"}"#,
+        r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#,
+        r#"{"type":"system","subtype":"init","cwd":"C:\w","session_id":"s1","model":"claude-haiku-5-5"}"#,
+        r#"{"type":"assistant","message":{"id":"m3","content":[{"type":"text","text":"It finished."}]}}"#,
+        r#"{"type":"assistant","message":{"id":"m4","content":[{"type":"tool_use","id":"t3","name":"StructuredOutput","input":{}}]}}"#,
+        r#"{"type":"result","subtype":"success","is_error":false,"num_turns":3,"structured_output":{"status":"complete","summary":"Done.","questions":[]}}"#,
+    ];
+    let mut parser = StreamParser::new();
+    let items: Vec<TranscriptItem> = lines.iter().flat_map(|l| parser.parse_line(l)).collect();
+
+    let reports: Vec<ReportStatus> = items
+        .iter()
+        .filter_map(|i| match i {
+            TranscriptItem::Finished {
+                report: Some(r), ..
+            } => Some(r.status),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reports,
+        [ReportStatus::NeedsInput, ReportStatus::Complete],
+        "the first result isn't the last"
+    );
+    assert!(items
+        .iter()
+        .any(|i| matches!(i, TranscriptItem::Text { text } if text == "It finished.")));
+}

@@ -89,7 +89,7 @@ export const commands = {
 	 */
 	moveCards: (ids: string[], status: CardStatus) => typedError<BulkMoveResult, ErrorPayload>(__TAURI_INVOKE("move_cards", { ids, status })),
 	/**  Cards waiting on a person: questions or a testing pass, across projects. */
-	listAttentionCards: () => typedError<Card[], ErrorPayload>(__TAURI_INVOKE("list_attention_cards")),
+	listAttentionCards: () => typedError<AttentionCard[], ErrorPayload>(__TAURI_INVOKE("list_attention_cards")),
 	/**
 	 *  Everything the agent changed on a card: its worktree while in flight, its
 	 *  merge commit once approved.
@@ -250,6 +250,16 @@ export type Attachment = {
 };
 
 export type AttachmentKind = "image" | "document" | "other";
+
+/**  A card waiting on a person, for the Inbox. */
+export type AttentionCard = {
+	card: Card,
+	/**
+	 *  In Needs input, what put it there: the agent's report with its
+	 *  questions, or the app's note on why the run ended.
+	 */
+	waiting: ThreadEntry | null,
+};
 
 export type BadgeTone = "neutral" | "accent" | "warn" | "danger";
 

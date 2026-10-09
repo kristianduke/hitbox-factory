@@ -655,7 +655,7 @@ pub fn move_cards(state: State<AppState>, ids: Vec<String>, status: CardStatus) 
 /// Cards waiting on a person: questions or a testing pass, across projects.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn list_attention_cards(state: State<AppState>) -> AppResult<Vec<Card>> {
+pub fn list_attention_cards(state: State<AppState>) -> AppResult<Vec<AttentionCard>> {
     store::list_attention_cards(&*state.db()?)
 }
 

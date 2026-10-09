@@ -2,8 +2,11 @@
 //!
 //! One `claude -p` process per run, in the card's git worktree, speaking
 //! stream-json both ways: stdin stays open while it works (so people can send
-//! messages into a live run) and is closed at its first `result`, which ends
-//! the process. Answers and fixes are new runs that `--resume` the same
+//! messages into a live run) and is closed at its first `result`. That isn't
+//! always the end: a turn that leaves background tasks or subagents going
+//! still emits a `result`, and the CLI carries on with another turn (and
+//! another `result`) when they finish. So the run ends when the process does,
+//! and its last `result` is the one that counts. Answers and fixes are new runs that `--resume` the same
 //! session. Every transcript step is stored and emitted as it happens.
 //!
 //! Locks: the database mutex is never held across git, process spawning or
@@ -37,7 +40,8 @@ struct Proc {
     pid: u32,
     card_id: String,
     project_id: String,
-    /// Taken (and so closed) at the run's first result.
+    /// Taken (and so closed) at the run's first result. Not the run's end:
+    /// see the module docs.
     stdin: Option<ChildStdin>,
     stop_requested: bool,
     /// Everything the agent started. Dropped (so all of it ends) when the
@@ -288,8 +292,9 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
             for item in parser.parse_line(&line) {
                 on_item(&app2, &run2, &item);
                 if matches!(item, TranscriptItem::Finished { .. }) {
+                    // The latest wins: background work can bring more turns.
                     finished = Some(item.clone());
-                    // End of the run: close stdin and the process exits.
+                    // No more messages; the process exits once its work is done.
                     close_stdin(&app2, &run2.id);
                 }
                 record(&app2, &run2, &mut seq, item);
