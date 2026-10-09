@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { errorMessage } from '../api/client'
 import { envFromText, envToText, linesFromText, useDeleteRunProfile, useRunProfiles, useSaveRunProfile } from '../api/profiles'
-import type { RunProfile } from '../bindings'
+import type { RunProfile, RunProfileInput } from '../bindings'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { Dialog } from '../components/ui/Dialog'
@@ -12,11 +12,12 @@ import { Overlay } from '../components/ui/Overlay'
 import { TextAreaField } from '../components/ui/TextAreaField'
 import { TextField } from '../components/ui/TextField'
 import { useToast } from '../components/ui/Toast'
+import { ProfileMakerDialog } from './ProfileMakerDialog'
 
 /**
  * The project's run profiles: commands that run a card's work from its
  * worktree. Saved one at a time from their own editor, apart from the
- * project form's Save.
+ * project form's Save. The Profile Maker drafts one into the editor.
  */
 export function RunProfilesCard({ projectId }: { projectId: string }) {
   const profiles = useRunProfiles(projectId)
@@ -24,6 +25,9 @@ export function RunProfilesCard({ projectId }: { projectId: string }) {
   const toast = useToast()
   // null: closed; 'new': adding; a profile: editing it.
   const [editing, setEditing] = useState<RunProfile | 'new' | null>(null)
+  const [making, setMaking] = useState(false)
+  // The Profile Maker's draft, open in the editor until saved or dropped.
+  const [drafted, setDrafted] = useState<RunProfileInput | null>(null)
   const [deleting, setDeleting] = useState<RunProfile | null>(null)
   const list = profiles.data ?? []
 
@@ -32,9 +36,14 @@ export function RunProfilesCard({ projectId }: { projectId: string }) {
       title="Run profiles"
       description="Run a card's work from its worktree, like a dev server or the game. Each run gets a free port as $PORT."
       actions={
-        <Button size="sm" icon={Plus} onClick={() => setEditing('new')}>
-          Add profile
-        </Button>
+        <>
+          <Button size="sm" variant="accent" icon={Sparkles} onClick={() => setMaking(true)}>
+            Draft profile
+          </Button>
+          <Button size="sm" icon={Plus} onClick={() => setEditing('new')}>
+            Add profile
+          </Button>
+        </>
       }
     >
       {profiles.isPending ? (
@@ -78,6 +87,19 @@ export function RunProfilesCard({ projectId }: { projectId: string }) {
           profile={editing === 'new' ? null : editing}
           onClose={() => setEditing(null)}
         />
+      )}
+
+      <ProfileMakerDialog
+        projectId={projectId}
+        open={making}
+        onClose={() => setMaking(false)}
+        onDrafted={(d) => {
+          setMaking(false)
+          setDrafted(d)
+        }}
+      />
+      {drafted !== null && (
+        <RunProfileEditor projectId={projectId} profile={null} draft={drafted} onClose={() => setDrafted(null)} />
       )}
 
       <Dialog
@@ -124,7 +146,7 @@ interface Draft {
   copyFiles: string
 }
 
-function draftOf(p: RunProfile | null): Draft {
+function draftOf(p: RunProfile | RunProfileInput | null): Draft {
   return {
     name: p?.name ?? '',
     command: p?.command ?? '',
@@ -136,13 +158,25 @@ function draftOf(p: RunProfile | null): Draft {
   }
 }
 
-function RunProfileEditor({ projectId, profile, onClose }: { projectId: string; profile: RunProfile | null; onClose: () => void }) {
+function RunProfileEditor({
+  projectId,
+  profile,
+  draft,
+  onClose,
+}: {
+  projectId: string
+  profile: RunProfile | null
+  /** The Profile Maker's draft, to start a new profile from. */
+  draft?: RunProfileInput
+  onClose: () => void
+}) {
   const save = useSaveRunProfile(projectId)
   const toast = useToast()
-  const initial = draftOf(profile)
-  const [d, setD] = useState<Draft>(initial)
+  const saved = draftOf(profile)
+  const [d, setD] = useState<Draft>(() => (draft ? draftOf(draft) : saved))
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }))
-  const dirty = JSON.stringify(d) !== JSON.stringify(initial)
+  // A draft isn't saved yet, so it counts as changes.
+  const dirty = JSON.stringify(d) !== JSON.stringify(saved)
 
   function submit() {
     save.mutate(
@@ -173,6 +207,7 @@ function RunProfileEditor({ projectId, profile, onClose }: { projectId: string; 
       open
       onClose={onClose}
       title={profile ? `Edit ${profile.name}` : 'New run profile'}
+      description={draft ? 'Drafted from the repository. Check it, then add it.' : undefined}
       dismissible={!dirty}
       footer={
         <>

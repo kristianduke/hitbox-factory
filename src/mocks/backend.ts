@@ -63,8 +63,14 @@ export class MockBackend {
   updates = false
   /** Folders that are git repositories; any path containing "nogit" isn't, until initialised. */
   initialised = new Set<string>()
-  /** How long the Card Maker takes to answer, in ms. */
+  /** How long the Card Maker and Profile Maker take to answer, in ms. */
   draftDelay = 600
+  /** When set, the Profile Maker fails with this. */
+  profileDraftError: string | null = null
+  /** Profile drafts cancelled, by request id. */
+  cancelledDrafts: string[] = []
+  /** Profile drafts in flight, so Cancel can stop one. */
+  private profileDrafts = new Map<string, () => void>()
   runProfiles: RunProfile[] = []
   profileRuns: ProfileRun[] = []
   profileOutput = new Map<string, OutputLine[]>()
@@ -322,6 +328,25 @@ export class MockBackend {
       Object.assign(p, this.checkProfile(input as RunProfileInput), { updatedAt: Date.now() })
       return p
     },
+    // The Profile Maker: a dev server for the web launcher, named after the hint if there is one.
+    draft_run_profile: ({ hint, requestId }: Args) =>
+      new Promise<RunProfileInput>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.profileDrafts.delete(requestId as string)
+          if (this.profileDraftError) reject({ kind: 'internal', message: this.profileDraftError } satisfies ErrorPayload)
+          else resolve(draftProfile(String(hint ?? '')))
+        }, this.draftDelay)
+        this.profileDrafts.set(requestId as string, () => {
+          clearTimeout(timer)
+          reject({ kind: 'invalid', message: 'Cancelled.' } satisfies ErrorPayload)
+        })
+      }),
+    cancel_profile_draft: ({ requestId }: Args) => {
+      this.cancelledDrafts.push(requestId as string)
+      this.profileDrafts.get(requestId as string)?.()
+      this.profileDrafts.delete(requestId as string)
+      return null
+    },
     delete_run_profile: ({ id }: Args) => {
       for (const r of this.profileRuns.filter((r) => r.profileId === id && r.endedAt === null)) this.endProfileRun(r, 'stopped')
       this.runProfiles = this.runProfiles.filter((p) => p.id !== id)
@@ -487,6 +512,19 @@ function draftCard(request: string): DraftCard {
     details: '',
     acceptance: ['Works in Play mode', 'No new console errors'],
     tags: [],
+  }
+}
+
+function draftProfile(hint: string): RunProfileInput {
+  const name = hint.trim().replace(/^the\s+/i, '')
+  return {
+    name: name ? name.charAt(0).toUpperCase() + name.slice(1) : 'Dev server',
+    command: 'npm run dev -- --port $PORT',
+    workingDir: 'web',
+    env: [{ key: 'BROWSER', value: 'none' }],
+    url: 'http://localhost:$PORT',
+    setupCommand: 'npm ci',
+    copyFiles: ['web/.env.local'],
   }
 }
 
