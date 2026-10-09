@@ -1,4 +1,4 @@
-//! Run profiles: their rows, their rules, and which worktrees have run their
+//! Run profiles: their rows, their rules, and which folders have run their
 //! setup. Plain functions over a `&Connection`, like `store`; the processes
 //! themselves are `profile_runner`'s.
 
@@ -117,6 +117,26 @@ pub fn card_setups(db: &Connection, card_id: &str, worktree: &str) -> AppResult<
 /// same path, starts without its dependencies installed.
 pub fn forget_setups(db: &Connection, card_id: &str) -> AppResult<()> {
     db.execute("DELETE FROM run_profile_setups WHERE card_id = ?1", [card_id])?;
+    Ok(())
+}
+
+/// Whether `profile_id`'s setup has run in its project's own folder at `folder`.
+pub fn main_setup_ran(db: &Connection, profile_id: &str, folder: &str) -> AppResult<bool> {
+    let ran = db
+        .query_row(
+            "SELECT 1 FROM run_profile_main_setups WHERE profile_id = ?1 AND folder_path = ?2",
+            params![profile_id, folder],
+            |_| Ok(()),
+        )
+        .optional()?;
+    Ok(ran.is_some())
+}
+
+pub fn mark_main_setup_ran(db: &Connection, profile_id: &str, folder: &str) -> AppResult<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO run_profile_main_setups (profile_id, folder_path, ran_at) VALUES (?1, ?2, ?3)",
+        params![profile_id, folder, now()],
+    )?;
     Ok(())
 }
 

@@ -132,10 +132,17 @@ export const commands = {
 	 *  (and copies its local files) again first.
 	 */
 	startProfileRun: (cardId: string, profileId: string, rerunSetup: boolean) => typedError<ProfileRun, ErrorPayload>(__TAURI_INVOKE("start_profile_run", { cardId, profileId, rerunSetup })),
+	/**
+	 *  Run a profile in the project's own folder (its main checkout), from the
+	 *  project bar. `rerun_setup` runs its setup command again first.
+	 */
+	startProjectProfileRun: (projectId: string, profileId: string, rerunSetup: boolean) => typedError<ProfileRun, ErrorPayload>(__TAURI_INVOKE("start_project_profile_run", { projectId, profileId, rerunSetup })),
 	/**  Stop a profile run and everything it started. */
 	stopProfileRun: (runId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("stop_profile_run", { runId })),
 	/**  This session's profile runs, newest first: one card's, or all of them. */
 	listProfileRuns: (cardId: string | null) => typedError<ProfileRun[], ErrorPayload>(__TAURI_INVOKE("list_profile_runs", { cardId })),
+	/**  This session's profile runs in the project's own folder, newest first. */
+	listProjectProfileRuns: (projectId: string) => typedError<ProfileRun[], ErrorPayload>(__TAURI_INVOKE("list_project_profile_runs", { projectId })),
 	/**  A profile run's output so far; the rest arrives as `ProfileOutput` events. */
 	profileRunOutput: (runId: string) => typedError<OutputLine[], ErrorPayload>(__TAURI_INVOKE("profile_run_output", { runId })),
 	/**  The profiles whose setup has run in the card's current worktree. */
@@ -512,21 +519,23 @@ export type PermissionMode =
 /**  A line of a profile run's output, live. */
 export type ProfileOutput = {
 	runId: string,
-	cardId: string,
+	cardId: string | null,
 	line: OutputLine,
 };
 
 /**
- *  A profile running (or recently run) in a card's worktree. Lives in memory
- *  only: processes don't outlive the app, so neither does this.
+ *  A profile running (or recently run) in a card's worktree, or in its
+ *  project's own folder. Lives in memory only: processes don't outlive the
+ *  app, so neither does this.
  */
 export type ProfileRun = {
 	id: string,
 	profileId: string,
 	profileName: string,
 	projectId: string,
-	cardId: string,
-	cardCode: string,
+	/**  The card whose worktree it runs in; none in the project's own folder. */
+	cardId: string | null,
+	cardCode: string | null,
 	/**  `$PORT` in its command, environment and URL. */
 	port: number,
 	/**  The profile's URL with the port filled in. */

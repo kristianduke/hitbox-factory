@@ -1,13 +1,15 @@
-import { useEffect } from 'react'
+import { useEffect, useReducer } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { commands, events } from '../bindings'
-import type { OutputLine, ProfileRun, RunProfileInput } from '../bindings'
+import type { OutputLine, ProfileRun, RunProfile, RunProfileInput } from '../bindings'
 import { unwrap } from './client'
 
 export const profileKeys = {
   list: (projectId: string) => ['projects', projectId, 'run-profiles'] as const,
   runs: (cardId: string) => ['card', cardId, 'profile-runs'] as const,
+  /** Runs in the project's own folder, from the project bar. */
+  projectRuns: (projectId: string) => ['projects', projectId, 'profile-runs'] as const,
   output: (runId: string) => ['profile-run', runId, 'output'] as const,
   setups: (cardId: string) => ['card', cardId, 'profile-setups'] as const,
 }
@@ -51,6 +53,32 @@ export function useCancelProfileDraft() {
   return useMutation({ mutationFn: (requestId: string) => unwrap(commands.cancelProfileDraft(requestId)) })
 }
 
+const activeProfileKey = (projectId: string) => `hitbox-factory.active-run-profile.${projectId}`
+
+/**
+ * The profile the project bar runs: the one picked last in this project (kept
+ * on this machine, across restarts), or the first if that's gone.
+ */
+export function useActiveRunProfile(projectId: string, profiles: RunProfile[] | undefined) {
+  const [, changed] = useReducer((n: number) => n + 1, 0)
+  let stored: string | null = null
+  try {
+    stored = localStorage.getItem(activeProfileKey(projectId))
+  } catch {
+    // a convenience; the first profile will do
+  }
+  const active = profiles?.find((p) => p.id === stored) ?? profiles?.[0]
+  function pick(profileId: string) {
+    try {
+      localStorage.setItem(activeProfileKey(projectId), profileId)
+    } catch {
+      // a convenience; fine without it
+    }
+    changed()
+  }
+  return [active, pick] as const
+}
+
 // -------------------------------------------------------------------- runs
 
 /** A card's profile runs this session, newest first. Kept current by `useProfileEvents`. */
@@ -59,6 +87,14 @@ export function useProfileRuns(cardId: string | undefined) {
     queryKey: profileKeys.runs(cardId ?? ''),
     queryFn: () => unwrap(commands.listProfileRuns(cardId!)),
     enabled: !!cardId,
+  })
+}
+
+/** Runs in the project's own folder this session, newest first. Kept current by `useProfileEvents`. */
+export function useProjectProfileRuns(projectId: string) {
+  return useQuery({
+    queryKey: profileKeys.projectRuns(projectId),
+    queryFn: () => unwrap(commands.listProjectProfileRuns(projectId)),
   })
 }
 
@@ -90,16 +126,27 @@ export function useStartProfileRun() {
   })
 }
 
+/** Run a profile in the project's own folder (its main checkout). */
+export function useStartProjectProfileRun(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ profileId, rerunSetup = false }: { profileId: string; rerunSetup?: boolean }) =>
+      unwrap(commands.startProjectProfileRun(projectId, profileId, rerunSetup)),
+    onSuccess: (run) => upsertRun(qc, run),
+  })
+}
+
 export function useStopProfileRun() {
   return useMutation({ mutationFn: (runId: string) => unwrap(commands.stopProfileRun(runId)) })
 }
 
 /**
- * Put a run in its card's list. A new run of a profile replaces that
- * profile's ended one, as the backend does.
+ * Put a run in its card's list, or its project's for the main folder. A new
+ * run of a profile replaces that profile's ended one, as the backend does.
  */
 function upsertRun(qc: QueryClient, run: ProfileRun) {
-  qc.setQueryData<ProfileRun[]>(profileKeys.runs(run.cardId), (list) => {
+  const key = run.cardId ? profileKeys.runs(run.cardId) : profileKeys.projectRuns(run.projectId)
+  qc.setQueryData<ProfileRun[]>(key, (list) => {
     if (!list) return [run]
     if (list.some((r) => r.id === run.id)) return list.map((r) => (r.id === run.id ? run : r))
     return [run, ...list.filter((r) => !(r.profileId === run.profileId && r.endedAt !== null))]
@@ -132,7 +179,7 @@ export function useProfileEvents() {
           events.profileRunChanged.listen(({ payload }) => {
             upsertRun(qc, payload)
             // Setup is recorded as a run moves past it.
-            qc.invalidateQueries({ queryKey: profileKeys.setups(payload.cardId) })
+            if (payload.cardId) qc.invalidateQueries({ queryKey: profileKeys.setups(payload.cardId) })
           }),
         ])
         if (cancelled) unlisten.forEach((u) => u())
