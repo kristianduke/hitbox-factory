@@ -4,6 +4,7 @@ pub mod ask;
 pub mod card_maker;
 pub mod db;
 pub mod diff;
+pub mod docs;
 pub mod error;
 pub mod git;
 pub mod github;
@@ -117,6 +118,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::cancel_profile_draft,
         commands::ask_project,
         commands::cancel_question,
+        commands::list_docs,
+        commands::read_doc,
     ])
     .events(collect_events![
         models::RunEvent,
