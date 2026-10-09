@@ -84,7 +84,7 @@ fn odd_answers_fall_back_or_fail() {
 }
 
 #[test]
-fn only_sonnet_or_opus_is_picked() {
+fn only_haiku_sonnet_or_opus_is_picked() {
     let model = |m: serde_json::Value| {
         let mut c = card("Thing", "task");
         c["model"] = m;
@@ -93,7 +93,8 @@ fn only_sonnet_or_opus_is_picked() {
     assert_eq!(model(json!("sonnet")).as_deref(), Some("sonnet"));
     assert_eq!(model(json!("opus")).as_deref(), Some("opus"));
     // Anything else keeps the project default.
-    for m in [json!("haiku"), json!("fable"), json!("gpt"), json!(""), json!(4), json!(null)] {
+    assert_eq!(model(json!("haiku")).as_deref(), Some("haiku"));
+    for m in [json!("fable"), json!("gpt"), json!(""), json!(4), json!(null)] {
         assert!(model(m.clone()).is_none(), "{m} should be dropped");
     }
 }
@@ -152,6 +153,8 @@ fn the_request_comes_with_the_project_around_it() {
         assert!(schema["properties"]["card"]["properties"][f].is_object(), "card schema lacks {f}");
         assert!(schema["properties"]["split"]["items"]["properties"][f].is_object(), "split schema lacks {f}");
     }
-    assert_eq!(schema["properties"]["card"]["properties"]["model"]["enum"], json!(["sonnet", "opus"]));
-    assert!(!prompt::card_maker_rules().contains('—'));
+    assert_eq!(schema["properties"]["card"]["properties"]["model"]["enum"], json!(["sonnet", "opus", "haiku"]));
+    let rules = prompt::card_maker_rules();
+    assert!(rules.contains("Haiku"));
+    assert!(!rules.contains('—'));
 }

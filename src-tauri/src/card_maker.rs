@@ -285,7 +285,7 @@ struct RawCard {
 }
 
 /// The agent's answer, tidied: unknown kinds and priorities fall back to the
-/// defaults, a model other than Sonnet or Opus is dropped (the project
+/// defaults, a model other than Haiku, Sonnet or Opus is dropped (the project
 /// default stands), blanks go, and a "split" of fewer than two cards isn't
 /// one.
 pub fn parse_drafts(v: &Value) -> Option<CardDrafts> {
@@ -313,7 +313,7 @@ fn tidy(c: RawCard) -> Option<DraftCard> {
         title,
         kind: serde_json::from_value(c.kind).unwrap_or(CardKind::Feature),
         priority: serde_json::from_value(c.priority).unwrap_or(CardPriority::Normal),
-        model: c.model.as_str().filter(|m| matches!(*m, "sonnet" | "opus")).map(str::to_string),
+        model: c.model.as_str().filter(|m| matches!(*m, "sonnet" | "opus" | "haiku")).map(str::to_string),
         prompt: c.prompt.trim().to_string(),
         details: c.details.trim().to_string(),
         acceptance: lines(c.acceptance),
