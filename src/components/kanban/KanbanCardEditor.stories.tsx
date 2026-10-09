@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 import { Button } from '../ui/Button'
+import type { Tag } from '../ui/TagInput'
 import { KanbanCardEditor } from './KanbanCardEditor'
 import type { KanbanCardDraft } from './KanbanCardEditor'
 
@@ -26,10 +27,12 @@ const initial: KanbanCardDraft = {
 function Harness({
   onSave,
   onHandOff,
+  tagSuggestions,
 }: {
   onSave: (d: KanbanCardDraft) => void
   /** Shows a footer action that takes the live draft elsewhere. */
   onHandOff?: (d: KanbanCardDraft) => void
+  tagSuggestions?: Tag[]
 }) {
   const [card, setCard] = useState(initial)
   return (
@@ -40,6 +43,7 @@ function Harness({
         card={card}
         code="FGT-2"
         columns={columns}
+        tagSuggestions={tagSuggestions}
         onSave={onSave}
         onClose={() => {}}
         footerActions={onHandOff && (({ draft }) => <Button onClick={() => onHandOff(draft)}>Hand off</Button>)}
@@ -96,5 +100,21 @@ export const FooterActionGetsDraft: Story = {
       expect.objectContaining({ description: 'Add a save system. Local JSON only.' }),
     )
     await expect(args.onSave).not.toHaveBeenCalled()
+  },
+}
+
+/** Known tags are offered until used; typing one in any case adds its spelling and tone. */
+export const SuggestsTags: Story = {
+  args: { tagSuggestions: [{ label: 'Input', tone: 'accent' }, { label: 'Player' }] },
+  play: async ({ args }) => {
+    const dialog = await page().findByRole('dialog', { name: /Save system/ })
+    const tags = within(dialog).getByLabelText('Tags')
+    const offered = () => [...document.getElementById(tags.getAttribute('list')!)!.querySelectorAll('option')].map((o) => o.value)
+    await expect(offered()).toEqual(['Input', 'Player'])
+    await userEvent.type(tags, 'input{Enter}')
+    await expect(within(dialog).getByRole('button', { name: 'Remove Input' })).toBeInTheDocument()
+    await expect(offered()).toEqual(['Player'])
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await expect(args.onSave).toHaveBeenCalledWith(expect.objectContaining({ tags: [{ label: 'Input', tone: 'accent' }] }))
   },
 }

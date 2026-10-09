@@ -695,12 +695,13 @@ export function seedDemo(b: MockBackend) {
     return c
   }
 
-  card(1, 'Walk and run', 'done', { checkpointId: 'movement', prompt: 'CharacterController-based walk and run.' })
-  card(2, 'Jump with coyote time', 'queued', { checkpointId: 'movement', priority: 'urgent', prompt: 'Jump on Space with 0.1s coyote time.' })
+  card(1, 'Walk and run', 'done', { checkpointId: 'movement', prompt: 'CharacterController-based walk and run.', tags: [{ label: 'Player' }] })
+  card(2, 'Jump with coyote time', 'queued', { checkpointId: 'movement', priority: 'urgent', prompt: 'Jump on Space with 0.1s coyote time.', tags: [{ label: 'Player' }, { label: 'Input', tone: 'accent' }] })
   card(3, 'Dash ability', 'queued', {
     checkpointId: 'combat',
     priority: 'high',
     model: 'opus',
+    tags: [{ label: 'player' }, { label: 'input', tone: 'accent' }],
     prompt: 'Add a dash on Shift with an 8-frame i-frame window.\nUse the new Input System.',
     acceptance: [
       { id: 'a1', text: 'Dash covers 3 units', done: false },
@@ -710,7 +711,7 @@ export function seedDemo(b: MockBackend) {
   const working = card(4, 'Pause menu', 'running', { checkpointId: 'ui', prompt: 'A pause menu on Escape: Resume, Settings, Quit.', sessionId: 's4', branch: 'factory/fgt-4-c4', worktreePath: 'C:\\worktrees\\fgt-4' })
   const asking = card(5, 'Save system', 'needs_input', { kind: 'system', prompt: 'Add a save system.', sessionId: 's5', branch: 'factory/fgt-5-c5', worktreePath: 'C:\\worktrees\\fgt-5' })
   const review = card(6, 'Hello file', 'review', { kind: 'task', model: 'haiku', prompt: 'Create hello.txt containing hi.', sessionId: 's6', branch: 'factory/fgt-6-c6', worktreePath: 'C:\\worktrees\\fgt-6' })
-  card(7, 'Main menu', 'backlog', { checkpointId: 'ui', priority: 'low', prompt: 'Title screen with Play / Quit.' })
+  card(7, 'Main menu', 'backlog', { checkpointId: 'ui', priority: 'low', prompt: 'Title screen with Play / Quit.', tags: [{ label: 'UI' }] })
   const failed = card(8, 'Story intro', 'needs_input', { kind: 'research', model: 'haiku', budgetUsd: 0.01, prompt: 'Write a 300-word intro story.', sessionId: 's8' })
 
   // A live run: the complete recording, minus its ending.
