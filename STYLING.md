@@ -44,7 +44,7 @@ at `md` unless a layout really needs something else.
 
 | Role | Utility |
 | --- | --- |
-| Page ground | `bg-canvas` |
+| Page ground | `bg-ground` (only the page wrapper and `html, body`; headers and surfaces stay `bg-canvas`) |
 | Card / raised | `bg-canvas/60` (card), `bg-canvas/80` + blur (glass), `bg-raised` (tiles) |
 | Control fill | `bg-fill` → `hover:bg-fill-hover` |
 | Hairline | `border-line`, `border-line-strong` |
