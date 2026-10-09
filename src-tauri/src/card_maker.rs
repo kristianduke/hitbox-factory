@@ -7,6 +7,8 @@
 //! would change something is denied (`dontAsk`, edits and shell disallowed).
 //! Nothing is saved here: the drafts go back to the UI, which creates the
 //! cards the person picks.
+//!
+//! The Profile Maker asks its agent the same way (`tracked`, `ask`).
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
@@ -26,7 +28,8 @@ use crate::{prompt, run_store, runner, store};
 /// Writing a card is a short job; it doesn't need the project's full effort.
 const EFFORT: &str = "medium";
 
-/// Drafts in flight, by the id the UI gave them, so Cancel can stop one.
+/// Drafts in flight (cards or profiles), by the id the UI gave them, so
+/// Cancel can stop one.
 #[derive(Default)]
 struct Draft {
     pid: Option<u32>,
@@ -51,8 +54,14 @@ pub fn draft(
     if request.is_empty() {
         return Err(AppError::Invalid("Describe the card first.".into()));
     }
+    tracked(request_id, || write(app, project_id, checkpoint_id, request, request_id))
+}
+
+/// Run `work` as the draft `request_id`, so `cancel` can stop it. A
+/// cancelled draft answers "Cancelled." whatever `work` returned.
+pub(crate) fn tracked<T>(request_id: &str, work: impl FnOnce() -> AppResult<T>) -> AppResult<T> {
     lock().insert(request_id.to_string(), Draft::default());
-    let result = write(app, project_id, checkpoint_id, request, request_id);
+    let result = work();
     let cancelled = lock().remove(request_id).is_some_and(|d| d.cancelled);
     if cancelled {
         return Err(AppError::Invalid("Cancelled.".into()));
@@ -86,28 +95,45 @@ fn write(
     request_id: &str,
 ) -> AppResult<CardDrafts> {
     let state = app.state::<AppState>();
-    let (project, cards, settings, checkpoint) = {
+    let (project, cards, checkpoint) = {
         let db = state.db()?;
         let project = store::get_project(&db, project_id)?;
         let cards = store::list_cards(&db, project_id)?;
-        let settings = run_store::get_settings(&db)?;
         let checkpoint = match checkpoint_id {
             Some(id) => store::list_checkpoints(&db, project_id)?.into_iter().find(|c| c.id == id),
             None => None,
         };
-        (project, cards, settings, checkpoint)
+        (project, cards, checkpoint)
     };
-    let api_key = runner::api_key_for(&project)?;
-    let remaining = runner::budget_remaining(&state, &project)?;
-    let claude = runner::resolve_claude(&settings)?;
     let text = prompt::draft_prompt(&project, &cards, checkpoint.as_ref(), request);
+    let result = ask(app, &project, &prompt::draft_schema(), &prompt::card_maker_rules(), &text, request_id)?;
+    parse_drafts(&result["structured_output"])
+        .ok_or_else(|| AppError::Other(format!("The Card Maker didn't write a card: {}.", failure(&result))))
+}
+
+/// One read-only `claude -p` in the project's repository, answering through
+/// `schema`. Returns its `result` event; the answer is `structured_output`.
+/// Call inside `tracked`, so Cancel can reach it.
+pub(crate) fn ask(
+    app: &AppHandle,
+    project: &Project,
+    schema: &str,
+    rules: &str,
+    text: &str,
+    request_id: &str,
+) -> AppResult<Value> {
+    let state = app.state::<AppState>();
+    let settings = run_store::get_settings(&*state.db()?)?;
+    let api_key = runner::api_key_for(project)?;
+    let remaining = runner::budget_remaining(&state, project)?;
+    let claude = runner::resolve_claude(&settings)?;
 
     let mut cmd = Command::new(&claude);
     cmd.current_dir(&project.repo_path)
         .args(["-p", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json"])
         .args(["--model", &project.default_model, "--effort", EFFORT])
-        .args(["--json-schema", &prompt::draft_schema()])
-        .args(["--append-system-prompt", &prompt::card_maker_rules()])
+        .args(["--json-schema", schema])
+        .args(["--append-system-prompt", rules])
         // Reading only: whatever would ask permission is refused.
         .args(["--permission-mode", "dontAsk", "--strict-mcp-config", "--no-session-persistence"]);
     if let Some(cap) = remaining {
@@ -123,10 +149,20 @@ fn write(
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
 
-    run(cmd, &claude, &text, request_id)
+    run(cmd, &claude, text, request_id)
 }
 
-fn run(mut cmd: Command, claude: &Path, text: &str, request_id: &str) -> AppResult<CardDrafts> {
+/// Why a `result` event carries no usable answer, for an error message.
+pub(crate) fn failure(result: &Value) -> String {
+    let errors: Vec<String> = result["errors"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let outcome = result["subtype"].as_str().unwrap_or("error");
+    runner::failure_reason(outcome, &errors)
+}
+
+fn run(mut cmd: Command, claude: &Path, text: &str, request_id: &str) -> AppResult<Value> {
     let mut child = cmd
         .spawn()
         .map_err(|e| AppError::Other(format!("Couldn't start Claude Code ({}): {e}", claude.display())))?;
@@ -188,18 +224,7 @@ fn run(mut cmd: Command, claude: &Path, text: &str, request_id: &str) -> AppResu
             (None, _) => "Claude Code ended unexpectedly.".into(),
         }));
     };
-    if let Some(drafts) = parse_drafts(&result["structured_output"]) {
-        return Ok(drafts);
-    }
-    let errors: Vec<String> = result["errors"]
-        .as_array()
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
-        .unwrap_or_default();
-    let outcome = result["subtype"].as_str().unwrap_or("error");
-    Err(AppError::Other(format!(
-        "The Card Maker didn't write a card: {}.",
-        runner::failure_reason(outcome, &errors)
-    )))
+    Ok(result)
 }
 
 // ------------------------------------------------------------------ parsing

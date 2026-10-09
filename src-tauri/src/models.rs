@@ -751,8 +751,9 @@ pub struct RunProfile {
     pub updated_at: f64,
 }
 
-/// A whole profile, as the editor sends it: create and update both replace every field.
-#[derive(Deserialize, Type, Debug, Clone, Default)]
+/// A whole profile, as the editor sends it: create and update both replace
+/// every field. Also the Profile Maker's draft, before anyone saves it.
+#[derive(Serialize, Deserialize, Type, Debug, Clone, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RunProfileInput {
     pub name: String,
