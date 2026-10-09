@@ -128,7 +128,7 @@ html[data-theme='light'] {
    darkened, because emerald-400 on white fails contrast. Tints are weaker on
    purpose; a 10% wash shouts against white. */
 :root[data-theme='light'] {
-  --color-ground: #e8e6e1;
+  --color-ground: #f2efe9;
   --color-canvas: #ffffff;
   --color-raised: #f5f5f5;
   --color-raised-hover: #e5e5e5;
