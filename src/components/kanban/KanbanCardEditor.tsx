@@ -5,11 +5,11 @@ import { cx } from '../../lib/cx'
 import { Avatar } from '../ui/Avatar'
 import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
+import { MarkdownField } from '../ui/MarkdownField'
 import { Overlay } from '../ui/Overlay'
 import { SelectField } from '../ui/SelectField'
 import { TagInput } from '../ui/TagInput'
 import type { Tag } from '../ui/TagInput'
-import { TextAreaField } from '../ui/TextAreaField'
 
 /** Everything the editor edits. Map your own item type to and from this. */
 export interface KanbanCardDraft {
@@ -67,9 +67,14 @@ export interface KanbanCardEditorProps<D extends KanbanCardDraft = KanbanCardDra
   tagSuggestions?: Tag[]
   /** Which built-in side-column fields to show. All on by default. */
   fields?: { status?: boolean; assignee?: boolean; tags?: boolean }
-  /** The main text field's label and placeholder, "Description" by default. */
+  /**
+   * The main text field's label, placeholder, and what it says when empty.
+   * "Description" by default. It shows as markdown with an Edit button, or as
+   * a text box from the start on a new card.
+   */
   descriptionLabel?: string
   descriptionPlaceholder?: string
+  descriptionEmpty?: string
   /**
    * Extra footer buttons, left of Cancel (status actions, say). As a function
    * it gets the editor's state, so an action can save pending edits first
@@ -117,6 +122,7 @@ function Editor<D extends KanbanCardDraft>({
   fields = {},
   descriptionLabel = 'Description',
   descriptionPlaceholder = "What needs doing, and how will we know it's done?",
+  descriptionEmpty = 'No description',
   footerActions,
   children,
   before,
@@ -296,11 +302,13 @@ function Editor<D extends KanbanCardDraft>({
       >
         <div className="contents" onKeyDown={hotkeys}>
           {before !== undefined && fill(before)}
-          <TextAreaField
+          <MarkdownField
             label={descriptionLabel}
             value={draft.description}
             onChange={(v) => set('description', v)}
             placeholder={descriptionPlaceholder}
+            empty={descriptionEmpty}
+            editing={isNew}
             rows={children === undefined ? 10 : 5}
           />
           {children !== undefined && fill(children)}

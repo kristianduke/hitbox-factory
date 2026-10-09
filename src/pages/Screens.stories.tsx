@@ -99,6 +99,7 @@ export const CardInBacklog: Story = {
   play: async () => {
     const dialog = await page().findByRole('dialog', { name: /Main menu/ })
     // Edit, then start: the button offers to save first.
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Edit Prompt' }))
     await userEvent.type(within(dialog).getByLabelText('Prompt'), ' Add an options screen.')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save & start' }))
     await expect(await page().findByText('FGT-7 handed to an agent.')).toBeInTheDocument()
@@ -147,6 +148,46 @@ export const NewCardSuggestsTags: Story = {
     await userEvent.type(tags, 'ui{Enter}Audio{Enter}')
     await expect(within(editor).getByRole('button', { name: 'Remove UI' })).toBeInTheDocument()
     await expect(within(editor).getByRole('button', { name: 'Remove Audio' })).toBeInTheDocument()
+  },
+}
+
+/** An existing card reads as markdown; Edit opens one field, and the saved text renders on reopening. */
+export const CardFieldsAsMarkdown: Story = {
+  args: { path: '/projects/fighter?card=c3' },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Dash ability/ })
+    const prompt = within(dialog).getByRole('region', { name: 'Prompt' })
+    await expect(within(prompt).getByText(/Add a dash on Shift/)).toBeInTheDocument()
+    await expect(within(dialog).queryByRole('textbox', { name: 'Prompt' })).toBeNull()
+    await expect(within(dialog).getByText('No details')).toBeInTheDocument()
+
+    // Only the field you edit becomes a text box.
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Edit Details' }))
+    const details = within(dialog).getByRole('textbox', { name: 'Details' })
+    await expect(details).toHaveFocus()
+    await expect(within(dialog).queryByRole('textbox', { name: 'Prompt' })).toBeNull()
+    await userEvent.type(details, '- Uses **Shift**')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(page().queryByRole('dialog', { name: /Dash ability/ })).toBeNull())
+
+    await userEvent.click(await page().findByText('Dash ability'))
+    const reopened = await page().findByRole('dialog', { name: /Dash ability/ })
+    const shown = within(reopened).getByRole('region', { name: 'Details' })
+    await expect(within(shown).getByRole('listitem')).toHaveTextContent('Uses Shift')
+    await expect(within(reopened).queryByRole('textbox', { name: 'Details' })).toBeNull()
+  },
+}
+
+/** A new card starts with Prompt and Details as text boxes. */
+export const NewCardEditsStraightAway: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const backlog = await page().findByRole('region', { name: 'Backlog' })
+    await userEvent.click(within(backlog).getByRole('button', { name: 'Add' }))
+    const editor = await page().findByRole('dialog', { name: 'New card' })
+    await expect(within(editor).getByRole('textbox', { name: 'Prompt' })).toBeInTheDocument()
+    await expect(within(editor).getByRole('textbox', { name: 'Details' })).toBeInTheDocument()
+    await expect(within(editor).queryByRole('button', { name: 'Edit Prompt' })).toBeNull()
   },
 }
 

@@ -337,6 +337,7 @@ export const EditAndSave: Story = {
     const title = within(dialog).getByLabelText('Title')
     await userEvent.clear(title)
     await userEvent.type(title, 'Frame data panel')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Edit Description' }))
     await userEvent.type(within(dialog).getByLabelText('Description'), 'Startup, active, recovery.')
     await userEvent.keyboard('{Control>}{Enter}{/Control}')
 
