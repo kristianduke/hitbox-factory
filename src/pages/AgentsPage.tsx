@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Activity, ExternalLink, FileDiff, LayoutGrid, Maximize2, PanelLeft, Send, Square } from 'lucide-react'
-import { useSearchParams } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { useProjects } from '../api/queries'
 import { useCardDiff, useRateLimit, useRunEvents, useRuns, useSendRunMessage, useStopRun } from '../api/runs'
@@ -12,6 +12,8 @@ import { RunStatusBadge } from '../components/agent/RunStatus'
 import { Transcript } from '../components/agent/Transcript'
 import { UsageMeters } from '../components/agent/UsageMeters'
 import { Button } from '../components/ui/Button'
+import { ContextMenu, menuPoint } from '../components/ui/ContextMenu'
+import type { ContextMenuEntry, ContextMenuPoint } from '../components/ui/ContextMenu'
 import { fieldClass } from '../components/ui/Field'
 import { IconButton } from '../components/ui/IconButton'
 import { Skeleton, Spinner } from '../components/ui/Loading'
@@ -51,7 +53,12 @@ export function AgentsPage() {
   const runs = useRuns(null, 200)
   const projects = useProjects()
   const rate = useRateLimit()
+  const stop = useStopRun()
+  const toast = useToast()
   const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
+  // The run whose right click menu is open, where, and what Open is called there.
+  const [menu, setMenu] = useState<{ id: string; at: ContextMenuPoint; open: string } | null>(null)
 
   const list = runs.data ?? []
   const live = list.filter((r) => r.status === 'running')
@@ -68,6 +75,27 @@ export function AgentsPage() {
     saveView(next)
     setParams({ view: next }, { replace: true })
   }
+  // Gone from the list while its menu was open: the menu goes too.
+  const menuRun = menu ? list.find((r) => r.id === menu.id) : undefined
+
+  /** A run's right click menu: the same as its buttons. Stop only while it runs. */
+  function runMenu(run: Run, open: string): ContextMenuEntry[] {
+    return [
+      { label: open, icon: Maximize2, onSelect: () => select(run.id) },
+      { label: 'Open card', icon: ExternalLink, onSelect: () => navigate(cardPath(run)) },
+      'separator',
+      ...(run.status === 'running'
+        ? [
+            {
+              label: 'Stop run',
+              icon: Square,
+              onSelect: () => stop.mutate(run.id, { onError: (e) => toast.error(errorMessage(e)) }),
+            },
+          ]
+        : []),
+    ]
+  }
+  const onMenu = (open: string) => (run: Run, at: ContextMenuPoint) => setMenu({ id: run.id, at, open })
 
   return (
     <div className="flex h-full min-h-0">
@@ -105,11 +133,11 @@ export function AgentsPage() {
             <>
               {live.length > 0 && <ListHeading>Working now</ListHeading>}
               {live.map((r) => (
-                <RunListItem key={r.id} run={r} project={projectName(r.projectId)} active={view === 'list' && r.id === selectedId} onSelect={select} />
+                <RunListItem key={r.id} run={r} project={projectName(r.projectId)} active={view === 'list' && r.id === selectedId} onSelect={select} onMenu={onMenu('Open')} />
               ))}
               {past.length > 0 && <ListHeading>Recent</ListHeading>}
               {past.map((r) => (
-                <RunListItem key={r.id} run={r} project={projectName(r.projectId)} active={view === 'list' && r.id === selectedId} onSelect={select} />
+                <RunListItem key={r.id} run={r} project={projectName(r.projectId)} active={view === 'list' && r.id === selectedId} onSelect={select} onMenu={onMenu('Open')} />
               ))}
             </>
           )}
@@ -126,7 +154,7 @@ export function AgentsPage() {
           live.length > 0 ? (
             <AgentGrid>
               {live.map((r) => (
-                <RunTile key={r.id} run={r} project={projectName(r.projectId)} onOpen={select} />
+                <RunTile key={r.id} run={r} project={projectName(r.projectId)} onOpen={select} onMenu={onMenu('Open in list')} />
               ))}
             </AgentGrid>
           ) : (
@@ -146,8 +174,20 @@ export function AgentsPage() {
           </div>
         )}
       </section>
+
+      <ContextMenu
+        at={menuRun ? menu!.at : null}
+        onClose={() => setMenu(null)}
+        items={menuRun ? runMenu(menuRun, menu!.open) : []}
+        aria-label="Run actions"
+      />
     </div>
   )
+}
+
+/** The run's card, open on its board. */
+function cardPath(run: Run) {
+  return `/projects/${run.projectId}?card=${run.cardId}`
 }
 
 function ListHeading({ children }: { children: React.ReactNode }) {
@@ -159,17 +199,28 @@ export function RunListItem({
   project,
   active,
   onSelect,
+  onMenu,
 }: {
   run: Run
   project: string
   active: boolean
   onSelect: (id: string) => void
+  /** Right click (or the menu key): open the run's menu here. */
+  onMenu?: (run: Run, at: ContextMenuPoint) => void
 }) {
   return (
     <button
       type="button"
       aria-current={active || undefined}
       onClick={() => onSelect(run.id)}
+      onContextMenu={
+        onMenu
+          ? (e) => {
+              e.preventDefault()
+              onMenu(run, menuPoint(e))
+            }
+          : undefined
+      }
       className={cx(
         'relative flex w-full flex-col gap-1 border-b border-line px-4 py-2.5 text-left transition-colors',
         active ? 'bg-fill-hover' : 'hover:bg-fill',
@@ -218,7 +269,17 @@ function ChangesOverlay({ run, diff, open, onClose }: { run: Run; diff: CardDiff
 }
 
 /** One working agent in the grid: who it is, its live transcript, its changes, Stop. */
-function RunTile({ run, project, onOpen }: { run: Run; project: string; onOpen: (id: string) => void }) {
+function RunTile({
+  run,
+  project,
+  onOpen,
+  onMenu,
+}: {
+  run: Run
+  project: string
+  onOpen: (id: string) => void
+  onMenu: (run: Run, at: ContextMenuPoint) => void
+}) {
   const events = useRunEvents(run.id)
   const stop = useStopRun()
   const toast = useToast()
@@ -227,6 +288,10 @@ function RunTile({ run, project, onOpen }: { run: Run; project: string; onOpen: 
     <article
       aria-label={`${run.cardCode} ${run.cardTitle}`}
       className="flex min-h-0 min-w-0 flex-col border border-line bg-canvas/80 backdrop-blur-md"
+      onContextMenu={(e) => {
+        e.preventDefault()
+        onMenu(run, menuPoint(e))
+      }}
     >
       <header className="flex shrink-0 items-center gap-2 border-b border-line py-1.5 pr-1.5 pl-3">
         <div className="min-w-0 flex-1">
@@ -266,6 +331,7 @@ function RunDetail({ run, project }: { run: Run; project: string }) {
   const stop = useStopRun()
   const send = useSendRunMessage()
   const toast = useToast()
+  const navigate = useNavigate()
   const [message, setMessage] = useState('')
   const live = run.status === 'running'
   const changes = useRunChanges(run)
@@ -307,7 +373,7 @@ function RunDetail({ run, project }: { run: Run; project: string }) {
             size="sm"
             variant="ghost"
             icon={ExternalLink}
-            onClick={() => (window.location.hash = `#/projects/${run.projectId}?card=${run.cardId}`)}
+            onClick={() => navigate(cardPath(run))}
           >
             Open card
           </Button>

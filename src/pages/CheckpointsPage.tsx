@@ -17,6 +17,8 @@ import type { Card, Checkpoint } from '../bindings'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Checkbox } from '../components/ui/Checkbox'
+import { ContextMenu, menuPoint } from '../components/ui/ContextMenu'
+import type { ContextMenuPoint } from '../components/ui/ContextMenu'
 import { Dialog } from '../components/ui/Dialog'
 import { IconButton } from '../components/ui/IconButton'
 import { Skeleton } from '../components/ui/Loading'
@@ -46,6 +48,8 @@ export function CheckpointsPage() {
   const toast = useToast()
   const [editing, setEditing] = useState<Checkpoint | 'new' | null>(null)
   const [deleting, setDeleting] = useState<Checkpoint | null>(null)
+  // The checkpoint whose right click menu is open, and where.
+  const [menu, setMenu] = useState<{ id: string; at: ContextMenuPoint } | null>(null)
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -56,6 +60,8 @@ export function CheckpointsPage() {
   const allCards = cards.data ?? []
   const tracks = tracksOf(list)
   const onError = (e: unknown) => toast.error(errorMessage(e))
+  // Gone (deleted elsewhere) while its menu was open: the menu goes too.
+  const menuCheckpoint = menu ? list.find((c) => c.id === menu.id) : undefined
 
   return (
     <Page>
@@ -91,6 +97,7 @@ export function CheckpointsPage() {
           <DndContext
             sensors={sensors}
             collisionDetection={closestCenter}
+            onDragStart={() => setMenu(null)}
             onDragEnd={({ active, over }) => {
               if (!over || active.id === over.id) return
               const from = list.findIndex((c) => c.id === active.id)
@@ -112,6 +119,7 @@ export function CheckpointsPage() {
                     onOverride={(v) => update.mutate({ id: cp.id, patch: { completedOverride: v } }, { onError })}
                     onEdit={() => setEditing(cp)}
                     onDelete={() => setDeleting(cp)}
+                    onMenu={(at) => setMenu({ id: cp.id, at })}
                   />
                 ))}
               </ol>
@@ -119,6 +127,21 @@ export function CheckpointsPage() {
           </DndContext>
         </>
       )}
+
+      <ContextMenu
+        at={menuCheckpoint ? menu!.at : null}
+        onClose={() => setMenu(null)}
+        aria-label="Checkpoint actions"
+        items={
+          menuCheckpoint
+            ? [
+                { label: 'Edit', icon: Pencil, onSelect: () => setEditing(menuCheckpoint) },
+                'separator',
+                { label: 'Delete', icon: Trash2, destructive: true, onSelect: () => setDeleting(menuCheckpoint) },
+              ]
+            : []
+        }
+      />
 
       <CheckpointForm
         projectId={projectId}
@@ -164,6 +187,7 @@ function CheckpointRow({
   onOverride,
   onEdit,
   onDelete,
+  onMenu,
 }: {
   checkpoint: Checkpoint
   rank: number
@@ -174,6 +198,8 @@ function CheckpointRow({
   onOverride: (complete: boolean) => void
   onEdit: () => void
   onDelete: () => void
+  /** Right click (or the menu key): open the row's menu here. */
+  onMenu: (at: ContextMenuPoint) => void
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: cp.id })
   const progress = checkpointProgress(cp, cards)
@@ -192,6 +218,12 @@ function CheckpointRow({
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
+      onContextMenu={(e) => {
+        // Not from the waits-for list: it's portalled, but its events still bubble here.
+        if (!e.currentTarget.contains(e.target as Node)) return
+        e.preventDefault()
+        onMenu(menuPoint(e))
+      }}
       className={`relative flex items-center gap-3 border border-line bg-canvas/80 py-3 pr-3 pl-1 ${isDragging ? 'z-10 opacity-80 shadow-lg shadow-black/40' : ''}`}
     >
       <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5" style={{ background: colour }} />

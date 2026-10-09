@@ -723,6 +723,132 @@ export const BoardMenuCopyCode: Story = {
   },
 }
 
+/** Right click `target`; the menu that opens and its items' text. */
+async function rightClick(target: HTMLElement, name: string) {
+  await userEvent.pointer({ keys: '[MouseRight]', target })
+  const menu = await page().findByRole('menu', { name })
+  const items = within(menu)
+    .getAllByRole('menuitem')
+    .map((i) => i.textContent)
+  return { menu, items }
+}
+
+const projectTile = async (name: string) => (await page().findByText(name)).closest('a') as HTMLElement
+
+/** Right click a project tile: Open, Settings, Delete. Settings opens the project's settings. */
+export const ProjectsMenu: Story = {
+  args: { path: '/' },
+  play: async () => {
+    const { menu, items } = await rightClick(await projectTile('Level Tools'), 'Project actions')
+    await expect(items).toEqual(['Open', 'Settings', 'Delete'])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Settings' }))
+    await expect(await page().findByRole('heading', { name: 'Project settings' })).toBeInTheDocument()
+    await expect(page().getByDisplayValue('Level Tools')).toBeInTheDocument()
+  },
+}
+
+/** Delete from a project's menu asks first; Cancel keeps it, Delete project removes it. */
+export const ProjectsMenuDelete: Story = {
+  args: { path: '/' },
+  play: async () => {
+    let { menu } = await rightClick(await projectTile('Level Tools'), 'Project actions')
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Delete' }))
+    let dialog = await page().findByRole('dialog', { name: 'Delete Level Tools?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+
+    ;({ menu } = await rightClick(await projectTile('Level Tools'), 'Project actions'))
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Delete' }))
+    dialog = await page().findByRole('dialog', { name: 'Delete Level Tools?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete project' }))
+    await expect(await page().findByText('Level Tools deleted.')).toBeInTheDocument()
+    await waitFor(() => expect(page().queryByRole('link', { name: /Level Tools/ })).toBeNull())
+    await expect(page().getByRole('link', { name: /Fighter/ })).toBeInTheDocument()
+  },
+}
+
+/** Right click an agent tile: Open in list, Open card, Stop run. Stop ends that run and its tile goes. */
+export const AgentsGridMenu: Story = {
+  args: { path: '/agents?view=grid', seed: seedBusy },
+  play: async () => {
+    await waitFor(() => expect(page().getAllByRole('article')).toHaveLength(4))
+    let { menu, items } = await rightClick(page().getByRole('article', { name: 'FGT-3 Dash ability' }), 'Run actions')
+    await expect(items).toEqual(['Open in list', 'Open card', 'Stop run'])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Stop run' }))
+    await waitFor(() => expect(page().getAllByRole('article')).toHaveLength(3))
+    await expect(page().queryByRole('article', { name: 'FGT-3 Dash ability' })).toBeNull()
+
+    // Open in list: the same as the tile's button.
+    ;({ menu } = await rightClick(page().getByRole('article', { name: 'FGT-4 Pause menu' }), 'Run actions'))
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Open in list' }))
+    await expect(await page().findByRole('heading', { name: 'Pause menu', level: 2 })).toBeInTheDocument()
+    await expect(page().getByRole('radio', { name: 'List' })).toBeChecked()
+  },
+}
+
+/** The run list has the menu too: a finished run has no Stop; Open card opens it on its board. */
+export const AgentsListMenu: Story = {
+  args: { path: '/agents?run=run-live' },
+  play: async () => {
+    const live = (await page().findByText('Pause menu', { selector: 'aside span' })).closest('button') as HTMLElement
+    await expect((await rightClick(live, 'Run actions')).items).toEqual(['Open', 'Open card', 'Stop run'])
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(page().queryByRole('menu')).toBeNull())
+
+    const failed = page().getByText('Story intro', { selector: 'aside span' }).closest('button') as HTMLElement
+    const { menu, items } = await rightClick(failed, 'Run actions')
+    await expect(items).toEqual(['Open', 'Open card'])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Open card' }))
+    await expect(await page().findByRole('dialog', { name: /Story intro/ })).toBeInTheDocument()
+  },
+}
+
+const checkpointRow = async (name: string) => (await page().findByRole('heading', { name })).closest('li') as HTMLElement
+
+/** Right click a checkpoint: Edit opens its form; Delete asks first, then removes it. */
+export const CheckpointsMenu: Story = {
+  args: { path: '/projects/fighter/checkpoints' },
+  play: async () => {
+    let { menu, items } = await rightClick(await checkpointRow('Combat'), 'Checkpoint actions')
+    await expect(items).toEqual(['Edit', 'Delete'])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Edit' }))
+    const form = await page().findByRole('dialog', { name: 'Edit Combat' })
+    await expect(within(form).getByLabelText('Name')).toHaveValue('Combat')
+    await userEvent.click(within(form).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+
+    ;({ menu } = await rightClick(await checkpointRow('Combat'), 'Checkpoint actions'))
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Delete' }))
+    const confirm = await page().findByRole('dialog', { name: 'Delete Combat?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(page().queryByRole('heading', { name: 'Combat' })).toBeNull())
+    await expect(page().getByRole('heading', { name: 'Movement' })).toBeInTheDocument()
+  },
+}
+
+/** Right click a run profile: Edit opens its editor; Delete asks first, then removes it. */
+export const ProjectSettingsRunProfilesMenu: Story = {
+  args: { path: '/projects/fighter/settings' },
+  play: async () => {
+    const list = await page().findByRole('list', { name: 'Run profiles' })
+    const row = () => within(list).getByText('Web preview').closest('li') as HTMLElement
+    let { menu, items } = await rightClick(row(), 'Profile actions')
+    await expect(items).toEqual(['Edit', 'Delete'])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Edit' }))
+    const editor = await page().findByRole('dialog', { name: 'Edit Web preview' })
+    await userEvent.click(within(editor).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+
+    ;({ menu } = await rightClick(row(), 'Profile actions'))
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Delete' }))
+    const confirm = await page().findByRole('dialog', { name: 'Delete Web preview?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete profile' }))
+    await expect(await page().findByText('Web preview deleted.')).toBeInTheDocument()
+    await waitFor(() => expect(within(list).queryByText('Web preview')).toBeNull())
+    await expect(within(list).getByText('Edit mode tests')).toBeInTheDocument()
+  },
+}
+
 /** Review a card's changes: the summary in the editor, the full diff above it; Escape peels off just the diff. */
 export const CardChanges: Story = {
   args: { path: '/projects/fighter?card=c6' },
