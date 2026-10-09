@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
-import { ArrowRight, LayoutTemplate, Maximize2 } from 'lucide-react'
+import { ArrowRight, Eraser, LayoutTemplate, Maximize2 } from 'lucide-react'
 import { KanbanBoard } from './KanbanBoard'
 import type { KanbanColumnData, KanbanMove } from './KanbanBoard'
 import { KanbanCard } from './KanbanCard'
 import type { KanbanCardTag } from './KanbanCard'
 import { KanbanCardEditor } from './KanbanCardEditor'
 import type { KanbanCardDraft, KanbanPerson } from './KanbanCardEditor'
+import { Button } from '../ui/Button'
 import { Checklist, ChecklistProgress } from '../ui/Checklist'
 import type { ChecklistItem } from '../ui/Checklist'
 import { OverlaySection } from '../ui/Overlay'
@@ -165,6 +166,10 @@ function Board({
     onMove({ itemId: t.id, fromColumnId, toColumnId, toIndex: target.items.length })
   }
 
+  function clearColumn(columnId: string) {
+    setColumns((cols) => cols.map((c) => (c.id === columnId ? { ...c, items: [] } : c)))
+  }
+
   function remove() {
     if (editing?.kind !== 'edit') return
     setColumns((cols) => cols.map((c) => ({ ...c, items: c.items.filter((i) => i.id !== editing.id) })))
@@ -173,7 +178,19 @@ function Board({
   return (
     <>
       <KanbanBoard
-        columns={columns}
+        columns={columns.map((c) =>
+          // A header action: clear out a finished column (the app batches its Done cards).
+          c.id === 'done' && c.items.length > 0
+            ? {
+                ...c,
+                actions: (
+                  <Button size="sm" variant="ghost" icon={Eraser} className="-my-1.5" onClick={() => clearColumn(c.id)}>
+                    Clear
+                  </Button>
+                ),
+              }
+            : c,
+        )}
         onChange={(cols, move) => {
           setColumns(cols)
           onMove(move)
@@ -436,6 +453,19 @@ export const AddRowAction: Story = {
     await userEvent.click(within(review).getByRole('button', { name: 'Template' }))
     await expect(args.onTemplate).toHaveBeenCalledWith('review')
     await expect(page().queryByRole('dialog')).toBeNull()
+  },
+}
+
+/** A column header action: Done gets Clear once it has cards, and clearing empties it. */
+export const ColumnHeaderAction: Story = {
+  play: async ({ canvasElement }) => {
+    const done = within(canvasElement).getByRole('region', { name: 'Done' })
+    await expect(within(done).queryByRole('button', { name: 'Clear' })).toBeNull()
+    await userEvent.pointer({ keys: '[MouseRight]', target: within(canvasElement).getByText('Onion skinning') })
+    await userEvent.click(await page().findByRole('menuitem', { name: 'Move to Done' }))
+    await expect(within(done).getByText('Onion skinning')).toBeInTheDocument()
+    await userEvent.click(within(done).getByRole('button', { name: 'Clear' }))
+    await expect(within(done).queryByText('Onion skinning')).toBeNull()
   },
 }
 

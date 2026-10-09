@@ -227,7 +227,8 @@ pub fn set_card_status(db: &Connection, card_id: &str, status: CardStatus) -> Ap
         |r| r.get(0),
     )?;
     db.execute(
-        "UPDATE cards SET status = ?1, position = ?2, updated_at = ?3 WHERE id = ?4",
+        // Only Done cards are batched: leaving Done leaves the batch.
+        "UPDATE cards SET status = ?1, position = ?2, batch_id = NULL, updated_at = ?3 WHERE id = ?4",
         params![enc(&status), pos, now(), card_id],
     )?;
     Ok(())

@@ -191,7 +191,7 @@ pub fn delete_project(db: &Connection, id: &str) -> AppResult<()> {
 
 /// `UPDATE <table> SET a = ?, b = ?, updated_at = ? WHERE id = ?`, for patches.
 fn apply_patch(db: &Connection, table: &str, id: &str, mut sets: Vec<(&str, rusqlite::types::Value)>) -> AppResult<()> {
-    if table != "checkpoints" {
+    if !matches!(table, "checkpoints" | "batches") {
         sets.push(("updated_at", rusqlite::types::Value::Real(now())));
     }
     if sets.is_empty() {
@@ -337,7 +337,7 @@ pub fn reorder_checkpoints(db: &Connection, project_id: &str, ids: &[String]) ->
 
 const CARD_COLS: &str = "c.id, c.project_id, c.number, p.key, c.title, c.kind, c.prompt, c.details, c.acceptance, c.tags, \
      c.checkpoint_id, c.model, c.effort, c.budget_usd, c.status, c.position, c.branch, c.worktree_path, \
-     c.session_id, c.created_at, c.updated_at, c.priority";
+     c.session_id, c.created_at, c.updated_at, c.priority, c.batch_id";
 
 fn card_row(r: &Row) -> rusqlite::Result<Card> {
     let number: i32 = r.get(2)?;
@@ -355,6 +355,7 @@ fn card_row(r: &Row) -> rusqlite::Result<Card> {
         acceptance: dec_json(r.get(8)?)?,
         tags: dec_json(r.get(9)?)?,
         checkpoint_id: r.get(10)?,
+        batch_id: r.get(22)?,
         model: r.get(11)?,
         effort: r.get(12)?,
         budget_usd: r.get(13)?,
@@ -533,8 +534,9 @@ pub fn move_card(db: &Connection, id: &str, status: CardStatus, index: i32) -> A
         tx.execute("UPDATE cards SET position = ?1 WHERE id = ?2", params![i as i32, cid])?;
     }
     if card.status != status {
+        // Only Done cards are batched: leaving Done leaves the batch.
         tx.execute(
-            "UPDATE cards SET status = ?1, updated_at = ?2 WHERE id = ?3",
+            "UPDATE cards SET status = ?1, batch_id = NULL, updated_at = ?2 WHERE id = ?3",
             params![enc(&status), now(), id],
         )?;
         // Close the gap in the column it left.
@@ -599,6 +601,125 @@ fn label(s: CardStatus) -> &'static str {
         CardStatus::Review => "Review",
         CardStatus::Done => "Done",
     }
+}
+
+// ----------------------------------------------------------------- batches
+
+const BATCH_COLS: &str = "b.id, b.project_id, b.name, b.notes,      (SELECT COUNT(*) FROM cards c WHERE c.batch_id = b.id), b.created_at";
+
+fn batch_row(r: &Row) -> rusqlite::Result<Batch> {
+    Ok(Batch {
+        id: r.get(0)?,
+        project_id: r.get(1)?,
+        name: r.get(2)?,
+        notes: r.get(3)?,
+        card_count: r.get(4)?,
+        created_at: r.get(5)?,
+    })
+}
+
+/// Newest first.
+pub fn list_batches(db: &Connection, project_id: &str) -> AppResult<Vec<Batch>> {
+    let mut stmt = db.prepare(&format!(
+        "SELECT {BATCH_COLS} FROM batches b WHERE b.project_id = ?1 ORDER BY b.created_at DESC, b.rowid DESC"
+    ))?;
+    let rows = stmt.query_map([project_id], batch_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn get_batch(db: &Connection, id: &str) -> AppResult<Batch> {
+    db.query_row(&format!("SELECT {BATCH_COLS} FROM batches b WHERE b.id = ?1"), [id], batch_row)
+        .optional()?
+        .ok_or_else(|| AppError::NotFound("That batch no longer exists.".into()))
+}
+
+pub fn create_batch(db: &Connection, project_id: &str, input: NewBatch) -> AppResult<Batch> {
+    get_project(db, project_id)?;
+    let name = required(&input.name, "The name")?;
+    let tx = db.unchecked_transaction()?;
+    let id = new_id();
+    tx.execute(
+        "INSERT INTO batches (id, project_id, name, notes, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, project_id, name, input.notes.unwrap_or_default(), now()],
+    )?;
+    put_in_batch(&tx, project_id, &id, &input.card_ids)?;
+    tx.commit()?;
+    get_batch(db, &id)
+}
+
+pub fn update_batch(db: &Connection, id: &str, p: BatchPatch) -> AppResult<Batch> {
+    use rusqlite::types::Value as V;
+    get_batch(db, id)?;
+    let mut sets: Vec<(&str, V)> = Vec::new();
+    if let Some(v) = p.name { sets.push(("name", V::Text(required(&v, "The name")?))) }
+    if let Some(v) = p.notes { sets.push(("notes", V::Text(v))) }
+    apply_patch(db, "batches", id, sets)?;
+    get_batch(db, id)
+}
+
+/// The batch goes; its cards go back to Done, never deleted.
+pub fn delete_batch(db: &Connection, id: &str) -> AppResult<()> {
+    let batch = get_batch(db, id)?;
+    let ids: Vec<String> = {
+        let mut stmt = db.prepare("SELECT id FROM cards WHERE batch_id = ?1 ORDER BY position")?;
+        let rows = stmt.query_map([id], |r| r.get(0))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let tx = db.unchecked_transaction()?;
+    back_to_done(&tx, &batch.project_id, &ids)?;
+    tx.execute("DELETE FROM batches WHERE id = ?1", [id])?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Put Done cards in an existing batch (moving them out of any other).
+pub fn add_to_batch(db: &Connection, batch_id: &str, card_ids: &[String]) -> AppResult<Batch> {
+    let batch = get_batch(db, batch_id)?;
+    let tx = db.unchecked_transaction()?;
+    put_in_batch(&tx, &batch.project_id, batch_id, card_ids)?;
+    tx.commit()?;
+    get_batch(db, batch_id)
+}
+
+/// Take cards out of their batch: back to the foot of Done.
+pub fn remove_from_batch(db: &Connection, card_ids: &[String]) -> AppResult<()> {
+    let tx = db.unchecked_transaction()?;
+    for id in card_ids {
+        let card = get_card(&tx, id)?;
+        if card.batch_id.is_some() {
+            back_to_done(&tx, &card.project_id, std::slice::from_ref(id))?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+fn put_in_batch(db: &Connection, project_id: &str, batch_id: &str, card_ids: &[String]) -> AppResult<()> {
+    for id in card_ids {
+        let card = get_card(db, id)?;
+        if card.project_id != project_id {
+            return Err(AppError::Invalid("That card belongs to a different project.".into()));
+        }
+        if card.status != CardStatus::Done {
+            return Err(AppError::Invalid(format!("{} isn't done yet. Only Done cards can be batched.", card.code)));
+        }
+        db.execute("UPDATE cards SET batch_id = ?1 WHERE id = ?2", params![batch_id, id])?;
+    }
+    Ok(())
+}
+
+/// Unbatch `ids`, in order, after the cards showing in Done.
+fn back_to_done(db: &Connection, project_id: &str, ids: &[String]) -> AppResult<()> {
+    let mut pos: i32 = db.query_row(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM cards WHERE project_id = ?1 AND status = ?2",
+        params![project_id, enc(&CardStatus::Done)],
+        |r| r.get(0),
+    )?;
+    for id in ids {
+        db.execute("UPDATE cards SET batch_id = NULL, position = ?1 WHERE id = ?2", params![pos, id])?;
+        pos += 1;
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------- attachments

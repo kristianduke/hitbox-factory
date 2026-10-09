@@ -4,7 +4,7 @@ import { expect, spyOn, userEvent, waitFor, within } from 'storybook/test'
 import type { TranscriptItem } from '../bindings'
 import completeJson from '../fixtures/transcripts/complete.json'
 import { AppStory } from '../mocks/AppStory'
-import { dirtyMain, seedDemo } from '../mocks/backend'
+import { dirtyMain, seedBatches, seedDemo } from '../mocks/backend'
 import type { MockBackend } from '../mocks/backend'
 import { dragTo, pickUp } from '../mocks/drag'
 import { watchAdded } from '../mocks/watchAdded'
@@ -1759,5 +1759,149 @@ export const NewProjectInitDeclined: Story = {
     await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(page().queryByRole('dialog', { name: 'Not a git repository' })).toBeNull())
     await expect(within(dialog).getByRole('button', { name: 'Create project' })).toBeDisabled()
+  },
+}
+
+// ------------------------------------------------------------------- batches
+
+const batchRow = async (name: string) =>
+  (await page().findByRole('heading', { name: new RegExp(`^${name}`) })).closest('li') as HTMLElement
+
+/** Batches, newest first, each with its card count; one opens to list its cards, and a card opens in the editor. */
+export const Batches: Story = {
+  args: { path: '/projects/fighter/batches', seed: seedBatches },
+  play: async () => {
+    await waitFor(() =>
+      expect(within(page().getByRole('list', { name: 'Batches' })).getAllByRole('heading').map((h) => h.textContent)).toEqual([
+        'Week 41Sent to testers.',
+        'Spare',
+        'PrototypeThe first playable.',
+      ]),
+    )
+    const week = await batchRow('Week 41')
+    await expect(within(week).getByText('3 cards')).toBeInTheDocument()
+    await userEvent.click(within(week).getByRole('button', { name: /^Week 41/ }))
+    const cards = within(week).getByRole('list', { name: 'Cards in Week 41' })
+    await expect(within(cards).getAllByRole('listitem').map((i) => i.textContent)).toEqual([
+      'FGT-1Walk and run',
+      'FGT-9Camera follow',
+      'FGT-10Hit sparks',
+    ])
+    await userEvent.click(within(cards).getByText('Camera follow'))
+    await expect(await page().findByRole('dialog', { name: /Camera follow/ })).toBeInTheDocument()
+  },
+}
+
+/** No batches yet: the page says where they come from. */
+export const BatchesEmpty: Story = {
+  args: { path: '/projects/fighter/batches' },
+  play: async () => {
+    await expect(await page().findByText(/No batches yet/)).toBeInTheDocument()
+  },
+}
+
+/**
+ * Batch these on Done: named (the date to start with), the column empties,
+ * and the cards turn up in the new batch. Checkpoints still count them done.
+ */
+export const BoardBatchDone: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const done = await page().findByRole('region', { name: 'Done' })
+    await expect(within(done).getByText('Walk and run')).toBeInTheDocument()
+    await userEvent.click(within(done).getByRole('button', { name: 'Batch these' }))
+    const form = await page().findByRole('dialog', { name: 'Batch 1 Done card' })
+    const name = within(form).getByLabelText('Name')
+    await expect(name).not.toHaveValue('')
+    await userEvent.clear(name)
+    await userEvent.type(name, 'Week 41')
+    await userEvent.click(within(form).getByRole('button', { name: 'Create' }))
+    await expect(await page().findByText('1 card moved to Week 41.')).toBeInTheDocument()
+    await waitFor(() => expect(within(done).queryByText('Walk and run')).toBeNull())
+    await expect(within(done).queryByRole('button', { name: 'Batch these' })).toBeNull()
+
+    // Movement's progress and Combat's gate are as they were.
+    await userEvent.click(page().getByRole('link', { name: 'Checkpoints' }))
+    await expect(within(await checkpointRow('Movement')).getByText('1 / 2 cards')).toBeInTheDocument()
+    await expect(within(await checkpointRow('Combat')).getByText('Waiting on Movement')).toBeInTheDocument()
+
+    await userEvent.click(page().getByRole('link', { name: 'Batches' }))
+    await expect(within(await batchRow('Week 41')).getByText('1 card')).toBeInTheDocument()
+  },
+}
+
+/** A Done card's menu adds it to a batch: the latest is offered first. */
+export const BoardMenuAddToBatch: Story = {
+  args: {
+    path: '/projects/fighter',
+    seed: (b) => {
+      seedBatches(b)
+      b.cards.find((c) => c.id === 'c1')!.batchId = null
+    },
+  },
+  play: async () => {
+    const { menu, items } = await cardMenu('Walk and run')
+    await expect(items).toEqual(['Open', 'Add to batch…', 'Move to Backlog', 'Copy codeFGT-1', 'Delete'])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Add to batch…' }))
+    const form = await page().findByRole('dialog', { name: 'Add FGT-1 to a batch' })
+    await expect(within(form).getByRole('combobox', { name: 'Batch' })).toHaveTextContent('Week 41')
+    await expect(within(form).queryByLabelText('Name')).toBeNull()
+    await userEvent.click(within(form).getByRole('button', { name: 'Add' }))
+    await expect(await page().findByText('1 card moved to Week 41.')).toBeInTheDocument()
+    await waitFor(() => expect(within(column('Done')).queryByText('Walk and run')).toBeNull())
+  },
+}
+
+/** Delete a batch: it asks first, then its cards are back in Done. */
+export const BatchesDelete: Story = {
+  args: { path: '/projects/fighter/batches', seed: seedBatches },
+  play: async () => {
+    await userEvent.click(within(await batchRow('Week 41')).getByRole('button', { name: 'Delete Week 41' }))
+    const confirm = await page().findByRole('dialog', { name: 'Delete Week 41?' })
+    await expect(within(confirm).getByText('Its cards go back to Done.')).toBeInTheDocument()
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(page().queryByRole('heading', { name: /^Week 41/ })).toBeNull())
+
+    await userEvent.click(page().getByRole('link', { name: 'Board' }))
+    const done = await page().findByRole('region', { name: 'Done' })
+    for (const title of ['Walk and run', 'Camera follow', 'Hit sparks']) {
+      await expect(await within(done).findByText(title)).toBeInTheDocument()
+    }
+    // The other batches keep theirs.
+    await expect(within(done).queryByText('Grey box arena')).toBeNull()
+  },
+}
+
+/** Take a card out of its batch: back in Done, one fewer in the batch. */
+export const BatchesRemoveCard: Story = {
+  args: { path: '/projects/fighter/batches', seed: seedBatches },
+  play: async () => {
+    const week = await batchRow('Week 41')
+    await userEvent.click(within(week).getByRole('button', { name: /^Week 41/ }))
+    await userEvent.click(within(week).getByRole('button', { name: 'Take FGT-9 out' }))
+    await expect(await page().findByText('FGT-9 is back in Done.')).toBeInTheDocument()
+    await waitFor(() => expect(within(week).getByText('2 cards')).toBeInTheDocument())
+    await expect(within(week).queryByText('Camera follow')).toBeNull()
+
+    await userEvent.click(page().getByRole('link', { name: 'Board' }))
+    const done = await page().findByRole('region', { name: 'Done' })
+    await expect(await within(done).findByText('Camera follow')).toBeInTheDocument()
+  },
+}
+
+/** Right click a batch: Edit renames it. */
+export const BatchesMenuRename: Story = {
+  args: { path: '/projects/fighter/batches', seed: seedBatches },
+  play: async () => {
+    const { menu, items } = await rightClick(await page().findByRole('heading', { name: /^Prototype/ }), 'Batch actions')
+    await expect(items).toEqual(['Edit', 'Delete'])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Edit' }))
+    const form = await page().findByRole('dialog', { name: 'Edit Prototype' })
+    const name = within(form).getByLabelText('Name')
+    await userEvent.clear(name)
+    await userEvent.type(name, 'v0.1')
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await expect(await page().findByRole('heading', { name: /^v0\.1/ })).toBeInTheDocument()
+    await expect(page().queryByRole('heading', { name: /^Prototype/ })).toBeNull()
   },
 }

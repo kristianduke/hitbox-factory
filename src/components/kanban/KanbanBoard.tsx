@@ -42,6 +42,8 @@ export interface KanbanColumnData<T extends { id: string }> {
   limit?: number
   /** Show the "Add" row in this column (when the board has `onAddCard`). Default true. */
   addable?: boolean
+  /** Controls in the column's header, before the count: small `IconButton`s or `Button size="sm"`. */
+  actions?: ReactNode
 }
 
 /** A button beside "Add" in a column's Add row: another way to make a card. */
@@ -434,11 +436,14 @@ function Column<T extends { id: string }>({
         <h3 className="truncate text-xs font-medium uppercase tracking-wider text-fg-muted">
           {column.title}
         </h3>
-        <span
-          className={cx('shrink-0 font-mono text-[11px]', over ? 'text-warn' : 'text-fg-faint')}
-          title={over ? 'Over the WIP limit' : undefined}
-        >
-          {column.limit !== undefined ? `${count} / ${column.limit}` : count}
+        <span className="flex shrink-0 items-center gap-2">
+          {column.actions}
+          <span
+            className={cx('font-mono text-[11px]', over ? 'text-warn' : 'text-fg-faint')}
+            title={over ? 'Over the WIP limit' : undefined}
+          >
+            {column.limit !== undefined ? `${count} / ${column.limit}` : count}
+          </span>
         </span>
       </header>
 

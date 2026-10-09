@@ -10,6 +10,7 @@ import {
   LoaderCircle,
   Lock,
   Maximize2,
+  PackagePlus,
   Paperclip,
   Play,
   Sparkles,
@@ -19,7 +20,7 @@ import {
 } from 'lucide-react'
 import { useParams, useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
-import { useCards, useCheckpoints, useDeleteCard, useMoveCard, useMoveCards, useProject } from '../api/queries'
+import { useBatches, useCards, useCheckpoints, useDeleteCard, useMoveCard, useMoveCards, useProject } from '../api/queries'
 import { cardRunsQuery, isMainDirty, useRunActions, useStopRun } from '../api/runs'
 import type { Card, CardStatus } from '../bindings'
 import { KanbanBoard } from '../components/kanban/KanbanBoard'
@@ -33,17 +34,21 @@ import { Skeleton } from '../components/ui/Loading'
 import { Select } from '../components/ui/Select'
 import { useToast } from '../components/ui/Toast'
 import {
+  BATCH,
   STATUSES,
   canMoveManually,
   gateFor,
   kindOf,
   modelLabel,
+  onBoard,
   priorityOf,
   statusTitle,
   trackColour,
   tracksOf,
 } from '../domain'
 import { cx } from '../lib/cx'
+import { BatchForm } from './BatchForm'
+import type { BatchFormFor } from './BatchForm'
 import { CardEditor } from './CardEditor'
 import { GenerateDialog } from './GenerateDialog'
 import { MainChangesDialog } from './MainChangesDialog'
@@ -55,6 +60,8 @@ export function BoardPage() {
   const project = useProject(projectId)
   const cards = useCards(projectId)
   const checkpoints = useCheckpoints(projectId)
+  // Loaded up front, so a card's "Add to batch" can offer the latest straight away.
+  useBatches(projectId)
   const move = useMoveCard(projectId)
   const moveMany = useMoveCards(projectId)
   const remove = useDeleteCard(projectId)
@@ -71,6 +78,8 @@ export function BoardPage() {
   const [blocked, setBlocked] = useState<Card | null>(null)
   // A card picked for Delete from its menu, waiting on the confirm.
   const [deleting, setDeleting] = useState<Card | null>(null)
+  // Done cards on their way into a batch.
+  const [batching, setBatching] = useState<BatchFormFor | null>(null)
   // Cards being started, until the backend says whether they started or queued.
   const [starting, setStarting] = useState<Set<string>>(new Set())
 
@@ -135,16 +144,41 @@ export function BoardPage() {
   const tracks = useMemo(() => tracksOf(cps), [cps])
   const checkpointById = useMemo(() => new Map(cps.map((c) => [c.id, c])), [cps])
 
-  const visible = trackFilter === 'all' ? all : all.filter((c) => c.checkpointId && tracks.get(c.checkpointId)?.id === trackFilter)
+  // Batched cards are off the board, but `all` keeps them: they still count as done for gates.
+  const visible = all.filter(
+    (c) => onBoard(c) && (trackFilter === 'all' || (c.checkpointId && tracks.get(c.checkpointId)?.id === trackFilter)),
+  )
 
-  const columns: KanbanColumnData<Card>[] = STATUSES.map((s) => ({
-    id: s.id,
-    title: s.title,
-    accent: s.accent,
-    // New cards start in Backlog; nowhere else makes sense to create into.
-    addable: s.id === 'backlog',
-    items: visible.filter((c) => c.status === s.id).sort((a, b) => a.position - b.position),
-  }))
+  const columns: KanbanColumnData<Card>[] = STATUSES.map((s) => {
+    const items = visible.filter((c) => c.status === s.id).sort((a, b) => a.position - b.position)
+    return {
+      id: s.id,
+      title: s.title,
+      accent: s.accent,
+      // New cards start in Backlog; nowhere else makes sense to create into.
+      addable: s.id === 'backlog',
+      items,
+      actions:
+        s.id === 'done' && items.length > 0 ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={PackagePlus}
+            className="-my-1.5"
+            onClick={() =>
+              setBatching({
+                kind: 'cards',
+                cardIds: items.map((c) => c.id),
+                title: `${BATCH.One} ${items.length} Done card${items.length === 1 ? '' : 's'}`,
+                pick: false,
+              })
+            }
+          >
+            {BATCH.One} these
+          </Button>
+        ) : undefined,
+    }
+  })
 
   const trackOptions = [
     { value: 'all', label: 'All checkpoints' },
@@ -176,6 +210,15 @@ export function BoardPage() {
     return [
       { label: 'Open', icon: Maximize2, onSelect: () => setEditing({ kind: 'edit', id: card.id }) },
       ...agentActions(card),
+      ...(card.status === 'done'
+        ? [
+            {
+              label: `Add to ${BATCH.one}…`,
+              icon: PackagePlus,
+              onSelect: () => setBatching({ kind: 'cards', cardIds: [card.id], title: `Add ${card.code} to a ${BATCH.one}`, pick: true }),
+            },
+          ]
+        : []),
       'separator',
       ...targets.map((s) => ({ label: `Move to ${s.title}`, icon: ArrowRight, onSelect: () => moveToEnd(card, s.id) })),
       { label: 'Copy code', icon: Copy, hint: card.code, onSelect: () => copyCode(card) },
@@ -366,6 +409,8 @@ export function BoardPage() {
       />
 
       <MainChangesDialog projectId={projectId} card={blocked} onClose={() => setBlocked(null)} />
+
+      <BatchForm projectId={projectId} of={batching} onClose={() => setBatching(null)} />
 
       <GenerateDialog
         projectId={projectId}
