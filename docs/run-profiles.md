@@ -24,7 +24,7 @@ A profile is an ordered list of steps. Each starts once the one before has finis
 | Type | What it does |
 | --- | --- |
 | Command | Runs a command in the working folder. It must exit 0 for the next step to start. |
-| Claude | Asks Claude Code a prompt. Its answer is the step's result. Pick Sonnet or Opus, an optional budget, and whether it may edit files. Without that it reads the code and git history only, and has no other commands. |
+| Claude | Asks Claude Code a prompt. Its answer is the step's result. Pick Sonnet or Opus, an optional budget, and whether it may edit files. Either way it reads the code and git history (`git log`, `show`, `diff`, `status`, `describe`, `rev-parse`, one plain command per call) and runs no other commands. |
 | Approve | Pauses for you. Check the result of the step before it, edit it if you like, then Continue or Cancel. |
 
 Step names are letters, digits, `-` and `_`, starting with a letter, and unique in the profile.

@@ -91,6 +91,37 @@ fn a_claude_step_reads_only_unless_it_may_edit() {
     assert_eq!(tools(&a, "--disallowedTools"), ["Bash", "PowerShell", "Edit", "Write", "NotebookEdit"]);
 }
 
+/// The allowlist matches a command by its prefix, so `git log ...; git show`
+/// or `git log | grep` is refused under `dontAsk`, and a step that chained its
+/// git calls gave up saying Bash was denied. The rules ask for plain calls, and
+/// name every git command the allowlist lets through.
+#[test]
+fn a_claude_step_is_told_how_its_git_calls_get_through() {
+    let rules = prompt::claude_step_rules(false);
+    let call = Call {
+        cwd: Path::new("C:/game/worktree"),
+        model: "opus",
+        schema: None,
+        rules: &rules,
+        budget_cap: None,
+        allow_edits: false,
+        git_reads: true,
+    };
+    let allowed = tools(&args(&call), "--allowedTools");
+    let reads = ["log", "show", "diff", "status", "describe", "rev-parse"];
+    assert_eq!(allowed, reads.map(|c| format!("Bash(git {c}:*)")));
+    for edits in [false, true] {
+        let rules = prompt::claude_step_rules(edits);
+        for c in reads {
+            assert!(rules.contains(&format!("`git {c}`")), "git {c} isn't in the rules");
+        }
+        assert!(rules.contains("one plain git command per call"));
+        for chained in ["`cd`", "`-C`", "`&&`", "`;`", "pipes", "`$(...)`"] {
+            assert!(rules.contains(chained), "{chained} isn't ruled out");
+        }
+    }
+}
+
 #[test]
 fn claude_steps_are_checked_when_saved() {
     let db = open_in_memory().unwrap();
