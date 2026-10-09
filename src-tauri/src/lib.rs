@@ -8,6 +8,7 @@ pub mod git;
 pub mod github;
 pub mod models;
 pub mod plan_usage;
+pub mod profile_maker;
 pub mod profile_runner;
 pub mod profile_store;
 pub mod prompt;
@@ -95,6 +96,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::list_profile_runs,
         commands::profile_run_output,
         commands::card_profile_setups,
+        commands::draft_run_profile,
+        commands::cancel_profile_draft,
     ])
     .events(collect_events![
         models::RunEvent,

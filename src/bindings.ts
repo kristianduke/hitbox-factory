@@ -124,6 +124,14 @@ export const commands = {
 	profileRunOutput: (runId: string) => typedError<OutputLine[], ErrorPayload>(__TAURI_INVOKE("profile_run_output", { runId })),
 	/**  The profiles whose setup has run in the card's current worktree. */
 	cardProfileSetups: (cardId: string) => typedError<string[], ErrorPayload>(__TAURI_INVOKE("card_profile_setups", { cardId })),
+	/**
+	 *  The Profile Maker: draft a run profile by reading the repository. `hint`
+	 *  (may be empty) says which way of running it. Nothing is saved; the UI
+	 *  opens the draft in the profile editor. `request_id` is the UI's own, for
+	 *  `cancel_profile_draft`.
+	 */
+	draftRunProfile: (projectId: string, hint: string, requestId: string) => typedError<RunProfileInput, ErrorPayload>(__TAURI_INVOKE("draft_run_profile", { projectId, hint, requestId })),
+	cancelProfileDraft: (requestId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_profile_draft", { requestId })),
 };
 
 /** Events */
@@ -697,7 +705,10 @@ export type RunProfile = {
 	updatedAt: number,
 };
 
-/**  A whole profile, as the editor sends it: create and update both replace every field. */
+/**
+ *  A whole profile, as the editor sends it: create and update both replace
+ *  every field. Also the Profile Maker's draft, before anyone saves it.
+ */
 export type RunProfileInput = {
 	name: string,
 	command: string,

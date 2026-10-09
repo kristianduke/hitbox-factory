@@ -36,6 +36,21 @@ export function useDeleteRunProfile(projectId: string) {
   })
 }
 
+/**
+ * The Profile Maker: an agent reads the repository and drafts a profile
+ * (`hint` may be empty). Nothing is saved; the draft opens in the editor.
+ */
+export function useDraftRunProfile(projectId: string) {
+  return useMutation({
+    mutationFn: ({ hint, requestId }: { hint: string; requestId: string }) =>
+      unwrap(commands.draftRunProfile(projectId, hint, requestId)),
+  })
+}
+
+export function useCancelProfileDraft() {
+  return useMutation({ mutationFn: (requestId: string) => unwrap(commands.cancelProfileDraft(requestId)) })
+}
+
 // -------------------------------------------------------------------- runs
 
 /** A card's profile runs this session, newest first. Kept current by `useProfileEvents`. */

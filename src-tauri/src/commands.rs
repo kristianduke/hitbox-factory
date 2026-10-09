@@ -210,6 +210,22 @@ pub fn cancel_card_draft(request_id: String) -> AppResult<()> {
     crate::card_maker::cancel(&request_id)
 }
 
+/// The Profile Maker: draft a run profile by reading the repository. `hint`
+/// (may be empty) says which way of running it. Nothing is saved; the UI
+/// opens the draft in the profile editor. `request_id` is the UI's own, for
+/// `cancel_profile_draft`.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn draft_run_profile(app: AppHandle, project_id: String, hint: String, request_id: String) -> AppResult<RunProfileInput> {
+    crate::profile_maker::draft(&app, &project_id, &hint, &request_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn cancel_profile_draft(request_id: String) -> AppResult<()> {
+    crate::profile_maker::cancel(&request_id)
+}
+
 // ------------------------------------------------------------- attachments
 
 /// Copy files into the card's attachment folder. Ours are copies on purpose:

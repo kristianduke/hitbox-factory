@@ -1,6 +1,6 @@
 //! What an agent is told. Pure text assembly; the runner gathers the data.
 
-use crate::models::{AgentQuestion, Card, Checkpoint, Project};
+use crate::models::{AgentQuestion, Card, Checkpoint, Project, RunProfile};
 
 /// The `--json-schema` for the agent's final report. Mirrors `AgentReport`.
 pub const REPORT_SCHEMA: &str = r#"{
@@ -272,6 +272,93 @@ pub fn draft_prompt(project: &Project, cards: &[Card], checkpoint: Option<&Check
     p.push_str("# Request\n\n");
     p.push_str(request.trim());
     p.push_str("\n\nWrite the card.");
+    p
+}
+
+// ---------------------------------------------------------- profile maker
+
+/// The `--json-schema` for the Profile Maker's answer. Mirrors `RunProfileInput`.
+pub const PROFILE_SCHEMA: &str = r#"{
+  "type": "object",
+  "properties": {
+    "name": { "type": "string", "description": "Short, saying what it runs: \"Dev server\", \"Game\", \"Tests\"." },
+    "command": { "type": "string", "description": "The command line that runs it, from the working folder. $PORT wherever it takes a port." },
+    "workingDir": { "type": "string", "description": "The folder to run it in, relative to the repository root, with forward slashes. Empty for the root." },
+    "env": {
+      "type": "array",
+      "description": "Environment variables it needs that the command doesn't set. Values may use $PORT. Never PORT itself. Usually empty.",
+      "items": {
+        "type": "object",
+        "properties": { "key": { "type": "string" }, "value": { "type": "string" } },
+        "required": ["key", "value"]
+      }
+    },
+    "url": { "type": "string", "description": "Where to see it once it's up, like http://localhost:$PORT. Empty when there's nothing to open in a browser." },
+    "setupCommand": { "type": "string", "description": "Runs once in each new worktree, before the first run: installing dependencies, say. Empty when nothing is needed." },
+    "copyFiles": { "type": "array", "items": { "type": "string" }, "description": "Local files git ignores that it needs, like .env.local, copied in from the main folder. Paths relative to the repository root. Usually empty." }
+  },
+  "required": ["name", "command", "workingDir", "env", "url", "setupCommand", "copyFiles"]
+}"#;
+
+/// Appended to Claude Code's system prompt when drafting a run profile.
+pub fn profile_maker_rules() -> String {
+    let shell = if cfg!(windows) { "cmd.exe (this is Windows)" } else { "sh" };
+    format!(
+        "You draft run profiles for Hitbox Factory, an app that hands each card to a coding agent working in its own \
+git worktree: a fresh checkout of the card's branch, without the main folder's ignored files (no node_modules, no \
+build output, no .env.local). A run profile is how a person runs a card's work from its worktree to try it: a dev \
+server, the game, a test watcher.
+
+How a profile runs:
+- `copyFiles` are copied from the main folder into the worktree first: local files git ignores that it needs, like \
+`.env.local`. Only files the repository expects to exist (a README step, an .env example, a config that reads them).
+- `setupCommand` runs once per worktree, before its first run: installing dependencies, with the package manager the \
+lockfile belongs to (`npm ci`, `pnpm install`, `cargo fetch`).
+- `command` runs from `workingDir` through {shell} and keeps running until the person stops it.
+- Each run gets a free port. `$PORT` in the command, the environment variables and the URL is replaced with it, and \
+PORT is set in the environment. Two cards can run the same profile at once, so anything that listens must listen on \
+$PORT, passed the way the tool takes it (`npm run dev -- --port $PORT`, `--port=$PORT`, or a variable the app reads), \
+never a fixed port.
+- `url` is opened in the person's browser once something answers on it. Leave it empty for things without a page.
+
+How to work:
+- Read the repository (Read, Glob, Grep) to see how it runs: package.json scripts, Cargo.toml, pyproject.toml, \
+Makefile, README, .env examples, framework configs. A handful of lookups. Don't change anything.
+- Draft one profile: the way of running it the person asked for, or the most likely one (usually the dev server) \
+if they didn't say.
+- Prefer what the project already defines (scripts, Make targets) over raw tool commands.
+- Leave fields empty when they don't apply. Don't invent environment variables or files.
+- Plain, concrete language. No em dashes.
+
+Answer with the structured output only."
+    )
+}
+
+/// What the Profile Maker is asked: the hint (maybe none), with the project
+/// and the profiles it already has.
+pub fn profile_prompt(project: &Project, profiles: &[RunProfile], hint: &str) -> String {
+    let mut p = String::new();
+
+    if !project.brief.trim().is_empty() {
+        p.push_str("# Project\n\n");
+        p.push_str(project.brief.trim());
+        p.push_str("\n\n");
+    }
+
+    if !profiles.is_empty() {
+        p.push_str("# Existing run profiles\n\nDon't repeat one of these unless asked.\n\n");
+        for r in profiles {
+            p.push_str(&format!("- {}: `{}`\n", r.name, r.command));
+        }
+        p.push('\n');
+    }
+
+    p.push_str("# Request\n\n");
+    match hint.trim() {
+        "" => p.push_str("No hint: pick the most likely way to run this project."),
+        hint => p.push_str(&format!("A profile for: {hint}")),
+    }
+    p.push_str("\n\nDraft the profile.");
     p
 }
 

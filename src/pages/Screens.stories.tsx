@@ -23,6 +23,9 @@ type Story = StoryObj<typeof meta>
 
 const page = () => within(document.body)
 
+/** The backend of the story running now, for stories that check what it was asked. */
+let backend: MockBackend | undefined
+
 export const Projects: Story = {
   args: { path: '/' },
   play: async () => {
@@ -536,6 +539,93 @@ export const ProjectSettingsRunProfiles: Story = {
     await userEvent.click(within(confirm).getByRole('button', { name: 'Delete profile' }))
     await waitFor(() => expect(within(list).queryByText('Docs')).toBeNull())
     await expect(within(list).getByText('Web preview')).toBeInTheDocument()
+  },
+}
+
+/**
+ * Profile Maker: draft from a hint, and the draft opens in the editor,
+ * prefilled. Nothing is saved until Add profile.
+ */
+export const ProjectSettingsProfileMaker: Story = {
+  args: { path: '/projects/fighter/settings' },
+  play: async () => {
+    const list = await page().findByRole('list', { name: 'Run profiles' })
+    await userEvent.click(page().getByRole('button', { name: 'Draft profile' }))
+    const maker = await page().findByRole('dialog', { name: 'Profile Maker' })
+    await userEvent.type(within(maker).getByLabelText('What should it run?'), 'the launcher')
+    await userEvent.click(within(maker).getByRole('button', { name: 'Draft profile' }))
+    await expect(await within(maker).findByRole('button', { name: 'Drafting…' })).toBeInTheDocument()
+
+    let editor = await page().findByRole('dialog', { name: 'New run profile' })
+    await expect(page().queryByRole('dialog', { name: 'Profile Maker' })).toBeNull()
+    await expect(within(editor).getByLabelText('Name')).toHaveValue('Launcher')
+    await expect(within(editor).getByLabelText('Command')).toHaveValue('npm run dev -- --port $PORT')
+    await expect(within(editor).getByLabelText('Working folder')).toHaveValue('web')
+    await expect(within(editor).getByLabelText('URL')).toHaveValue('http://localhost:$PORT')
+    await expect(within(editor).getByLabelText('Setup command')).toHaveValue('npm ci')
+    await expect(within(editor).getByLabelText('Environment variables')).toHaveValue('BROWSER=none')
+    await expect(within(editor).getByLabelText('Local files to copy')).toHaveValue('web/.env.local')
+
+    // Dropped: nothing saved.
+    await userEvent.click(within(editor).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(page().queryByRole('dialog', { name: 'New run profile' })).toBeNull())
+    await expect(within(list).queryByText('Launcher')).toBeNull()
+
+    // No hint this time; tweak it and add it.
+    await userEvent.click(page().getByRole('button', { name: 'Draft profile' }))
+    const again = await page().findByRole('dialog', { name: 'Profile Maker' })
+    await userEvent.click(within(again).getByRole('button', { name: 'Draft profile' }))
+    editor = await page().findByRole('dialog', { name: 'New run profile' })
+    await expect(within(editor).getByLabelText('Name')).toHaveValue('Dev server')
+    await userEvent.clear(within(editor).getByLabelText('Name'))
+    await userEvent.type(within(editor).getByLabelText('Name'), 'Launcher dev')
+    await userEvent.click(within(editor).getByRole('button', { name: 'Add profile' }))
+    await expect(await page().findByText('Launcher dev added.')).toBeInTheDocument()
+    await expect(await within(list).findByText('Launcher dev')).toBeInTheDocument()
+  },
+}
+
+/** Profile Maker, cancelled while drafting: the agent is stopped and nothing opens. */
+export const ProjectSettingsProfileMakerCancelled: Story = {
+  args: {
+    path: '/projects/fighter/settings',
+    seed: (b) => {
+      seedDemo(b)
+      b.draftDelay = 60_000
+    },
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'Draft profile' }))
+    const maker = await page().findByRole('dialog', { name: 'Profile Maker' })
+    await userEvent.click(within(maker).getByRole('button', { name: 'Draft profile' }))
+    await expect(await within(maker).findByText('Reading the repository.')).toBeInTheDocument()
+    await userEvent.click(within(maker).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(page().queryByRole('dialog', { name: 'Profile Maker' })).toBeNull())
+    await waitFor(() => expect(backend!.cancelledDrafts).toHaveLength(1))
+    await expect(page().queryByRole('dialog', { name: 'New run profile' })).toBeNull()
+    await expect(page().queryByText(/Couldn’t draft/)).toBeNull()
+  },
+}
+
+/** Profile Maker, failing: a toast says why, and the dialog stays to try again. */
+export const ProjectSettingsProfileMakerFails: Story = {
+  args: {
+    path: '/projects/fighter/settings',
+    seed: (b) => {
+      seedDemo(b)
+      b.profileDraftError = "The Profile Maker didn't draft a profile: it reached the card's budget."
+    },
+  },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'Draft profile' }))
+    const maker = await page().findByRole('dialog', { name: 'Profile Maker' })
+    await userEvent.click(within(maker).getByRole('button', { name: 'Draft profile' }))
+    await expect(await page().findByText(/Couldn’t draft a profile: .*reached the card's budget/)).toBeInTheDocument()
+    await expect(await within(maker).findByRole('button', { name: 'Draft profile' })).toBeEnabled()
+    await expect(page().queryByRole('dialog', { name: 'New run profile' })).toBeNull()
   },
 }
 
