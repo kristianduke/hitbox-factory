@@ -181,12 +181,18 @@ export const commands = {
 	cancelProfileDraft: (requestId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_profile_draft", { requestId })),
 	/**
 	 *  Ask: answer a question about the project by reading its repository, in
-	 *  markdown. Read-only. `session_id` is the one the last answer returned, to
-	 *  continue that thread; none starts a new one. `request_id` is the UI's own,
-	 *  for `cancel_question`.
+	 *  markdown. Read-only. The question goes in `conversation_id`, made if it's
+	 *  new (the UI picks its id), and continues that conversation's session. The
+	 *  turn is saved, answered or not. `request_id` is the UI's own, for
+	 *  `cancel_question`, and becomes the turn's id.
 	 */
-	askProject: (projectId: string, question: string, requestId: string, sessionId: string | null) => typedError<AskAnswer, ErrorPayload>(__TAURI_INVOKE("ask_project", { projectId, question, requestId, sessionId })),
+	askProject: (projectId: string, conversationId: string, question: string, requestId: string) => typedError<AskTurn, ErrorPayload>(__TAURI_INVOKE("ask_project", { projectId, conversationId, question, requestId })),
 	cancelQuestion: (requestId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_question", { requestId })),
+	/**  The project's saved Ask conversations, the one asked in last first. */
+	listAskConversations: (projectId: string) => typedError<AskConversation[], ErrorPayload>(__TAURI_INVOKE("list_ask_conversations", { projectId })),
+	/**  A saved Ask conversation's turns, oldest first. */
+	listAskTurns: (conversationId: string) => typedError<AskTurn[], ErrorPayload>(__TAURI_INVOKE("list_ask_turns", { conversationId })),
+	deleteAskConversation: (id: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("delete_ask_conversation", { id })),
 	/**  The project's docs tree, from the main checkout. Empty without a docs folder. */
 	listDocs: (projectId: string) => typedError<DocNode[], ErrorPayload>(__TAURI_INVOKE("list_docs", { projectId })),
 	/**  One docs page, by its path in the docs folder. */
@@ -240,14 +246,27 @@ export type AppVersion = {
 	updates: boolean,
 };
 
+/**  A saved Ask conversation, listed in the Ask tab's side panel. */
+export type AskConversation = {
+	id: string,
+	projectId: string,
+	/**  The first question, cut short. */
+	title: string,
+	createdAt: number,
+	/**  When a question was last asked in it. */
+	updatedAt: number,
+};
+
 /**
- *  What the Card Maker came back with: the request as one card, and, when it
- *  thinks the request is really several pieces of work, those pieces.
- *  An answer in Ask, and the session to resume for the next question.
+ *  One question in an Ask conversation and what came of it: an answer, an
+ *  error, or neither when it was cancelled.
  */
-export type AskAnswer = {
-	answer: string,
-	sessionId: string | null,
+export type AskTurn = {
+	id: string,
+	question: string,
+	answer: string | null,
+	error: string | null,
+	askedAt: number,
 };
 
 export type Attachment = {
@@ -351,6 +370,10 @@ export type CardDiff = {
 	uncommitted: boolean,
 };
 
+/**
+ *  What the Card Maker came back with: the request as one card, and, when it
+ *  thinks the request is really several pieces of work, those pieces.
+ */
 export type CardDrafts = {
 	card: DraftCard,
 	/**  Two or more cards, in the order to do them; empty when one card fits. */

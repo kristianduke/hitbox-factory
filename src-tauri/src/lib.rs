@@ -120,6 +120,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::cancel_profile_draft,
         commands::ask_project,
         commands::cancel_question,
+        commands::list_ask_conversations,
+        commands::list_ask_turns,
+        commands::delete_ask_conversation,
         commands::list_docs,
         commands::read_doc,
     ])

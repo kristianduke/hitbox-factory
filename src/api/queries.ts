@@ -27,6 +27,7 @@ export const keys = {
   batches: (projectId: string) => ['projects', projectId, 'batches'] as const,
   docs: (projectId: string) => ['projects', projectId, 'docs'] as const,
   doc: (projectId: string, path: string) => ['projects', projectId, 'docs', path] as const,
+  askConversations: (projectId: string) => ['projects', projectId, 'ask'] as const,
 }
 
 // ---------------------------------------------------------------- projects
@@ -259,11 +260,33 @@ export function useCancelCardDraft() {
 
 /**
  * Ask: an agent reads the repository and answers a question, in markdown.
- * Read-only. `sessionId` continues the thread of an earlier answer. Plain
- * functions, not mutations: the Ask thread outlives the page (see askThreads).
+ * Read-only. The question goes in `conversationId`, saved as a new one if
+ * it's new, and continues its session; the turn is saved under `requestId`.
+ * Plain functions, not mutations: the Ask thread outlives the page (see
+ * askThreads).
  */
-export function askProject(projectId: string, question: string, requestId: string, sessionId: string | null) {
-  return unwrap(commands.askProject(projectId, question, requestId, sessionId))
+export function askProject(projectId: string, conversationId: string, question: string, requestId: string) {
+  return unwrap(commands.askProject(projectId, conversationId, question, requestId))
+}
+
+/** The project's saved Ask conversations, the one asked in last first. */
+export function askConversationsQuery(projectId: string) {
+  return {
+    queryKey: keys.askConversations(projectId),
+    queryFn: () => unwrap(commands.listAskConversations(projectId)),
+  }
+}
+
+export function useAskConversations(projectId: string) {
+  return useQuery(askConversationsQuery(projectId))
+}
+
+export function listAskTurns(conversationId: string) {
+  return unwrap(commands.listAskTurns(conversationId))
+}
+
+export function deleteAskConversation(id: string) {
+  return unwrap(commands.deleteAskConversation(id))
 }
 
 export function cancelQuestion(requestId: string) {

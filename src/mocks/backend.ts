@@ -9,7 +9,8 @@
  */
 import type {
   AgentReport,
-  AskAnswer,
+  AskConversation,
+  AskTurn,
   Batch,
   Card,
   CardDiff,
@@ -103,8 +104,12 @@ export class MockBackend {
   askError: string | null = null
   /** Questions cancelled, by request id. */
   cancelledQuestions: string[] = []
-  /** The session each Ask question resumed; null for the first of a thread. */
+  /** The session each Ask question resumed; null for the first of a conversation. */
   askedWithSession: (string | null)[] = []
+  /** Saved Ask conversations, any order (listed newest first), and the session each resumes. */
+  askConversations: (AskConversation & { sessionId?: string })[] = []
+  /** Each saved conversation's turns, oldest first. */
+  askTurns = new Map<string, AskTurn[]>()
   /** Questions in flight, so Cancel can stop one. */
   private questions = new Map<string, () => void>()
   /** Each project's docs folder: markdown by path in it. A project without an entry has no docs. */
@@ -536,21 +541,60 @@ export class MockBackend {
       return null
     },
     // Ask: a short answer that names the question and cites a file or two.
-    ask_project: ({ projectId, question, requestId, sessionId }: Args) => {
+    // Saved like the backend saves it: the conversation made by its first
+    // question, each turn once it settles.
+    ask_project: ({ projectId, conversationId, question, requestId }: Args) => {
       const text = String(question ?? '').trim()
       if (!text) this.fail('Type a question first.')
-      this.askedWithSession.push((sessionId as string | null) ?? null)
-      return new Promise<AskAnswer>((resolve, reject) => {
+      const id = conversationId as string
+      let conversation = this.askConversations.find((c) => c.id === id)
+      if (conversation && conversation.projectId !== projectId)
+        this.fail('That conversation belongs to a different project.')
+      if (!conversation) {
+        const now = Date.now()
+        conversation = { id, projectId: projectId as string, title: text.split('\n')[0], createdAt: now, updatedAt: now }
+        this.askConversations.push(conversation)
+      }
+      this.askedWithSession.push(conversation.sessionId ?? null)
+      const askedAt = Date.now()
+      const save = (answer: string | null, error: string | null) => {
+        const c = this.askConversations.find((c) => c.id === id)
+        if (!c) return null
+        const turn: AskTurn = { id: requestId as string, question: text, answer, error, askedAt }
+        this.askTurns.set(id, [...(this.askTurns.get(id) ?? []), turn])
+        c.updatedAt = Date.now()
+        if (answer !== null) c.sessionId ??= `session-${id}`
+        return turn
+      }
+      return new Promise<AskTurn>((resolve, reject) => {
         const timer = setTimeout(() => {
           this.questions.delete(requestId as string)
-          if (this.askError) reject({ kind: 'internal', message: this.askError } satisfies ErrorPayload)
-          else resolve({ answer: answerQuestion(text), sessionId: (sessionId as string | null) ?? `ask-${projectId}` })
+          if (this.askError) {
+            save(null, this.askError)
+            reject({ kind: 'internal', message: this.askError } satisfies ErrorPayload)
+          } else {
+            const answer = answerQuestion(text)
+            resolve(save(answer, null) ?? { id: requestId as string, question: text, answer, error: null, askedAt })
+          }
         }, this.draftDelay)
         this.questions.set(requestId as string, () => {
           clearTimeout(timer)
+          save(null, null)
           reject({ kind: 'invalid', message: 'Cancelled.' } satisfies ErrorPayload)
         })
       })
+    },
+    list_ask_conversations: ({ projectId }: Args): AskConversation[] =>
+      this.askConversations
+        .filter((c) => c.projectId === projectId)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .map(({ sessionId: _, ...c }) => c),
+    list_ask_turns: ({ conversationId }: Args) => this.askTurns.get(conversationId as string) ?? [],
+    delete_ask_conversation: ({ id }: Args) => {
+      if (!this.askConversations.some((c) => c.id === id)) this.fail('That conversation no longer exists.', 'not_found')
+      this.askConversations = this.askConversations.filter((c) => c.id !== id)
+      this.askTurns.delete(id as string)
+      return null
     },
     list_docs: ({ projectId }: Args) => {
       if (this.docsError) this.fail(this.docsError, 'internal')
@@ -1192,6 +1236,40 @@ export function seedBatches(b: MockBackend) {
   done(9, 'Camera follow', 'b-new')
   done(10, 'Hit sparks', 'b-new')
   done(11, 'Grey box arena', 'b-old')
+}
+
+/**
+ * The demo, plus saved Ask conversations: three for Fighter (Hitboxes asked
+ * in last, with an answer, a failure and a cancelled turn) and one for Level
+ * Tools.
+ */
+export function seedAskConversations(b: MockBackend) {
+  seedDemo(b)
+  const hour = 3_600_000
+  const now = Date.now()
+  const conversation = (id: string, projectId: string, title: string, hoursAgo: number) => {
+    const at = now - hoursAgo * hour
+    b.askConversations.push({ id, projectId, title, createdAt: at, updatedAt: at, sessionId: `session-${id}` })
+  }
+  const turn = (id: string, question: string, answer: string | null, error: string | null = null): AskTurn => ({
+    id,
+    question,
+    answer,
+    error,
+    askedAt: now,
+  })
+  conversation('ask-runner', 'fighter', 'How does the runner pick a worktree?', 30)
+  conversation('ask-hitboxes', 'fighter', 'Where are hitboxes drawn?', 1)
+  conversation('ask-input', 'fighter', 'Which file handles input?', 5)
+  conversation('ask-tools', 'tools', 'How are levels exported?', 2)
+  b.askTurns.set('ask-runner', [turn('t1', 'How does the runner pick a worktree?', answerQuestion('How does the runner pick a worktree?'))])
+  b.askTurns.set('ask-hitboxes', [
+    turn('t2', 'Where are hitboxes drawn?', 'In `Assets/Scripts/Combat/HitboxGizmos.cs:12`, only in the editor.'),
+    turn('t3', 'And at runtime?', null, "Claude didn't answer: an error during execution."),
+    turn('t4', 'Is there a debug overlay?', null),
+  ])
+  b.askTurns.set('ask-input', [turn('t5', 'Which file handles input?', '`Assets/Scripts/Input/PlayerInput.cs`.')])
+  b.askTurns.set('ask-tools', [turn('t6', 'How are levels exported?', 'Through `Editor/LevelExporter.cs`.')])
 }
 
 export function seedDemo(b: MockBackend) {

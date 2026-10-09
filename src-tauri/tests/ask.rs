@@ -7,7 +7,7 @@ use hitbox_factory_lib::card_maker::{read_only_command, read_only_command_in, Se
 use hitbox_factory_lib::db::open_in_memory;
 use hitbox_factory_lib::models::*;
 use hitbox_factory_lib::prompt;
-use hitbox_factory_lib::store::create_project;
+use hitbox_factory_lib::store::{self, create_project};
 use serde_json::json;
 
 fn project() -> Project {
@@ -95,4 +95,115 @@ fn a_thread_keeps_its_session() {
     let at = next.iter().position(|a| a == "--resume").unwrap();
     assert_eq!(next[at + 1], "abc");
     assert!(!next.iter().any(|a| a == "--no-session-persistence"));
+}
+
+// ----------------------------------------------------------- conversations
+
+fn turn(id: &str, question: &str, answer: Option<&str>, error: Option<&str>, asked_at: f64) -> AskTurn {
+    AskTurn {
+        id: id.into(),
+        question: question.into(),
+        answer: answer.map(Into::into),
+        error: error.map(Into::into),
+        asked_at,
+    }
+}
+
+fn two_projects() -> rusqlite::Connection {
+    let db = open_in_memory().unwrap();
+    for (name, key) in [("Fighter", "FGT"), ("Tools", "TLS")] {
+        create_project(
+            &db,
+            NewProject { name: name.into(), key: key.into(), repo_path: "C:/game".into(), base_branch: "main".into() },
+            true,
+        )
+        .unwrap();
+    }
+    db
+}
+
+fn project_id(db: &rusqlite::Connection, name: &str) -> String {
+    store::list_projects(db).unwrap().into_iter().find(|p| p.name == name).unwrap().id
+}
+
+#[test]
+fn a_conversation_is_made_by_its_first_question_and_keeps_its_turns() {
+    let db = two_projects();
+    let fighter = project_id(&db, "Fighter");
+
+    // New: made, titled after the question, no session yet.
+    assert_eq!(store::start_ask_turn(&db, &fighter, "c1", "  Which file handles input?\nMore detail").unwrap(), None);
+    let c = store::get_ask_conversation(&db, "c1").unwrap();
+    assert_eq!(c.title, "Which file handles input?");
+    assert_eq!(c.project_id, fighter);
+    assert!(store::list_ask_turns(&db, "c1").unwrap().is_empty());
+
+    store::save_ask_turn(&db, "c1", &turn("t1", "Which file handles input?", Some("Input.cs"), None, 1.0), Some("s1"))
+        .unwrap();
+    // A failed and a cancelled one keep the session that stands.
+    store::save_ask_turn(&db, "c1", &turn("t2", "And jumps?", None, Some("It broke."), 2.0), None).unwrap();
+    store::save_ask_turn(&db, "c1", &turn("t3", "And dashes?", None, None, 3.0), None).unwrap();
+    assert_eq!(store::start_ask_turn(&db, &fighter, "c1", "Next?").unwrap().as_deref(), Some("s1"));
+
+    let turns = store::list_ask_turns(&db, "c1").unwrap();
+    assert_eq!(
+        turns,
+        vec![
+            turn("t1", "Which file handles input?", Some("Input.cs"), None, 1.0),
+            turn("t2", "And jumps?", None, Some("It broke."), 2.0),
+            turn("t3", "And dashes?", None, None, 3.0),
+        ]
+    );
+    // The title stays the first question's.
+    assert_eq!(store::get_ask_conversation(&db, "c1").unwrap().title, "Which file handles input?");
+}
+
+#[test]
+fn conversations_list_per_project_last_asked_first() {
+    let db = two_projects();
+    let fighter = project_id(&db, "Fighter");
+    let tools = project_id(&db, "Tools");
+
+    store::start_ask_turn(&db, &fighter, "old", "Old?").unwrap();
+    store::start_ask_turn(&db, &fighter, "new", "New?").unwrap();
+    store::start_ask_turn(&db, &tools, "other", "Other?").unwrap();
+    let ids = |p: &str| store::list_ask_conversations(&db, p).unwrap().into_iter().map(|c| c.id).collect::<Vec<_>>();
+    assert_eq!(ids(&fighter), ["new", "old"]);
+    assert_eq!(ids(&tools), ["other"]);
+
+    // Asking in the older one brings it to the top.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    store::save_ask_turn(&db, "old", &turn("t1", "Old?", Some("Yes."), None, 1.0), None).unwrap();
+    assert_eq!(ids(&fighter), ["old", "new"]);
+
+    // Another project's conversation can't be asked in.
+    assert!(store::start_ask_turn(&db, &tools, "old", "Mine?").is_err());
+}
+
+#[test]
+fn deleting_a_conversation_takes_its_turns() {
+    let db = two_projects();
+    let fighter = project_id(&db, "Fighter");
+    store::start_ask_turn(&db, &fighter, "c1", "Q?").unwrap();
+    store::save_ask_turn(&db, "c1", &turn("t1", "Q?", Some("A."), None, 1.0), None).unwrap();
+
+    store::delete_ask_conversation(&db, "c1").unwrap();
+    assert!(store::list_ask_conversations(&db, &fighter).unwrap().is_empty());
+    assert!(store::list_ask_turns(&db, "c1").unwrap().is_empty());
+    let left: i64 = db.query_row("SELECT COUNT(*) FROM ask_turns", [], |r| r.get(0)).unwrap();
+    assert_eq!(left, 0);
+
+    // A question settling after its conversation went isn't saved, nor an error.
+    store::save_ask_turn(&db, "c1", &turn("t2", "Late?", Some("A."), None, 2.0), None).unwrap();
+    assert!(store::list_ask_conversations(&db, &fighter).unwrap().is_empty());
+    assert!(store::delete_ask_conversation(&db, "c1").is_err());
+}
+
+#[test]
+fn a_long_first_question_is_cut_short() {
+    assert_eq!(store::ask_title("Short?"), "Short?");
+    let long = "word ".repeat(40);
+    let title = store::ask_title(&long);
+    assert_eq!(title.chars().count(), 80);
+    assert!(title.ends_with('…'));
 }
