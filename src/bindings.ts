@@ -441,7 +441,7 @@ export type DraftCard = {
 	title: string,
 	kind: CardKind,
 	priority: CardPriority,
-	/**  "sonnet" or "opus"; None keeps the project default. */
+	/**  "sonnet", "opus" or "haiku"; None keeps the project default. */
 	model: string | null,
 	prompt: string,
 	details: string,

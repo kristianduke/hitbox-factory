@@ -754,8 +754,8 @@ export class MockBackend {
 }
 
 function draftCard(request: string): DraftCard {
-  // Wider work gets Opus, as the real Generate might pick.
-  const model = /system|settings|save/i.test(request) ? 'opus' : 'sonnet'
+  // Copy changes get Haiku and wider work gets Opus, as the real Generate might pick.
+  const model = /\b(rename|label|copy|wording|typo)\b/i.test(request) ? 'haiku' : /system|settings|save/i.test(request) ? 'opus' : 'sonnet'
   const title = request.charAt(0).toUpperCase() + request.slice(1).replace(/[.\s]+$/, '')
   return {
     title: title.length > 60 ? `${title.slice(0, 57)}…` : title,

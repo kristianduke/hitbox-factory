@@ -641,6 +641,24 @@ export const GenerateOneCard: Story = {
   },
 }
 
+/** Generate, copy change: a plain text tweak gets Haiku. */
+export const GenerateCopyChange: Story = {
+  args: {
+    path: '/projects/fighter',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    await openGenerate()
+    const maker = await page().findByRole('dialog', { name: 'Generate' })
+    await userEvent.type(within(maker).getByLabelText('What should the card do?'), 'rename the Start button label to Play')
+    await userEvent.click(within(maker).getByRole('button', { name: 'Write card' }))
+    await expect(await page().findByText('FGT-9 created.')).toBeInTheDocument()
+    await expect(backend!.cards.find((c) => c.code === 'FGT-9')?.model).toBe('haiku')
+  },
+}
+
 /** Generate, split: two pieces of work come back as a choice, each with its model; splitting makes both cards. */
 export const GenerateSplit: Story = {
   args: {

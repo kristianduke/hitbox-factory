@@ -336,7 +336,7 @@ pub struct DraftCard {
     pub title: String,
     pub kind: CardKind,
     pub priority: CardPriority,
-    /// "sonnet" or "opus"; None keeps the project default.
+    /// "sonnet", "opus" or "haiku"; None keeps the project default.
     pub model: Option<String>,
     pub prompt: String,
     pub details: String,
