@@ -14,6 +14,10 @@ pub enum AppError {
     /// The folder exists but isn't in a git repository (the UI offers `git init`).
     #[error("{0}")]
     NotARepo(String),
+    /// The main checkout has uncommitted changes, so a merge into it must wait
+    /// (the UI opens the resolver for them).
+    #[error("{0}")]
+    MainDirty(String),
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
     #[error("database migration failed: {0}")]
@@ -34,6 +38,7 @@ pub enum ErrorKind {
     NotFound,
     Invalid,
     NotARepo,
+    MainDirty,
     Internal,
 }
 
@@ -49,6 +54,7 @@ impl Serialize for AppError {
             AppError::NotFound(_) => ErrorKind::NotFound,
             AppError::Invalid(_) => ErrorKind::Invalid,
             AppError::NotARepo(_) => ErrorKind::NotARepo,
+            AppError::MainDirty(_) => ErrorKind::MainDirty,
             _ => ErrorKind::Internal,
         };
         ErrorPayload { kind, message: self.to_string() }.serialize(s)

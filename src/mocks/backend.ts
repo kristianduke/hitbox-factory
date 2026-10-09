@@ -62,6 +62,10 @@ export class MockBackend {
   /** What the update feed offers; null = up to date. Updates are off unless `updates` is set. */
   update: UpdateInfo | null = null
   updates = false
+  /** Uncommitted changes in a project's folder, by project id; none means clean. See `dirtyMain`. */
+  mainChanges = new Map<string, CardDiff>()
+  /** What was done to clear a project folder, in order: `commit: <message>`, `stash`, `discard`. */
+  mainActions: string[] = []
   /** Folders that are git repositories; any path containing "nogit" isn't, until initialised. */
   initialised = new Set<string>()
   /** How long the Card Maker and Profile Maker take to answer, in ms. */
@@ -255,6 +259,13 @@ export class MockBackend {
       if (c.branch) return { ...real, branch: c.branch }
       return { ...real, source: 'none', files: [], commits: [], additions: 0, deletions: 0, uncommitted: false }
     },
+    main_changes: ({ projectId }: Args) => this.mainDiff(projectId as string),
+    commit_main_changes: ({ projectId, message }: Args) => {
+      if (!String(message).trim()) this.fail('Write a commit message first.')
+      return this.clearMain(projectId as string, `commit: ${String(message).trim()}`)
+    },
+    stash_main_changes: ({ projectId }: Args) => this.clearMain(projectId as string, 'stash'),
+    discard_main_changes: ({ projectId }: Args) => this.clearMain(projectId as string, 'discard'),
     usage_records: ({ since }: Args) => this.usage.filter((u) => u.startedAt >= (since as number)),
     project_spend: ({ projectId }: Args) => this.usage.filter((u) => u.projectId === projectId).reduce((s, u) => s + u.costUsd, 0),
     api_key_status: () => ({ set: !!this.apiKey, hint: this.apiKey ? `…${this.apiKey.slice(-4)}` : null }),
@@ -308,6 +319,8 @@ export class MockBackend {
     approve_card: ({ cardId }: Args) => {
       const c = this.card(cardId)
       if (c.status !== 'review') this.fail('Only cards in Review can be approved.')
+      if (this.mainChanges.get(c.projectId)?.files.length)
+        this.fail('The project folder has uncommitted changes on “main”. Commit or stash them, then approve again.', 'main_dirty')
       this.setStatus(c, 'done')
       Object.assign(c, { branch: null, worktreePath: null, sessionId: null })
       this.addThread(c.id, 'system', 'Approved and merged into `main`.')
@@ -486,6 +499,29 @@ export class MockBackend {
     setTimeout(() => void emit('profile-run-changed', payload), 0)
   }
 
+  private mainDiff(projectId: string): CardDiff {
+    const project = this.projects.find((p) => p.id === projectId) ?? this.fail('That project no longer exists.', 'not_found')
+    return (
+      this.mainChanges.get(projectId) ?? {
+        source: 'main',
+        base: project.baseBranch,
+        branch: null,
+        commits: [],
+        files: [],
+        additions: 0,
+        deletions: 0,
+        uncommitted: false,
+      }
+    )
+  }
+
+  private clearMain(projectId: string, action: string) {
+    this.mainDiff(projectId)
+    this.mainChanges.delete(projectId)
+    this.mainActions.push(action)
+    return this.mainDiff(projectId)
+  }
+
   /** Whether one more agent may start in a project, within its limit and the app's. */
   hasSlot(projectId: string) {
     const running = this.runs.filter((r) => r.status === 'running')
@@ -616,6 +652,22 @@ function makeRun(r: Partial<Run> & { id: string; card: Card; kind: Run['kind']; 
 }
 
 const finished = (items: TranscriptItem[]) => items.find((i) => i.type === 'finished') as Extract<TranscriptItem, { type: 'finished' }>
+
+/** Leave uncommitted edits in a project's folder, so approving its cards is blocked until they're cleared. */
+export function dirtyMain(b: MockBackend, projectId = 'fighter') {
+  const real = cardDiffJson as unknown as CardDiff
+  const files = real.files.filter((f) => f.change === 'modified')
+  b.mainChanges.set(projectId, {
+    source: 'main',
+    base: 'main',
+    branch: null,
+    commits: [],
+    files,
+    additions: files.reduce((n, f) => n + f.additions, 0),
+    deletions: files.reduce((n, f) => n + f.deletions, 0),
+    uncommitted: true,
+  })
+}
 
 export function seedDemo(b: MockBackend) {
   const now = Date.now()

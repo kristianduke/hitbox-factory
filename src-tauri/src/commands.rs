@@ -591,6 +591,47 @@ pub fn card_diff(state: State<AppState>, card_id: String) -> AppResult<CardDiff>
     })
 }
 
+// ----------------------------------------------- the project folder (main)
+
+/// The project folder's uncommitted changes to tracked files: what blocks
+/// merging approved work.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn main_changes(state: State<AppState>, project_id: String) -> AppResult<CardDiff> {
+    let project = store::get_project(&*state.db()?, &project_id)?;
+    crate::diff::main_diff(Path::new(&project.repo_path), &project.base_branch)
+}
+
+/// Commit the project folder's changes. Returns what's left (nothing).
+#[tauri::command(async)]
+#[specta::specta]
+pub fn commit_main_changes(state: State<AppState>, project_id: String, message: String) -> AppResult<CardDiff> {
+    let project = store::get_project(&*state.db()?, &project_id)?;
+    let repo = Path::new(&project.repo_path);
+    git::commit_main(repo, &project.base_branch, &message)?;
+    crate::diff::main_diff(repo, &project.base_branch)
+}
+
+/// Stash the project folder's changes. Returns what's left (nothing).
+#[tauri::command(async)]
+#[specta::specta]
+pub fn stash_main_changes(state: State<AppState>, project_id: String) -> AppResult<CardDiff> {
+    let project = store::get_project(&*state.db()?, &project_id)?;
+    let repo = Path::new(&project.repo_path);
+    git::stash_main(repo, &project.base_branch, git::MAIN_STASH_MESSAGE)?;
+    crate::diff::main_diff(repo, &project.base_branch)
+}
+
+/// Throw away the project folder's changes. The UI asks first.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn discard_main_changes(state: State<AppState>, project_id: String) -> AppResult<CardDiff> {
+    let project = store::get_project(&*state.db()?, &project_id)?;
+    let repo = Path::new(&project.repo_path);
+    git::discard_main(repo, &project.base_branch)?;
+    crate::diff::main_diff(repo, &project.base_branch)
+}
+
 // ------------------------------------------------------------------- usage
 
 #[tauri::command(async)]

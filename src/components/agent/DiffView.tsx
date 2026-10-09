@@ -17,7 +17,8 @@ const changeMeta: Record<FileChange, { label: string; letter: string; className:
 /**
  * Everything an agent changed on a card: a file list down the side, each
  * file as a unified diff with old/new line numbers, and the commits behind it.
- * Big files start collapsed so a large card still opens instantly.
+ * Big files start collapsed so a large card still opens instantly. Also
+ * shows the project folder's uncommitted changes (`source: 'main'`).
  */
 export function DiffView({ diff, className }: { diff: CardDiff; className?: string }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(
@@ -36,7 +37,9 @@ export function DiffView({ diff, className }: { diff: CardDiff; className?: stri
       <div className={cx('border border-dashed border-line px-6 py-12 text-center text-sm text-fg-muted', className)}>
         {diff.source === 'none'
           ? 'No changes yet.'
-          : 'The agent hasn’t changed any files.'}
+          : diff.source === 'main'
+            ? 'No uncommitted changes.'
+            : 'The agent hasn’t changed any files.'}
       </div>
     )
   }
@@ -100,6 +103,10 @@ function Summary({ diff }: { diff: CardDiff }) {
         {diff.source === 'merged' ? (
           <>
             Merged into <code className="font-mono">{diff.base}</code>
+          </>
+        ) : diff.source === 'main' ? (
+          <>
+            Uncommitted on <code className="font-mono">{diff.base}</code>
           </>
         ) : (
           <>

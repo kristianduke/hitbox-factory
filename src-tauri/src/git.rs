@@ -81,12 +81,7 @@ pub fn init_repo(path: &str) -> AppResult<RepoInfo> {
     }
     run(dir, &["init", "-b", "main"])?;
     run(dir, &["add", "-A"])?;
-    // The user's own identity if git has one; otherwise the app's, as for merges.
-    let has_identity = run(dir, &["config", "user.email"]).is_ok_and(|e| !e.is_empty());
-    let mut args = vec![];
-    if !has_identity {
-        args.extend(["-c", "user.name=Hitbox Factory", "-c", "user.email=factory@localhost"]);
-    }
+    let mut args = identity_args(dir);
     args.extend(["commit", "--allow-empty", "-m", "Initial commit"]);
     run(dir, &args)?;
     inspect_repo(path)
@@ -200,14 +195,9 @@ pub enum MergeOutcome {
 /// to tracked files: that's the folder the user (and the Unity editor) works
 /// in, and a merge there must never trample their edits.
 pub fn merge_into_base(repo: &Path, base: &str, branch: &str, message: &str) -> AppResult<MergeOutcome> {
-    let current = run(repo, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
-    if current != base {
-        return Err(AppError::Invalid(format!(
-            "The project folder has “{current}” checked out. Switch it to “{base}” to merge approved work."
-        )));
-    }
-    if !run(repo, &["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
-        return Err(AppError::Invalid(format!(
+    ensure_on_base(repo, base)?;
+    if !main_is_clean(repo)? {
+        return Err(AppError::MainDirty(format!(
             "The project folder has uncommitted changes on “{base}”. Commit or stash them, then approve again."
         )));
     }
@@ -231,6 +221,76 @@ pub fn merge_into_base(repo: &Path, base: &str, branch: &str, message: &str) -> 
         return Err(AppError::Invalid(String::from_utf8_lossy(&merged.stderr).trim().to_string()));
     }
     Ok(MergeOutcome::Conflict(conflicted))
+}
+
+/// The main checkout must have the base branch checked out to take a merge.
+pub fn ensure_on_base(repo: &Path, base: &str) -> AppResult<()> {
+    let current = run(repo, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
+    if current != base {
+        return Err(AppError::Invalid(format!(
+            "The project folder has “{current}” checked out. Switch it to “{base}” to merge approved work."
+        )));
+    }
+    Ok(())
+}
+
+/// No uncommitted changes to tracked files: what a merge into the main
+/// checkout needs. Untracked files don't count; a merge leaves them be.
+pub fn main_is_clean(repo: &Path) -> AppResult<bool> {
+    Ok(run(repo, &["status", "--porcelain", "--untracked-files=no"])?.is_empty())
+}
+
+// ------------------------------------------- clearing the main checkout
+
+/// Commit every uncommitted change to tracked files in the main checkout (on
+/// the base branch), as the user if git knows who they are.
+pub fn commit_main(repo: &Path, base: &str, message: &str) -> AppResult<()> {
+    ensure_on_base(repo, base)?;
+    if message.trim().is_empty() {
+        return Err(AppError::Invalid("Write a commit message first.".into()));
+    }
+    if main_is_clean(repo)? {
+        return Ok(());
+    }
+    run(repo, &["add", "--update"])?;
+    let mut args = identity_args(repo);
+    args.extend(["commit", "-m", message.trim()]);
+    run(repo, &args)?;
+    Ok(())
+}
+
+/// What the Factory's stashes are called, so they're easy to tell apart.
+pub const MAIN_STASH_MESSAGE: &str = "Hitbox Factory: set aside to merge approved work";
+
+/// Set the main checkout's uncommitted changes to tracked files aside, on the
+/// stash, under a message that says the Factory put them there.
+pub fn stash_main(repo: &Path, base: &str, message: &str) -> AppResult<()> {
+    ensure_on_base(repo, base)?;
+    if main_is_clean(repo)? {
+        return Ok(());
+    }
+    let mut args = identity_args(repo);
+    args.extend(["stash", "push", "-m", message]);
+    run(repo, &args)?;
+    Ok(())
+}
+
+/// Throw away the main checkout's uncommitted changes to tracked files.
+/// Untracked files stay. Only ever after the user has said yes.
+pub fn discard_main(repo: &Path, base: &str) -> AppResult<()> {
+    ensure_on_base(repo, base)?;
+    run(repo, &["reset", "--hard", "--quiet", "HEAD"])?;
+    Ok(())
+}
+
+/// The user's own identity if git has one; otherwise the app's, as for merges.
+fn identity_args(dir: &Path) -> Vec<&'static str> {
+    let has_identity = run(dir, &["config", "user.email"]).is_ok_and(|e| !e.is_empty());
+    if has_identity {
+        vec![]
+    } else {
+        vec!["-c", "user.name=Hitbox Factory", "-c", "user.email=factory@localhost"]
+    }
 }
 
 /// Remove a card's worktree and (merged) branch once its work is in.

@@ -4,7 +4,7 @@ import { expect, userEvent, waitFor, within } from 'storybook/test'
 import type { TranscriptItem } from '../bindings'
 import completeJson from '../fixtures/transcripts/complete.json'
 import { AppStory } from '../mocks/AppStory'
-import { seedDemo } from '../mocks/backend'
+import { dirtyMain, seedDemo } from '../mocks/backend'
 import type { MockBackend } from '../mocks/backend'
 import { watchAdded } from '../mocks/watchAdded'
 
@@ -371,6 +371,88 @@ export const BoardDropOnDoneDeclined: Story = {
     const review = page().getByRole('region', { name: 'Review' })
     await expect(within(review).getByText('Hello file')).toBeInTheDocument()
     await expect(within(page().getByRole('region', { name: 'Done' })).queryByText('Hello file')).toBeNull()
+  },
+}
+
+/** The project folder has uncommitted edits, so approving opens the resolver. */
+const blockedByMain = (path: string) => ({
+  path,
+  seed: (b: MockBackend) => {
+    seedDemo(b)
+    dirtyMain(b)
+  },
+  onBackend: (b: MockBackend) => {
+    backend = b
+  },
+})
+
+/** The resolver, open on the folder's changes; the merge is still to come. */
+async function resolver() {
+  const dialog = await page().findByRole('dialog', { name: /Uncommitted changes/ })
+  await expect(within(dialog).getByText(/Merging needs a clean main/)).toBeInTheDocument()
+  await expect(await within(dialog).findByRole('button', { name: /README\.md/ })).toBeInTheDocument()
+  await expect(within(dialog).getByText(/Uncommitted on/)).toBeInTheDocument()
+  await expect(backend!.cards.find((c) => c.id === 'c6')!.status).toBe('review')
+  return dialog
+}
+
+async function approvedAfter(action: string) {
+  await expect(await page().findByText('FGT-6 approved and merged.')).toBeInTheDocument()
+  await waitFor(() => expect(page().queryByRole('dialog', { name: /Uncommitted changes/ })).toBeNull())
+  await expect(backend!.mainActions).toEqual([action])
+  await expect(backend!.cards.find((c) => c.id === 'c6')!.status).toBe('done')
+}
+
+/** Drop on Done with a dirty folder: the resolver opens, Stash clears it, and the merge goes through. */
+export const BoardApproveBlockedStash: Story = {
+  args: blockedByMain('/projects/fighter'),
+  play: async () => {
+    const confirm = await dropReviewOnDone()
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Approve & merge' }))
+    const dialog = await resolver()
+    await expect(page().queryByText(/Couldn’t merge/)).toBeNull()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stash' }))
+    await approvedAfter('stash')
+    const done = page().getByRole('region', { name: 'Done' })
+    await waitFor(() => expect(within(done).getByText('Hello file')).toBeInTheDocument())
+  },
+}
+
+/** Approve from the card with a dirty folder: commit the changes with a message, then it merges. */
+export const CardApproveBlockedCommit: Story = {
+  args: blockedByMain('/projects/fighter?card=c6'),
+  play: async () => {
+    const editor = await page().findByRole('dialog', { name: /Hello file/ })
+    await userEvent.click(within(editor).getByRole('button', { name: 'Approve & merge' }))
+    const dialog = await resolver()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Commit' }))
+    const commit = await page().findByRole('dialog', { name: 'Commit changes' })
+    await expect(within(commit).getByRole('button', { name: 'Commit' })).toBeDisabled()
+    await userEvent.type(within(commit).getByLabelText('Commit message'), 'Tune player speed{Enter}')
+    await approvedAfter('commit: Tune player speed')
+    await waitFor(() => expect(within(editor).getByText('Approved and merged into', { exact: false })).toBeInTheDocument())
+  },
+}
+
+/** Discard asks first: "Keep them" touches nothing; a yes clears the folder and the merge goes through. */
+export const CardApproveBlockedDiscard: Story = {
+  args: blockedByMain('/projects/fighter?card=c6'),
+  play: async () => {
+    const editor = await page().findByRole('dialog', { name: /Hello file/ })
+    await userEvent.click(within(editor).getByRole('button', { name: 'Approve & merge' }))
+    const dialog = await resolver()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Discard' }))
+    let confirm = await page().findByRole('dialog', { name: 'Discard changes?' })
+    await expect(within(confirm).getByText(/can’t be undone/)).toBeInTheDocument()
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Keep them' }))
+    await waitFor(() => expect(page().queryByRole('dialog', { name: 'Discard changes?' })).toBeNull())
+    await expect(backend!.mainActions).toEqual([])
+    await expect(page().getByRole('dialog', { name: /Uncommitted changes/ })).toBeInTheDocument()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Discard' }))
+    confirm = await page().findByRole('dialog', { name: 'Discard changes?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Discard' }))
+    await approvedAfter('discard')
   },
 }
 

@@ -3,7 +3,7 @@ import { Archive, CheckCheck, HelpCircle, ListPlus, LoaderCircle, Lock, Papercli
 import { useParams, useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { useCards, useCheckpoints, useMoveCard, useMoveCards, useProject } from '../api/queries'
-import { useRunActions } from '../api/runs'
+import { isMainDirty, useRunActions } from '../api/runs'
 import type { Card, CardStatus } from '../bindings'
 import { KanbanBoard } from '../components/kanban/KanbanBoard'
 import type { KanbanColumnData } from '../components/kanban/KanbanBoard'
@@ -28,6 +28,7 @@ import {
 import { cx } from '../lib/cx'
 import { CardEditor } from './CardEditor'
 import { CardMakerDialog } from './CardMakerDialog'
+import { MainChangesDialog } from './MainChangesDialog'
 
 type Editing = { kind: 'edit'; id: string } | { kind: 'new' } | null
 
@@ -45,6 +46,8 @@ export function BoardPage() {
   const [making, setMaking] = useState<string | null>(null)
   // A card dropped from Review onto Done: Done means merged, so ask first.
   const [merging, setMerging] = useState<Card | null>(null)
+  // A card whose approve was blocked by uncommitted changes in the project folder.
+  const [blocked, setBlocked] = useState<Card | null>(null)
 
   // Escape clears a selection (when no dialog is open to take the key first).
   useEffect(() => {
@@ -242,7 +245,10 @@ export function BoardPage() {
           setEditing(null)
           setMaking(request)
         }}
+        onApproveBlocked={setBlocked}
       />
+
+      <MainChangesDialog projectId={projectId} card={blocked} onClose={() => setBlocked(null)} />
 
       <CardMakerDialog
         projectId={projectId}
@@ -289,7 +295,7 @@ export function BoardPage() {
                 const card = merging
                 approve.mutate(card.id, {
                   onSuccess: () => toast.success(`${card.code} approved and merged.`),
-                  onError: (e) => toast.error(`Couldn’t merge: ${errorMessage(e)}`),
+                  onError: (e) => (isMainDirty(e) ? setBlocked(card) : toast.error(`Couldn’t merge: ${errorMessage(e)}`)),
                   onSettled: () => setMerging(null),
                 })
               }}

@@ -78,3 +78,26 @@ export const LargeFile: Story = {
 export const NoChangesYet: Story = {
   args: { diff: { ...card, source: 'none', files: [], commits: [], additions: 0, deletions: 0 } },
 }
+
+const edited = card.files.filter((f) => f.change === 'modified')
+
+/** The project folder's uncommitted changes, as the merge resolver shows them: no commits, no branch. */
+export const MainChanges: Story = {
+  args: {
+    diff: {
+      ...card,
+      source: 'main',
+      branch: null,
+      commits: [],
+      files: edited,
+      additions: edited.reduce((n, f) => n + f.additions, 0),
+      deletions: edited.reduce((n, f) => n + f.deletions, 0),
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.getByText(/Uncommitted on/)).toBeInTheDocument()
+    await expect(canvas.getByRole('button', { name: /README\.md/ })).toBeInTheDocument()
+    await expect(canvas.queryByText(/Commits/)).toBeNull()
+  },
+}
