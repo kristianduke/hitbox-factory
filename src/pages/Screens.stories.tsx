@@ -53,6 +53,8 @@ export const CardNeedsInput: Story = {
   args: { path: '/projects/fighter?card=c5' },
   play: async () => {
     const dialog = await page().findByRole('dialog', { name: /Save system/ })
+    // Only a new card can be handed to the Card Maker.
+    await expect(within(dialog).queryByRole('button', { name: 'Card Maker' })).toBeNull()
     const option = await within(dialog).findByRole('button', { name: /^Local JSON/ })
     await userEvent.click(option)
     // One question: the option alone, not the agent's whole question pasted back.
@@ -260,11 +262,17 @@ export const BoardQueueSelected: Story = {
   },
 }
 
+/** The Card Maker opens from the Backlog's Add row. */
+async function openCardMaker() {
+  const backlog = await page().findByRole('region', { name: 'Backlog' })
+  await userEvent.click(within(backlog).getByRole('button', { name: 'Card Maker' }))
+}
+
 /** Card Maker, one card: describe it, the agent writes it, and the new card opens to read. */
 export const CardMakerOneCard: Story = {
   args: { path: '/projects/fighter' },
   play: async () => {
-    await userEvent.click(await page().findByRole('button', { name: 'Card Maker' }))
+    await openCardMaker()
     const maker = await page().findByRole('dialog', { name: 'Card Maker' })
     await userEvent.type(within(maker).getByLabelText('What should the card do?'), 'pause the game on Escape')
     await userEvent.click(within(maker).getByRole('button', { name: 'Write card' }))
@@ -278,7 +286,7 @@ export const CardMakerOneCard: Story = {
 export const CardMakerSplit: Story = {
   args: { path: '/projects/fighter' },
   play: async () => {
-    await userEvent.click(await page().findByRole('button', { name: 'Card Maker' }))
+    await openCardMaker()
     const maker = await page().findByRole('dialog', { name: 'Card Maker' })
     await userEvent.type(within(maker).getByLabelText('What should the card do?'), 'a pause menu and a settings screen')
     await userEvent.click(within(maker).getByRole('button', { name: 'Write card' }))
@@ -296,7 +304,7 @@ export const CardMakerSplit: Story = {
 export const CardMakerSplitCancelled: Story = {
   args: { path: '/projects/fighter' },
   play: async () => {
-    await userEvent.click(await page().findByRole('button', { name: 'Card Maker' }))
+    await openCardMaker()
     const maker = await page().findByRole('dialog', { name: 'Card Maker' })
     await userEvent.type(within(maker).getByLabelText('What should the card do?'), 'combos; a training mode')
     await userEvent.click(within(maker).getByRole('button', { name: 'Write card' }))
@@ -304,6 +312,25 @@ export const CardMakerSplitCancelled: Story = {
     await userEvent.click(within(maker).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(page().queryByRole('dialog', { name: 'Card Maker' })).toBeNull())
     await expect(page().queryByText('Combos')).toBeNull()
+  },
+}
+
+/** From a new card: Card Maker takes what's typed so far and the New card overlay goes. */
+export const CardMakerFromNewCard: Story = {
+  args: { path: '/projects/fighter' },
+  play: async () => {
+    const backlog = await page().findByRole('region', { name: 'Backlog' })
+    await userEvent.click(within(backlog).getByRole('button', { name: 'Add' }))
+    const editor = await page().findByRole('dialog', { name: 'New card' })
+    await userEvent.type(within(editor).getByLabelText('Title'), 'Pause menu')
+    await userEvent.type(within(editor).getByLabelText('Prompt'), 'Escape pauses the game.')
+    await userEvent.click(within(editor).getByRole('button', { name: 'Card Maker' }))
+    const maker = await page().findByRole('dialog', { name: 'Card Maker' })
+    await expect(page().queryByRole('dialog', { name: 'New card' })).toBeNull()
+    await expect(page().queryByRole('dialog', { name: 'Discard changes?' })).toBeNull()
+    const request = within(maker).getByLabelText('What should the card do?')
+    await expect(request).toHaveValue('Pause menu\n\nEscape pauses the game.')
+    await expect(request).toHaveFocus()
   },
 }
 

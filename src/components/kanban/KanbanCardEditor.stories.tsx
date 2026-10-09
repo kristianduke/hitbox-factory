@@ -23,12 +23,27 @@ const initial: KanbanCardDraft = {
  * The card is changed from outside while the editor is open, the way an
  * agent finishing moves it, or a refetch catches up.
  */
-function Harness({ onSave }: { onSave: (d: KanbanCardDraft) => void }) {
+function Harness({
+  onSave,
+  onHandOff,
+}: {
+  onSave: (d: KanbanCardDraft) => void
+  /** Shows a footer action that takes the live draft elsewhere. */
+  onHandOff?: (d: KanbanCardDraft) => void
+}) {
   const [card, setCard] = useState(initial)
   return (
     <>
       <Button onClick={() => setCard((c) => ({ ...c, columnId: 'needs_input' }))}>Agent finishes (outside change)</Button>
-      <KanbanCardEditor open card={card} code="FGT-2" columns={columns} onSave={onSave} onClose={() => {}} />
+      <KanbanCardEditor
+        open
+        card={card}
+        code="FGT-2"
+        columns={columns}
+        onSave={onSave}
+        onClose={() => {}}
+        footerActions={onHandOff && (({ draft }) => <Button onClick={() => onHandOff(draft)}>Hand off</Button>)}
+      />
     </>
   )
 }
@@ -67,5 +82,19 @@ export const KeepsEditsThroughOutsideChanges: Story = {
     await userEvent.click(page().getByRole('button', { name: /Agent finishes/ }))
     await expect(within(dialog).getByLabelText('Description')).toHaveValue('Add a save system. Local JSON only.')
     await expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled()
+  },
+}
+
+/** A footer action gets the live draft, unsaved edits included. */
+export const FooterActionGetsDraft: Story = {
+  args: { onHandOff: fn() },
+  play: async ({ args }) => {
+    const dialog = await page().findByRole('dialog', { name: /Save system/ })
+    await userEvent.type(within(dialog).getByLabelText('Description'), ' Local JSON only.')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Hand off' }))
+    await expect(args.onHandOff).toHaveBeenCalledWith(
+      expect.objectContaining({ description: 'Add a save system. Local JSON only.' }),
+    )
+    await expect(args.onSave).not.toHaveBeenCalled()
   },
 }
