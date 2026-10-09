@@ -81,6 +81,7 @@ All exported from `src/components/index.ts`; every one has stories in Storybook
 | `Field`, `fieldClass` | The label / hint / error frame every `*Field` shares. Wrap a custom control in `Field` so it lines up in forms; use `fieldClass` on bare inputs. |
 | `TextField` | Labelled input; password reveal built in. |
 | `TextAreaField` | Multi-line; grows with its content in Chromium (WebView2), resizable by hand. |
+| `MarkdownField` | Markdown text shown rendered with an Edit button; Edit swaps in a focused `TextAreaField`, Done swaps back. `editing` starts it as a text box (a new item); `empty` is the muted text when there's nothing. |
 | `Select`, `SelectField` | The house dropdown (WAI-ARIA select-only combobox). Options take `leading` (avatar, dot) and `description`; disabled options are skipped. Focus stays on the button (`aria-activedescendant`), the list is portalled at `z-70` and flips upward near the window's foot. Full keyboard: arrows, Home/End, type-ahead, Enter/Space, Tab picks, Escape closes only the list. |
 | `Checkbox` | Square box over a real checkbox input. |
 | `Checklist`, `ChecklistProgress` | Controlled list: tick, remove, add from the foot input. Progress (`2 / 4` + bar) is made for a section heading or a card footer. |
