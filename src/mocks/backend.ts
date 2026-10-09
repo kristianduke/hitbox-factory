@@ -563,11 +563,14 @@ export class MockBackend {
 }
 
 function draftCard(request: string): DraftCard {
+  // Wider work gets Opus, as the real Card Maker might pick.
+  const model = /system|settings|save/i.test(request) ? 'opus' : 'sonnet'
   const title = request.charAt(0).toUpperCase() + request.slice(1).replace(/[.\s]+$/, '')
   return {
     title: title.length > 60 ? `${title.slice(0, 57)}…` : title,
     kind: 'feature',
     priority: 'normal',
+    model,
     prompt: `${title}.\n\nFollow the existing input and UI conventions in Assets/Scripts.`,
     details: '',
     acceptance: ['Works in Play mode', 'No new console errors'],

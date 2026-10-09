@@ -185,12 +185,13 @@ const DRAFT_CARD_SCHEMA: &str = r#"{
     "title": { "type": "string", "description": "Short and specific, under 60 characters, in the style of the project's existing card titles." },
     "kind": { "type": "string", "enum": ["feature", "system", "bug", "task", "research"] },
     "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"], "description": "normal unless the request says otherwise." },
+    "model": { "type": "string", "enum": ["sonnet", "opus"], "description": "The model the agent runs on. sonnet for well-scoped, everyday work. opus for hard, wide or subtle work: cross-cutting changes, tricky bugs, design-heavy systems." },
     "prompt": { "type": "string", "description": "The task for the agent: the behaviour wanted, its scope, and where it lives in the codebase. Markdown." },
     "details": { "type": "string", "description": "Supporting context: constraints, related systems, things to leave alone. Empty if there's nothing worth adding." },
     "acceptance": { "type": "array", "items": { "type": "string" }, "description": "2 to 6 checks a person can make to call the work done." },
     "tags": { "type": "array", "items": { "type": "string" }, "description": "0 to 3 short labels. Reuse the project's existing tags where they fit." }
   },
-  "required": ["title", "kind", "priority", "prompt", "details", "acceptance", "tags"]
+  "required": ["title", "kind", "priority", "model", "prompt", "details", "acceptance", "tags"]
 }"#;
 
 /// The `--json-schema` for the Card Maker's answer. Mirrors `CardDrafts`.
@@ -223,6 +224,7 @@ of making them up.
 - Suggest a split only when the request clearly holds separate pieces that are each worth building and reviewing on \
 their own, or is too big for one session. Most requests are one card: leave `split` empty. A split is 2 to 5 cards, \
 in the order to build them, that together cover the request; each must make sense alone.
+- Pick each card's model: Sonnet or Opus, nothing else. Sonnet unless the work is hard, wide or subtle.
 - Plain, concrete language. No em dashes.
 
 Answer with the structured output only."

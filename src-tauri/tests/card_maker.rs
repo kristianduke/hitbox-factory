@@ -12,6 +12,7 @@ fn card(title: &str, kind: &str) -> serde_json::Value {
         "title": title,
         "kind": kind,
         "priority": "normal",
+        "model": "sonnet",
         "prompt": "Do it.",
         "details": "",
         "acceptance": ["It works"],
@@ -26,6 +27,7 @@ fn one_card() {
             "title": "  Dash ability ",
             "kind": "feature",
             "priority": "high",
+            "model": "opus",
             "prompt": "Add a dash on Shift.\n",
             "details": "Use the new Input System.",
             "acceptance": ["Dash covers 3 units", "  ", "Cooldown of 0.5s"],
@@ -36,6 +38,7 @@ fn one_card() {
     .unwrap();
     assert_eq!(d.card.title, "Dash ability");
     assert_eq!((d.card.kind, d.card.priority), (CardKind::Feature, CardPriority::High));
+    assert_eq!(d.card.model.as_deref(), Some("opus"));
     assert_eq!(d.card.prompt, "Add a dash on Shift.");
     assert_eq!(d.card.acceptance, vec!["Dash covers 3 units", "Cooldown of 0.5s"]);
     // Deduplicated (case-insensitively) and capped at three.
@@ -53,6 +56,7 @@ fn a_split_needs_two_cards() {
     .unwrap();
     assert_eq!(d.split.len(), 2);
     assert_eq!(d.split[1].title, "Save slots menu");
+    assert!(d.split.iter().all(|c| c.model.as_deref() == Some("sonnet")));
     assert_eq!(d.split_reason.as_deref(), Some("The data layer and the menu are separate pieces."));
 
     // One card (or untitled ones) isn't a split.
@@ -71,11 +75,27 @@ fn odd_answers_fall_back_or_fail() {
     let d = parse_drafts(&json!({ "card": { "title": "Thing", "kind": "epic", "priority": 3 } })).unwrap();
     assert_eq!((d.card.kind, d.card.priority), (CardKind::Feature, CardPriority::Normal));
     assert!(d.card.prompt.is_empty() && d.card.acceptance.is_empty());
+    assert!(d.card.model.is_none());
 
     // No card, or no title: nothing usable.
     assert!(parse_drafts(&json!(null)).is_none());
     assert!(parse_drafts(&json!({ "split": [] })).is_none());
     assert!(parse_drafts(&json!({ "card": { "title": " " }, "split": [] })).is_none());
+}
+
+#[test]
+fn only_sonnet_or_opus_is_picked() {
+    let model = |m: serde_json::Value| {
+        let mut c = card("Thing", "task");
+        c["model"] = m;
+        parse_drafts(&json!({ "card": c, "split": [] })).unwrap().card.model
+    };
+    assert_eq!(model(json!("sonnet")).as_deref(), Some("sonnet"));
+    assert_eq!(model(json!("opus")).as_deref(), Some("opus"));
+    // Anything else keeps the project default.
+    for m in [json!("haiku"), json!("fable"), json!("gpt"), json!(""), json!(4), json!(null)] {
+        assert!(model(m.clone()).is_none(), "{m} should be dropped");
+    }
 }
 
 #[test]
@@ -128,9 +148,10 @@ fn the_request_comes_with_the_project_around_it() {
 
     // The schema is valid JSON with the fields parse_drafts reads.
     let schema: serde_json::Value = serde_json::from_str(&prompt::draft_schema()).unwrap();
-    for f in ["title", "kind", "priority", "prompt", "details", "acceptance", "tags"] {
+    for f in ["title", "kind", "priority", "model", "prompt", "details", "acceptance", "tags"] {
         assert!(schema["properties"]["card"]["properties"][f].is_object(), "card schema lacks {f}");
         assert!(schema["properties"]["split"]["items"]["properties"][f].is_object(), "split schema lacks {f}");
     }
+    assert_eq!(schema["properties"]["card"]["properties"]["model"]["enum"], json!(["sonnet", "opus"]));
     assert!(!prompt::card_maker_rules().contains('—'));
 }

@@ -274,7 +274,12 @@ async function openCardMaker() {
 
 /** Card Maker, one card: describe it, the agent writes it, and the new card opens to read. */
 export const CardMakerOneCard: Story = {
-  args: { path: '/projects/fighter' },
+  args: {
+    path: '/projects/fighter',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
   play: async () => {
     await openCardMaker()
     const maker = await page().findByRole('dialog', { name: 'Card Maker' })
@@ -283,12 +288,19 @@ export const CardMakerOneCard: Story = {
     await expect(await page().findByText('FGT-9 created.')).toBeInTheDocument()
     const editor = await page().findByRole('dialog', { name: /Pause the game on Escape/ })
     await expect(within(editor).getByText('Works in Play mode')).toBeInTheDocument()
+    // The model the Card Maker picked.
+    await expect(backend!.cards.find((c) => c.code === 'FGT-9')?.model).toBe('sonnet')
   },
 }
 
-/** Card Maker, split: two pieces of work come back as a choice; splitting makes both cards. */
+/** Card Maker, split: two pieces of work come back as a choice, each with its model; splitting makes both cards. */
 export const CardMakerSplit: Story = {
-  args: { path: '/projects/fighter' },
+  args: {
+    path: '/projects/fighter',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
   play: async () => {
     await openCardMaker()
     const maker = await page().findByRole('dialog', { name: 'Card Maker' })
@@ -296,11 +308,16 @@ export const CardMakerSplit: Story = {
     await userEvent.click(within(maker).getByRole('button', { name: 'Write card' }))
     await expect(await within(maker).findByText('Each part can be built and tested on its own.')).toBeInTheDocument()
     await expect(within(maker).getByRole('button', { name: 'One card' })).toBeInTheDocument()
+    // One card and the settings screen are wide enough for Opus; the pause menu is Sonnet.
+    await expect(within(maker).getAllByText('Opus')).toHaveLength(2)
+    await expect(within(maker).getByText('Sonnet')).toBeInTheDocument()
     await userEvent.click(within(maker).getByRole('button', { name: 'Split into 2' }))
     await expect(await page().findByText('FGT-9, FGT-10 created.')).toBeInTheDocument()
     const backlog = page().getByRole('region', { name: 'Backlog' })
     await waitFor(() => expect(within(backlog).getByText('A settings screen')).toBeInTheDocument())
     await expect(within(backlog).getByText('A pause menu')).toBeInTheDocument()
+    const model = (title: string) => backend!.cards.find((c) => c.title === title)?.model
+    await expect([model('A pause menu'), model('A settings screen')]).toEqual(['sonnet', 'opus'])
   },
 }
 
