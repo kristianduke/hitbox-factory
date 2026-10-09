@@ -2,6 +2,9 @@
  * Faint graph-paper grid drawn behind the app chrome (the "hitbox" texture).
  * Purely decorative and non-interactive; render it as the first child of a
  * `relative` container, with the real content in a sibling `relative` wrapper.
+ * The container must not scroll itself: the grid is as tall as its box, not
+ * its scroll height. Put a scroller inside the container instead, and the grid
+ * stays behind it for the whole page.
  *
  * A real inline <svg> rather than the data-URI background-image this used to
  * be: that had `stroke='white'` baked into the URL, which can't follow a theme,
