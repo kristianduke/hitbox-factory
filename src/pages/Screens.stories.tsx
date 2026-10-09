@@ -533,6 +533,35 @@ export const AgentsChanges: Story = {
   },
 }
 
+/**
+ * A fresh run: no changes at first, then the agent writes a file and Changes
+ * shows up without anything opened. Once the run ends the diff stops polling.
+ */
+export const AgentsChangesMidRun: Story = {
+  args: {
+    path: '/agents?run=run-live',
+    onBackend: (b) => {
+      backend = b
+      b.untouched.add('c4')
+      setTimeout(() => b.untouched.delete('c4'), 1000)
+    },
+  },
+  play: async () => {
+    await expect(await page().findByText('Working…')).toBeInTheDocument()
+    await waitFor(() => expect(backend!.diffCalls).toBeGreaterThan(0))
+    await expect(page().queryByRole('button', { name: /^Changes/ })).toBeNull()
+    await expect(await page().findByRole('button', { name: /^Changes/ }, { timeout: 8000 })).toBeInTheDocument()
+
+    finishLiveRun(backend!)
+    await expect(await page().findByText('Work complete', {}, { timeout: 5000 })).toBeInTheDocument()
+    // The run's end refreshes the diff once; after that, nothing more.
+    await new Promise((r) => setTimeout(r, 500))
+    const calls = backend!.diffCalls
+    await new Promise((r) => setTimeout(r, 6000))
+    await expect(backend!.diffCalls).toBe(calls)
+  },
+}
+
 /** Clone a GitHub repository into a new project: pick it, pick the folder, clone, then the usual fields. */
 export const NewProjectFromGithub: Story = {
   args: { path: '/' },

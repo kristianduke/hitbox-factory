@@ -237,8 +237,9 @@ function RunDetail({ run, project }: { run: Run; project: string }) {
   const live = run.status === 'running'
   const [showDiff, setShowDiff] = useState(false)
   // The card's changes (not just this run's), the same view as on the card.
-  // Kept fresh while you watch a live run.
-  const diff = useCardDiff(run.cardId, live && showDiff)
+  // Polled while the run is live, so Changes shows up once the agent first
+  // writes, not only at run milestones. The run's end refreshes it one last time.
+  const diff = useCardDiff(run.cardId, live)
   const hasChanges = !!diff.data && diff.data.source !== 'none' && diff.data.files.length > 0
 
   function submit() {
