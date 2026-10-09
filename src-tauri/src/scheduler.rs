@@ -8,13 +8,17 @@
 //! - At most `project.max_concurrent` agents per project, `max_concurrent`
 //!   across the app. Paused projects start nothing.
 //!
+//! Start now (`commands::start_card`) checks the same limits (`has_slot`), and
+//! queues the card when there's no slot. Both paths hold `start_lock` from
+//! counting to starting, so they can't race each other past a limit.
+//!
 //! The scheduler runs on its own thread. Anything that could free a slot or
 //! open a gate `kick`s it (a card queued, a run ending, settings changed);
 //! it also ticks every few seconds as a safety net.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
@@ -25,6 +29,7 @@ use crate::runner::{self, Instruction};
 use crate::{run_store, store};
 
 static KICK: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
+static START: Mutex<()> = Mutex::new(());
 const SAFETY_TICK: Duration = Duration::from_secs(15);
 
 /// Start the scheduler thread. Call once, at setup.
@@ -51,9 +56,16 @@ pub fn kick() {
     }
 }
 
+/// Held from counting free slots to starting the agent, so two starts can't
+/// both take the last slot.
+pub fn start_lock() -> MutexGuard<'static, ()> {
+    START.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// One pass: work out what to start, then start it.
 pub fn tick(app: &AppHandle) {
     let state = app.state::<AppState>();
+    let _slots = start_lock();
     let starts = {
         let Ok(db) = state.db() else { return };
         let Ok(input) = gather(&db, &state.runner.running_by_project()) else { return };
@@ -110,9 +122,24 @@ fn gather(db: &rusqlite::Connection, running: &HashMap<String, i32>) -> crate::e
     Ok(SchedulerInput { max_concurrent: settings.max_concurrent, projects, checkpoints, cards, running: running.clone(), spend })
 }
 
+/// Agent slots left across the app (`max_concurrent` in settings).
+pub fn global_free(max_concurrent: i32, running: &HashMap<String, i32>) -> i32 {
+    max_concurrent - running.values().sum::<i32>()
+}
+
+/// Agent slots left in one project.
+pub fn project_free(project: &Project, running: &HashMap<String, i32>) -> i32 {
+    project.max_concurrent - running.get(&project.id).copied().unwrap_or(0)
+}
+
+/// Whether one more agent may start in this project now, within both limits.
+pub fn has_slot(max_concurrent: i32, project: &Project, running: &HashMap<String, i32>) -> bool {
+    global_free(max_concurrent, running) > 0 && project_free(project, running) > 0
+}
+
 /// Which queued cards to start now, in the order to start them.
 pub fn plan_starts(input: &SchedulerInput) -> Vec<String> {
-    let mut global_free = input.max_concurrent - input.running.values().sum::<i32>();
+    let mut global_free = global_free(input.max_concurrent, &input.running);
     if global_free <= 0 {
         return vec![];
     }
@@ -121,7 +148,7 @@ pub fn plan_starts(input: &SchedulerInput) -> Vec<String> {
         .iter()
         // Paused projects, and projects that have spent their budget, start nothing.
         .filter(|p| p.active && !over_budget(p, &input.spend))
-        .map(|p| (p.id.as_str(), p.max_concurrent - input.running.get(&p.id).copied().unwrap_or(0)))
+        .map(|p| (p.id.as_str(), project_free(p, &input.running)))
         .collect();
 
     let by_id: HashMap<&str, &Checkpoint> = input.checkpoints.iter().map(|c| (c.id.as_str(), c)).collect();

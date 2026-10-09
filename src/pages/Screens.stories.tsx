@@ -97,6 +97,37 @@ export const CardInBacklog: Story = {
   },
 }
 
+/** At the project's agent limit, Start now queues the card instead of starting a second agent. */
+export const CardStartAtLimit: Story = {
+  args: {
+    path: '/projects/fighter?card=c7',
+    onBackend: (b) => {
+      b.projects.find((p) => p.id === 'fighter')!.maxConcurrent = 1
+    },
+  },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Main menu/ })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Start now' }))
+    await expect(await page().findByText('FGT-7 queued. Agent limit reached.')).toBeInTheDocument()
+    await waitFor(() => expect(within(dialog).getAllByText('Queued').length).toBeGreaterThan(0))
+  },
+}
+
+/** The app-wide limit in Settings holds the same way. */
+export const CardStartAtAppLimit: Story = {
+  args: {
+    path: '/projects/fighter?card=c7',
+    onBackend: (b) => {
+      b.settings.maxConcurrent = 1
+    },
+  },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Main menu/ })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Start now' }))
+    await expect(await page().findByText('FGT-7 queued. Agent limit reached.')).toBeInTheDocument()
+  },
+}
+
 /**
  * A live run finishes while you watch: the backend pushes the final step
  * and a card change, the way the real runner's events arrive.

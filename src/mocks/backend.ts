@@ -30,6 +30,7 @@ import type {
   Run,
   RunEventRecord,
   Settings,
+  StartOutcome,
   StatusCounts,
   ThreadEntry,
   TranscriptItem,
@@ -282,9 +283,17 @@ export class MockBackend {
     get_settings: () => this.settings,
     update_settings: ({ patch }: Args) => Object.assign(this.settings, stripUndefined(patch as object)),
     locate_claude: () => this.settings.claudePath || 'C:\\Users\\dev\\.local\\bin\\claude.exe',
-    start_card: ({ cardId }: Args) => {
+    start_card: ({ cardId }: Args): StartOutcome => {
       const c = this.card(cardId)
-      return this.startRun(c, c.sessionId ? 'answer' : 'initial')
+      if (!['backlog', 'queued', 'needs_input'].includes(c.status))
+        this.fail('Only cards in Backlog, Queued or Needs input can be started.')
+      // The same agent limits as the scheduler: no slot queues the card instead.
+      if (!this.hasSlot(c.projectId)) {
+        if (c.status === 'needs_input') this.fail('Agent limit reached. Try again when an agent finishes.')
+        this.setStatus(c, 'queued')
+        return { kind: 'queued' }
+      }
+      return { kind: 'started', run: this.startRun(c, c.sessionId ? 'answer' : 'initial') }
     },
     answer_card: ({ cardId, answers }: Args) => {
       const c = this.card(cardId)
@@ -475,6 +484,16 @@ export class MockBackend {
   private emitRun(run: ProfileRun) {
     const payload = structuredClone(run)
     setTimeout(() => void emit('profile-run-changed', payload), 0)
+  }
+
+  /** Whether one more agent may start in a project, within its limit and the app's. */
+  hasSlot(projectId: string) {
+    const running = this.runs.filter((r) => r.status === 'running')
+    const project = this.projects.find((p) => p.id === projectId)!
+    return (
+      running.length < this.settings.maxConcurrent &&
+      running.filter((r) => r.projectId === projectId).length < project.maxConcurrent
+    )
   }
 
   /** A new run on a card: Running, with the prompt as its first step. */

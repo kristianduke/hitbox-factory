@@ -238,7 +238,10 @@ export function CardEditor({
             onClick={() =>
               void afterSaving(ctx, () =>
                 actions.start.mutate(card.id, {
-                  onSuccess: () => toast.success(`${card.code} handed to an agent.`),
+                  onSuccess: (r) =>
+                    r.kind === 'queued'
+                      ? toast.show(`${card.code} queued. Agent limit reached.`)
+                      : toast.success(`${card.code} handed to an agent.`),
                   onError: fail('Couldn’t start'),
                 }),
               )

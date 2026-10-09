@@ -477,6 +477,15 @@ pub struct Run {
     pub error: Option<String>,
 }
 
+/// What Start now did: started an agent, or queued the card because the
+/// project or the app was at its agent limit.
+#[derive(Serialize, Type, Clone, Debug)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StartOutcome {
+    Started { run: Run },
+    Queued,
+}
+
 /// A usage window from the CLI's rate-limit events (subscription plans).
 #[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]

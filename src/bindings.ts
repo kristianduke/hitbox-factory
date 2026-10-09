@@ -43,8 +43,13 @@ export const commands = {
 	/**
 	 *  Hand a card to an agent now. A card with a session (shelved mid-way)
 	 *  picks up where it left off; otherwise it starts fresh from its prompt.
+	 * 
+	 *  Start now keeps to the same agent limits as the scheduler. With no free
+	 *  slot, a Backlog card goes to Queued and starts when a slot frees up. A
+	 *  Needs input card is refused instead: the scheduler starts cards fresh, so
+	 *  queuing it would drop its session.
 	 */
-	startCard: (cardId: string) => typedError<Run, ErrorPayload>(__TAURI_INVOKE("start_card", { cardId })),
+	startCard: (cardId: string) => typedError<StartOutcome, ErrorPayload>(__TAURI_INVOKE("start_card", { cardId })),
 	/**  Answer the agent's questions and resume its session. */
 	answerCard: (cardId: string, answers: string) => typedError<Run, ErrorPayload>(__TAURI_INVOKE("answer_card", { cardId, answers })),
 	/**  Send work back from Review with the issues found in testing. */
@@ -752,6 +757,12 @@ export type SettingsPatch = {
 	claudePath?: string | null,
 	maxConcurrent?: number | null,
 };
+
+/**
+ *  What Start now did: started an agent, or queued the card because the
+ *  project or the app was at its agent limit.
+ */
+export type StartOutcome = { kind: "started"; run: Run } | { kind: "queued" };
 
 /**  Card counts per status, for a project's tile. */
 export type StatusCounts = {
