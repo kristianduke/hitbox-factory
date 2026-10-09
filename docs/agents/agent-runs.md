@@ -1,0 +1,57 @@
+# Agent runs
+
+A run is one headless Claude Code process working on a card.
+
+## Starting
+
+A card starts when you press **Start now** (card editor, right click menu, or a drop on Running), or on its own when it is Queued and the scheduler finds room.
+
+The scheduler starts a Queued card only when:
+- its checkpoint's gate is open (see [Checkpoints](../tabs/checkpoints.md)),
+- every card it depends on is Done,
+- the project is active and under its concurrent agent limit, and the app is under its own limit.
+
+Order is checkpoint priority first, then position in the Queued column. Start now checks the same rules and queues the card if it cannot start yet. The toast says why: it names the cards it waits on, or says the agent limit is reached. A run is refused once the project budget is used up.
+
+## Worktree and branch
+
+Each card gets its own git worktree, created on first start from the project's base branch, on a branch named `factory/<code>-<suffix>`. The worktrees live in the app's data folder, so your project folder is never switched to a card's branch. A card keeps its worktree and branch while it moves between Running, Needs input and Review, so follow-up runs continue the same work.
+
+## What the agent is told
+
+- Its card: prompt, details, acceptance criteria and attachments.
+- The project brief.
+- Completed work in earlier checkpoints, and the cards it depends on.
+- Working rules: stay in the worktree, do exactly what the card asks, commit on its branch, never push or switch branches, note unrelated problems as follow-ups. If the repository has a `docs/` folder, agents read the relevant pages and update them on the branch.
+
+It finishes with a structured report: `complete` or `needs_input`, a summary, testing notes and follow-ups.
+
+## How a run ends
+
+| Result | Card goes to |
+| --- | --- |
+| Complete | Review |
+| Needs input (questions) | Needs input |
+| Failed (error, crash, budget) | Needs input, with the reason on the card |
+| Stopped by you | Needs input; the work so far stays on the branch |
+
+You get a desktop notification when a run is ready to test, has a question or stops with a problem. Stopping it yourself does not notify.
+
+## Talking to an agent
+
+- **While it runs**: send a message from the Agents tab. It reaches the agent live. Once the run is wrapping up it cannot take messages.
+- **Needs input**: the card editor shows the questions, with option buttons when the agent offered some. Answer to resume the same session as a new run. Start now also continues it without an answer.
+- **Review**: if testing finds problems, use Request changes and describe them. The agent resumes with that.
+- **Merge conflict on approve**: the agent is asked to rebase and resolve. See [Review and merge](review-and-merge.md).
+
+## Stopping
+
+Stop kills the agent and everything it started.
+
+## Limits and permissions
+
+Set per project: model, effort, concurrent agents, permissions, MCP config, budgets. See [Project settings](../projects/settings.md). A card's own model, effort and budget override the defaults.
+
+## Where it lives
+
+`src-tauri/src/runner.rs` (processes, finishing, approve), `scheduler.rs` (the start rules), `git.rs` (worktrees, merges), `prompt.rs` (what agents are told), `commands.rs` (`start_card`, `answer_card`, `request_changes`).

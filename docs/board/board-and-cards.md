@@ -1,0 +1,55 @@
+# Board and cards
+
+The Board tab is a kanban board. A card's column is its status.
+
+## Columns
+
+| Column | Meaning |
+| --- | --- |
+| Backlog | Planned, not yet handed to an agent. New cards start here. |
+| Queued | Waiting for a free agent, its checkpoint, or cards it depends on. |
+| Running | An agent is working on it. |
+| Needs input | The agent stopped with questions, or the run failed. |
+| Review | The agent says it is done. Test it. |
+| Done | Accepted and merged. |
+
+## Moving cards
+
+Drag cards between columns. By hand you can move cards between Backlog and Queued, and send Needs input, Review or Done back to Backlog. Other plain moves are refused. Two drops are actions instead:
+
+- Backlog or Queued onto **Running** starts the card (same as Start now). At the agent limit it queues instead.
+- Review onto **Done** asks to approve and merge. See [Review and merge](../agents/review-and-merge.md).
+
+When you queue or start a card whose dependencies have not started, Factory asks whether to start them too.
+
+Ctrl-click selects several cards. Then Queue or Back to backlog moves them all. Escape clears the selection. The board header also has a checkpoint filter and a Compact or Detailed card size.
+
+## Right click menu
+
+Open, then what the status allows: Start now (Backlog, Queued), Approve & merge (Review), Stop run (Running), Add to batch (Done). Then Move to each allowed column, Copy code and Delete.
+
+## The card editor
+
+Click a card to open it. The open card is in the URL as `?card=`, so other screens link straight to it.
+
+- **Title and Prompt**: the prompt is what the agent is told to build.
+- **Details**: supporting context, such as design notes and constraints.
+- **Acceptance criteria**: a checklist the work must meet.
+- **Kind**: Feature, System, Bug, Task or Research.
+- **Priority**: Urgent, High, Normal or Low.
+- **Tags**: free labels. Tags already used in the project are suggested.
+- **Checkpoint**: see [Checkpoints](../tabs/checkpoints.md).
+- **Depends on**: the card waits until these cards are Done. A card cannot depend on one that already waits on it.
+- **Model** and **Effort**: override the project defaults. Models: Fable (most capable), Opus (deep reasoning), Sonnet (balanced default), Haiku (fast and cheap). Effort runs Low to Max.
+- **Budget (USD)**: a cap for each run. The agent stops when it is reached.
+- **Attachments**: designs, screenshots and files. Create the card first, then add. Drop files anywhere on the window while the card is open. Agents can read them.
+
+Once a card has runs, the editor also shows the agent conversation (first, when the card is Running, Needs input or Review), the list of runs with cost and a link to each transcript, and a Changes summary with View changes. A card in Review has Approve & merge. A running card has Watch live and Stop. If the project has [run profiles](../run-profiles.md), a Run button tries the card's work from its worktree.
+
+## Card badges
+
+A queued card shows why it waits: `after <checkpoint>` or `waits on <codes>`. Running cards show "working" and Needs input cards show "needs you". A paperclip counts attachments. A follow-ups button lists what the last run noticed and left alone, and can turn one into a card through [Generate](generate.md).
+
+## Where it lives
+
+`src/pages/BoardPage.tsx`, `CardEditor.tsx`, `AttachmentsSection.tsx`; `src/domain.ts` (columns, kinds, models, move rules, which mirror `manual_move_allowed` in `src-tauri/src/store.rs`).
