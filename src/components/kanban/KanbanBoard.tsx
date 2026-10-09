@@ -94,6 +94,14 @@ export interface KanbanBoardProps<T extends { id: string }> {
    */
   canMove?: (item: T, fromColumnId: string, toColumnId: string) => boolean
   /**
+   * Is dropping `item` from `fromColumnId` onto `toColumnId` an action rather
+   * than a placement (starting it, say)? Then the whole target column lights
+   * up as a drop zone instead of opening a gap, the card waits in its own
+   * column until dropped, and the move reports it at the target's foot.
+   * Never asked for the card's own column.
+   */
+  isZoneDrop?: (item: T, fromColumnId: string, toColumnId: string) => boolean
+  /**
    * A card's right click menu (also the menu key, Shift+F10): the items that
    * fit that card now. Built when it opens, and again as the card changes.
    */
@@ -129,6 +137,7 @@ export function KanbanBoard<T extends { id: string }>({
   onAddCard,
   addActions,
   canMove,
+  isZoneDrop,
   cardMenu,
   emptyLabel = 'Nothing here',
   className,
@@ -144,6 +153,10 @@ export function KanbanBoard<T extends { id: string }>({
   // droppable's `disabled` mid-drag leaves dnd-kit's measurements stale, and
   // keyboard moves stop finding the columns that *are* allowed.
   const blockedRef = useRef<Set<string>>(new Set())
+  // The zone drop column the card is over, if any. A ref too: the keyboard
+  // sensor keeps the coordinate getter from the render the drag began in.
+  const [zone, setZone] = useState<string | null>(null)
+  const zoneRef = useRef<string | null>(null)
   // The last drop, while the draft waits for `columns` to show it.
   const [landing, setLanding] = useState<KanbanMove | null>(null)
   // The card whose right click menu is open, and where.
@@ -210,7 +223,8 @@ export function KanbanBoard<T extends { id: string }>({
     // pixel left of its column, so cards *below* it would count as "to the
     // right" and → would move it down. Excluding its own column fixes that.
     const horizontal = event.code === 'ArrowLeft' || event.code === 'ArrowRight'
-    const here = args.active ? columnOfDroppable(args.active) : null
+    // Over a zone the card is still at home, but it's the zone it steps out of.
+    const here = zoneRef.current ?? (args.active ? columnOfDroppable(args.active) : null)
     const keep = (id: UniqueIdentifier) => reachable(id) && !(horizontal && columnOfDroppable(id) === here)
     // A real instance of the same Map subclass (its methods need a true Map
     // underneath), minus blocked columns, which the arrows skip past.
@@ -234,6 +248,11 @@ export function KanbanBoard<T extends { id: string }>({
     setDraft(next)
   }
 
+  function markZone(id: string | null) {
+    zoneRef.current = id
+    setZone(id)
+  }
+
   function land() {
     setLanding(null)
     commitDraft(null)
@@ -255,18 +274,26 @@ export function KanbanBoard<T extends { id: string }>({
 
   // Crossing into another column: move the item there now, so the target
   // column opens a gap for it. Reordering *within* a column is left to the
-  // sortable strategy until the drop.
+  // sortable strategy until the drop. Over a zone drop the card goes back
+  // home instead, and the zone lights up.
   function onDragOver({ active, over }: DragOverEvent) {
     const current = draftRef.current
-    if (!over || !current) return
+    const id = String(active.id)
+    const item = current ? findItem(current, id) : null
+    const to = current && over ? columnOf(current, over.id) : null
+    const zoned = item && to && zoneOf(item, to) ? to : null
+    markZone(zoned)
+    if (!over || !current || !item || !to) return
     const from = columnOf(current, active.id)
-    const to = columnOf(current, over.id)
-    if (!from || !to || from === to) return
+    if (zoned) {
+      if (from !== fromColumnRef.current && startRef.current) commitDraft(carry(current, startRef.current, id))
+      return
+    }
+    if (!from || from === to) return
 
     const target = current.find((c) => c.id === to)
-    const item = findItem(current, String(active.id))
     // Judged against where the drag began, not where the card is passing through.
-    if (!target || !item || !allowed(item, to)) return
+    if (!target || !allowed(item, to)) return
 
     let index = target.items.length
     const overIndex = target.items.findIndex((i) => i.id === over.id)
@@ -293,27 +320,42 @@ export function KanbanBoard<T extends { id: string }>({
     let next = draftRef.current
     const fromColumnId = fromColumnRef.current
     const start = startRef.current ?? columns
+    const zoned = zoneRef.current
     reset()
     if (!next || !over || !fromColumnId) return
+    const id = String(active.id)
 
-    const to = columnOf(next, active.id)
-    const column = next.find((c) => c.id === to)
-    if (!to || !column) return
-    const oldIndex = column.items.findIndex((i) => i.id === active.id)
-    let toIndex = oldIndex
-    const overIndex = column.items.findIndex((i) => i.id === over.id)
-    if (overIndex >= 0 && overIndex !== oldIndex) {
-      toIndex = overIndex
-      next = next.map((c) =>
-        c.id === to ? { ...c, items: arrayMove(c.items, oldIndex, overIndex) } : c,
-      )
+    let move: KanbanMove
+    if (zoned && columnOf(next, over.id) === zoned) {
+      // Where it lands in a zone doesn't matter: it goes to the foot.
+      const item = findItem(next, id)
+      const target = next.find((c) => c.id === zoned)
+      if (!item || !target) return
+      move = { itemId: id, fromColumnId, toColumnId: zoned, toIndex: target.items.length }
+      next = next.map((c) => {
+        const items = c.items.filter((i) => i.id !== id)
+        return { ...c, items: c.id === zoned ? [...items, item] : items }
+      })
+    } else {
+      const to = columnOf(next, active.id)
+      const column = next.find((c) => c.id === to)
+      if (!to || !column) return
+      const oldIndex = column.items.findIndex((i) => i.id === active.id)
+      let toIndex = oldIndex
+      const overIndex = column.items.findIndex((i) => i.id === over.id)
+      if (overIndex >= 0 && overIndex !== oldIndex) {
+        toIndex = overIndex
+        next = next.map((c) =>
+          c.id === to ? { ...c, items: arrayMove(c.items, oldIndex, overIndex) } : c,
+        )
+      }
+
+      // A drop back where it started isn't a change.
+      const original = start.find((c) => c.id === fromColumnId)
+      if (to === fromColumnId && original?.items[toIndex]?.id === active.id) return
+      move = { itemId: id, fromColumnId, toColumnId: to, toIndex }
     }
 
-    // A drop back where it started isn't a change.
-    const original = start.find((c) => c.id === fromColumnId)
-    if (to === fromColumnId && original?.items[toIndex]?.id === active.id) return
-
-    const move = { itemId: String(active.id), fromColumnId, toColumnId: to, toIndex }
     if (onChange(next, move) === false) return
     // Keep the dropped arrangement on screen (in this same render, which is
     // the one dnd-kit measures for the drop animation) until `columns` agree.
@@ -326,12 +368,19 @@ export function KanbanBoard<T extends { id: string }>({
     return !canMove || !origin || to === origin || canMove(item, origin, to)
   }
 
+  /** Is dropping `item` on `to` a zone drop? Only ever into another column it may enter. */
+  function zoneOf(item: T, to: string) {
+    const origin = fromColumnRef.current
+    return !!isZoneDrop && !!origin && to !== origin && allowed(item, to) && isZoneDrop(item, origin, to)
+  }
+
   function reset() {
     setActiveId(null)
     setLanding(null)
     fromColumnRef.current = null
     startRef.current = null
     blockedRef.current = new Set()
+    markZone(null)
     commitDraft(null)
   }
 
@@ -362,6 +411,7 @@ export function KanbanBoard<T extends { id: string }>({
             onCardMenu={cardMenu ? (item, at) => setMenu({ id: item.id, at }) : undefined}
             emptyLabel={emptyLabel}
             blocked={activeItem !== null && !allowed(activeItem, column.id)}
+            zone={zone === column.id}
           />
         ))}
       </div>
@@ -397,6 +447,7 @@ function Column<T extends { id: string }>({
   onCardMenu,
   emptyLabel,
   blocked,
+  zone,
 }: {
   column: KanbanColumnData<T>
   renderCard: (item: T) => ReactNode
@@ -409,6 +460,8 @@ function Column<T extends { id: string }>({
   emptyLabel: ReactNode
   /** A drag is in progress and this column can't take the card. */
   blocked: boolean
+  /** The held card is over this column, and dropping it here is an action (a zone drop). */
+  zone: boolean
 }) {
   // The list itself is a drop target, so an empty column can still receive.
   const { setNodeRef, isOver } = useDroppable({ id: column.id })
@@ -419,8 +472,11 @@ function Column<T extends { id: string }>({
     <section
       aria-label={column.title}
       aria-disabled={blocked || undefined}
+      data-drop-zone={zone || undefined}
       className={cx(
-        'relative flex w-72 shrink-0 flex-col border border-line bg-raised/60 transition-opacity duration-200',
+        'relative flex w-72 shrink-0 flex-col border transition-[opacity,background-color,border-color] duration-200',
+        // A zone drop: the whole column is the target, like a file drop zone.
+        zone ? 'border-dashed border-accent bg-accent-fill' : 'border-line bg-raised/60',
         blocked && 'opacity-40',
       )}
     >
@@ -452,7 +508,7 @@ function Column<T extends { id: string }>({
           ref={setNodeRef}
           className={cx(
             'flex min-h-24 flex-1 flex-col gap-2 overflow-y-auto p-2 transition-colors',
-            isOver && count === 0 && 'bg-fill',
+            isOver && count === 0 && !zone && 'bg-fill',
           )}
         >
           {column.items.map((item) => (

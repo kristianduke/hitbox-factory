@@ -376,6 +376,10 @@ export function BoardPage() {
           (to === 'running' && (from === 'backlog' || from === 'queued')) ||
           canMoveManually(from as CardStatus, to as CardStatus)
         }
+        // Starting and approving are actions: where the card lands doesn't matter.
+        isZoneDrop={(_card, from, to) =>
+          (from === 'review' && to === 'done') || (to === 'running' && (from === 'backlog' || from === 'queued'))
+        }
         onChange={(cols, m) => {
           // Approving merges; until it's confirmed the card stays in Review.
           if (m.fromColumnId === 'review' && m.toColumnId === 'done') {
