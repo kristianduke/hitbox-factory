@@ -13,6 +13,8 @@ import type {
   Card,
   CardDiff,
   CardDrafts,
+  DocNode,
+  DocPage,
   DraftCard,
   UsageRecord,
   CardStatus,
@@ -97,6 +99,10 @@ export class MockBackend {
   cancelledQuestions: string[] = []
   /** Questions in flight, so Cancel can stop one. */
   private questions = new Map<string, () => void>()
+  /** Each project's docs folder: markdown by path in it. A project without an entry has no docs. */
+  docs = new Map<string, Record<string, string>>()
+  /** When set, listing docs fails with this. */
+  docsError: string | null = null
   runProfiles: RunProfile[] = []
   profileRuns: ProfileRun[] = []
   profileOutput = new Map<string, OutputLine[]>()
@@ -499,6 +505,18 @@ export class MockBackend {
         })
       })
     },
+    list_docs: ({ projectId }: Args) => {
+      if (this.docsError) this.fail(this.docsError, 'internal')
+      return docTree(this.docs.get(projectId as string) ?? {})
+    },
+    read_doc: ({ projectId, path }: Args): DocPage => {
+      const p = String(path ?? '')
+      if (!p || p.split('/').some((part) => part === '..' || part === '.' || part === '') || /^[a-z]:/i.test(p))
+        this.fail('That page is outside the docs folder.')
+      const markdown = this.docs.get(projectId as string)?.[p]
+      if (markdown === undefined) this.fail(`${p} isn't in the docs folder.`, 'not_found')
+      return { path: p, title: docTitle(markdown, p), markdown }
+    },
     cancel_question: ({ requestId }: Args) => {
       this.cancelledQuestions.push(requestId as string)
       this.questions.get(requestId as string)?.()
@@ -782,6 +800,39 @@ function answerQuestion(question: string): string {
   ].join('\n')
 }
 
+/** A page's first `# heading`, else its file name, as the backend titles it. */
+function docTitle(markdown: string, path: string): string {
+  const heading = markdown.split('\n').find((l) => l.startsWith('# '))
+  return heading ? heading.slice(2).trim() : path.split('/').pop()!.replace(/\.md$/i, '').replace(/[-_]/g, ' ')
+}
+
+/** Pages by path, as the backend's tree: folders hold pages, README first, then by file name. */
+function docTree(pages: Record<string, string>): DocNode[] {
+  const root: DocNode[] = []
+  for (const [path, markdown] of Object.entries(pages)) {
+    const parts = path.split('/')
+    let level = root
+    for (let i = 0; i < parts.length - 1; i++) {
+      const folderPath = parts.slice(0, i + 1).join('/')
+      let folder = level.find((n) => n.path === folderPath)
+      if (!folder) {
+        folder = { path: folderPath, title: parts[i], isFolder: true, children: [] }
+        level.push(folder)
+      }
+      level = folder.children
+    }
+    level.push({ path, title: docTitle(markdown, path), isFolder: false, children: [] })
+  }
+  const name = (n: DocNode) => n.path.split('/').pop()!.toLowerCase()
+  const rank = (n: DocNode) => (!n.isFolder && /^(readme|index)\.md$/.test(name(n)) ? 0 : 1)
+  const sort = (nodes: DocNode[]) => {
+    nodes.sort((a, b) => rank(a) - rank(b) || name(a).localeCompare(name(b)))
+    for (const n of nodes) sort(n.children)
+  }
+  sort(root)
+  return root
+}
+
 function draftProfile(hint: string): RunProfileInput {
   const name = hint.trim().replace(/^the\s+/i, '')
   return {
@@ -935,6 +986,38 @@ export function seedDemo(b: MockBackend) {
   const tools: Project = { ...project, id: 'tools', name: 'Level Tools', key: 'LVL', repoPath: 'C:\\Projects\\LevelTools', brief: '' }
   b.projects.push(project, tools)
   b.remotes.set(project.id, { url: 'https://github.com/hitbox-dev/fighter.git', github: 'hitbox-dev/fighter', unpushed: 2 })
+  b.docs.set(project.id, {
+    'README.md': [
+      '# Fighter',
+      '',
+      'A 2D fighting game in Unity 6. These pages cover how the game is put together.',
+      '',
+      '- **Gameplay**: movement, combat and hitboxes.',
+      '- **Tools**: the level editor and build scripts.',
+    ].join('\n'),
+    'gameplay/movement.md': [
+      '# Movement',
+      '',
+      '`PlayerController` reads input each frame and moves the fighter along the ground plane.',
+      '',
+      '| Action | Speed |',
+      '| --- | --- |',
+      '| Walk | 5 |',
+      '| Run | 9 |',
+      '',
+      'Dashing is planned, not built.',
+    ].join('\n'),
+    'gameplay/hitboxes.md': [
+      '# Hitboxes',
+      '',
+      'Every attack has frame data: startup, active and recovery frames.',
+      '',
+      '```csharp',
+      'public struct FrameData { public int Startup, Active, Recovery; }',
+      '```',
+    ].join('\n'),
+    'tools/build.md': '# Building\n\nRun `Build > Windows` from the menu. Builds land in `Builds/`.',
+  })
   const repo = (fullName: string, description: string, isPrivate: boolean, daysAgo: number): GithubRepo => ({
     fullName,
     description,

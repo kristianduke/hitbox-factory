@@ -5,6 +5,7 @@ import { AskPage } from './pages/AskPage'
 import { BatchesPage } from './pages/BatchesPage'
 import { BoardPage } from './pages/BoardPage'
 import { CheckpointsPage } from './pages/CheckpointsPage'
+import { DocsPage } from './pages/DocsPage'
 import { InboxPage } from './pages/InboxPage'
 import { ProjectLayout } from './pages/ProjectLayout'
 import { ProjectSettingsPage } from './pages/ProjectSettingsPage'
@@ -34,6 +35,7 @@ export function AppRoutes() {
           <Route index element={<BoardPage />} />
           <Route path="checkpoints" element={<CheckpointsPage />} />
           <Route path="batches" element={<BatchesPage />} />
+          <Route path="docs" element={<DocsPage />} />
           <Route path="ask" element={<AskPage />} />
           <Route path="settings" element={<ProjectSettingsPage />} />
         </Route>
