@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowLeft, Flag, KanbanSquare, MessageCircleQuestion, Settings, X } from 'lucide-react'
+import { ArrowLeft, Flag, KanbanSquare, MessageCircleQuestion, Package, Settings, X } from 'lucide-react'
 import { Outlet, useLocation, useParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import {
@@ -17,6 +17,7 @@ import { IconButton } from '../components/ui/IconButton'
 import { Spinner } from '../components/ui/Loading'
 import { SectionLabel } from '../components/ui/SectionLabel'
 import { useToast } from '../components/ui/Toast'
+import { BATCH } from '../domain'
 import { cx } from '../lib/cx'
 import { PageMessage } from './Page'
 import { ProfileRunPanel } from './ProfileRunPanel'
@@ -48,7 +49,7 @@ export function ProjectLayout() {
     )
 
   const base = `/projects/${projectId}`
-  const here = ['checkpoints', 'ask', 'settings'].find((s) => pathname.endsWith(`/${s}`)) ?? 'board'
+  const here = ['checkpoints', 'batches', 'ask', 'settings'].find((s) => pathname.endsWith(`/${s}`)) ?? 'board'
 
   const runList = runs.data ?? []
   const live = runList.filter((r) => r.endedAt === null)
@@ -77,6 +78,9 @@ export function ProjectLayout() {
         </Tab>
         <Tab to={`${base}/checkpoints`} active={here === 'checkpoints'} icon={Flag}>
           Checkpoints
+        </Tab>
+        <Tab to={`${base}/batches`} active={here === 'batches'} icon={Package}>
+          {BATCH.Many}
         </Tab>
         <Tab to={`${base}/ask`} active={here === 'ask'} icon={MessageCircleQuestion}>
           Ask

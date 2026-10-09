@@ -9,6 +9,7 @@
  */
 import type {
   AgentReport,
+  Batch,
   Card,
   CardDiff,
   CardDrafts,
@@ -49,6 +50,8 @@ const MIN = 60_000
 export class MockBackend {
   projects: Project[] = []
   checkpoints: Checkpoint[] = []
+  /** `cardCount` is worked out when asked, from the cards. */
+  batches: Batch[] = []
   cards: Card[] = []
   runs: Run[] = []
   events = new Map<string, RunEventRecord[]>()
@@ -140,9 +143,36 @@ export class MockBackend {
     return this.cards.find((c) => c.id === id) ?? this.fail('That card no longer exists.', 'not_found')
   }
 
+  private batch(id: unknown) {
+    return this.batches.find((b) => b.id === id) ?? this.fail('That batch no longer exists.', 'not_found')
+  }
+
+  private withCount(b: Batch): Batch {
+    return { ...b, cardCount: this.cards.filter((c) => c.batchId === b.id).length }
+  }
+
+  /** As the store: only Done cards from the batch's own project. */
+  private putInBatch(batch: Batch, cardIds: string[]) {
+    const cards = cardIds.map((id) => this.card(id))
+    for (const c of cards) {
+      if (c.projectId !== batch.projectId) this.fail('That card belongs to a different project.')
+      if (c.status !== 'done') this.fail(`${c.code} isn't done yet. Only Done cards can be batched.`)
+    }
+    for (const c of cards) c.batchId = batch.id
+  }
+
+  /** Unbatched, after the cards showing in Done. */
+  private backToDone(cards: Card[]) {
+    for (const c of cards) {
+      const done = this.cards.filter((x) => x.projectId === c.projectId && x.status === 'done')
+      Object.assign(c, { batchId: null, position: Math.max(-1, ...done.map((x) => x.position)) + 1 })
+    }
+  }
+
   private setStatus(card: Card, status: CardStatus) {
     const position = this.cards.filter((c) => c.projectId === card.projectId && c.status === status).length
-    Object.assign(card, { status, position, updatedAt: Date.now() })
+    // Leaving Done leaves its batch.
+    Object.assign(card, { status, position, updatedAt: Date.now(), batchId: status === 'done' ? card.batchId : null })
     // As the real runner does: tell the UI, which refetches.
     setTimeout(() => void emit('card-changed', { projectId: card.projectId, cardId: card.id }), 0)
   }
@@ -220,6 +250,7 @@ export class MockBackend {
       this.projects = this.projects.filter((p) => p.id !== id)
       this.cards = this.cards.filter((c) => c.projectId !== id)
       this.checkpoints = this.checkpoints.filter((c) => c.projectId !== id)
+      this.batches = this.batches.filter((b) => b.projectId !== id)
       this.runs = this.runs.filter((r) => r.projectId !== id)
       return null
     },
@@ -231,6 +262,42 @@ export class MockBackend {
       for (const c of this.checkpoints) if (c.afterCheckpointId === id) c.afterCheckpointId = gone.afterCheckpointId
       for (const c of this.cards) if (c.checkpointId === id) c.checkpointId = null
       this.checkpoints = this.checkpoints.filter((c) => c.id !== id)
+      return null
+    },
+    list_batches: ({ projectId }: Args) =>
+      this.batches
+        .filter((b) => b.projectId === projectId)
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .map((b) => this.withCount(b)),
+    create_batch: ({ projectId, input }: Args) => {
+      const i = input as { name: string; notes?: string | null; cardIds?: string[] }
+      if (!i.name.trim()) this.fail("The name can't be empty.")
+      const batch: Batch = { id: this.id('batch'), projectId: projectId as string, name: i.name.trim(), notes: i.notes ?? '', cardCount: 0, createdAt: Date.now() }
+      this.putInBatch(batch, i.cardIds ?? [])
+      this.batches.push(batch)
+      return this.withCount(batch)
+    },
+    update_batch: ({ id, patch }: Args) => {
+      const b = this.batch(id)
+      const p = patch as { name?: string | null; notes?: string | null }
+      if (p.name != null && !p.name.trim()) this.fail("The name can't be empty.")
+      if (p.name != null) b.name = p.name.trim()
+      if (p.notes != null) b.notes = p.notes
+      return this.withCount(b)
+    },
+    delete_batch: ({ id }: Args) => {
+      this.batch(id)
+      this.backToDone(this.cards.filter((c) => c.batchId === id).sort((a, b) => a.position - b.position))
+      this.batches = this.batches.filter((b) => b.id !== id)
+      return null
+    },
+    add_to_batch: ({ id, cardIds }: Args) => {
+      const b = this.batch(id)
+      this.putInBatch(b, cardIds as string[])
+      return this.withCount(b)
+    },
+    remove_from_batch: ({ cardIds }: Args) => {
+      this.backToDone((cardIds as string[]).map((id) => this.card(id)).filter((c) => c.batchId))
       return null
     },
     list_cards: ({ projectId }: Args) => this.cards.filter((c) => c.projectId === projectId),
@@ -268,6 +335,7 @@ export class MockBackend {
         .filter((x) => x.projectId === c.projectId && x.status === status && x.id !== c.id)
         .sort((a, b) => a.position - b.position)
       column.splice(index as number, 0, c)
+      if (status !== 'done') c.batchId = null
       c.status = status as CardStatus
       column.forEach((x, i) => (x.position = i))
       return this.cards.filter((x) => x.projectId === c.projectId)
@@ -747,6 +815,7 @@ export function makeCard(c: Partial<Card> & Pick<Card, 'id' | 'projectId' | 'num
     acceptance: [],
     tags: [],
     checkpointId: null,
+    batchId: null,
     model: null,
     effort: null,
     budgetUsd: null,
@@ -811,6 +880,34 @@ export function dirtyMain(b: MockBackend, projectId = 'fighter') {
     deletions: files.reduce((n, f) => n + f.deletions, 0),
     uncommitted: true,
   })
+}
+
+/**
+ * The demo, plus finished work tidied into batches: Walk and run (Movement)
+ * and two more in the newest batch, one in an older one, and an empty one.
+ */
+export function seedBatches(b: MockBackend) {
+  seedDemo(b)
+  const day = 86_400_000
+  const batch = (id: string, name: string, notes: string, daysAgo: number): Batch => ({
+    id,
+    projectId: 'fighter',
+    name,
+    notes,
+    cardCount: 0,
+    createdAt: Date.now() - daysAgo * day,
+  })
+  b.batches.push(
+    batch('b-old', 'Prototype', 'The first playable.', 20),
+    batch('b-empty', 'Spare', '', 10),
+    batch('b-new', 'Week 41', 'Sent to testers.', 2),
+  )
+  b.cards.find((c) => c.id === 'c1')!.batchId = 'b-new'
+  const done = (number: number, title: string, batchId: string) =>
+    b.cards.push(makeCard({ id: `c${number}`, projectId: 'fighter', number, title, status: 'done', position: number, batchId }))
+  done(9, 'Camera follow', 'b-new')
+  done(10, 'Hit sparks', 'b-new')
+  done(11, 'Grey box arena', 'b-old')
 }
 
 export function seedDemo(b: MockBackend) {

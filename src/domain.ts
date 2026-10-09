@@ -164,3 +164,21 @@ export function tagsInUse(cards: { tags: CardTag[] }[]): Tag[] {
   }
   return [...byLabel.values()].sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }))
 }
+
+// ------------------------------------------------------------------- batches
+
+/**
+ * The word people see for a group of finished cards. A working name: change
+ * it here and the board, the tab and the page follow.
+ */
+export const BATCH = { one: 'batch', many: 'batches', One: 'Batch', Many: 'Batches' } as const
+
+/** A calendar day, like 9 Oct 2026: when a batch was made. */
+export const formatDay = (at: number | Date) =>
+  new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+
+/** A new batch's name until the person picks one: today's date. */
+export const defaultBatchName = () => formatDay(new Date())
+
+/** Shown on the board: everything but Done cards that went into a batch (which still count as done). */
+export const onBoard = (c: { status: CardStatus; batchId: string | null }) => !(c.status === 'done' && c.batchId)

@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { commands } from '../bindings'
 import type {
+  BatchPatch,
   Card,
   CardPatch_Deserialize as CardPatch,
   CardStatus,
   CheckpointPatch_Deserialize as CheckpointPatch,
+  NewBatch,
   NewCard,
   NewCheckpoint,
   NewProject,
@@ -22,6 +24,7 @@ export const keys = {
   project: (id: string) => ['projects', id] as const,
   checkpoints: (projectId: string) => ['projects', projectId, 'checkpoints'] as const,
   cards: (projectId: string) => ['projects', projectId, 'cards'] as const,
+  batches: (projectId: string) => ['projects', projectId, 'batches'] as const,
 }
 
 // ---------------------------------------------------------------- projects
@@ -122,6 +125,50 @@ export function useReorderCheckpoints(projectId: string) {
     mutationFn: (ids: string[]) => unwrap(commands.reorderCheckpoints(projectId, ids)),
     onSuccess: (list) => qc.setQueryData(keys.checkpoints(projectId), list),
   })
+}
+
+// ----------------------------------------------------------------- batches
+
+export function useBatches(projectId: string) {
+  return useQuery({ queryKey: keys.batches(projectId), queryFn: () => unwrap(commands.listBatches(projectId)) })
+}
+
+/** Batching moves cards on or off the board, so both lists refresh. */
+function useBatchMutation<V, R>(projectId: string, fn: (vars: V) => Promise<R>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.batches(projectId) })
+      qc.invalidateQueries({ queryKey: keys.cards(projectId) })
+    },
+  })
+}
+
+export function useCreateBatch(projectId: string) {
+  return useBatchMutation(projectId, (input: NewBatch) => unwrap(commands.createBatch(projectId, input)))
+}
+
+export function useUpdateBatch(projectId: string) {
+  return useBatchMutation(projectId, ({ id, patch }: { id: string; patch: BatchPatch }) =>
+    unwrap(commands.updateBatch(id, patch)),
+  )
+}
+
+/** Its cards go back to Done. */
+export function useDeleteBatch(projectId: string) {
+  return useBatchMutation(projectId, (id: string) => unwrap(commands.deleteBatch(id)))
+}
+
+export function useAddToBatch(projectId: string) {
+  return useBatchMutation(projectId, ({ id, cardIds }: { id: string; cardIds: string[] }) =>
+    unwrap(commands.addToBatch(id, cardIds)),
+  )
+}
+
+/** Back to Done. */
+export function useRemoveFromBatch(projectId: string) {
+  return useBatchMutation(projectId, (cardIds: string[]) => unwrap(commands.removeFromBatch(cardIds)))
 }
 
 // ------------------------------------------------------------------- cards
