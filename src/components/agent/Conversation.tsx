@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Bot, ChevronRight, CircleAlert, Info, Send, User } from 'lucide-react'
 import type { ThreadEntry } from '../../bindings'
 import { cx } from '../../lib/cx'
@@ -42,6 +42,9 @@ const composerCopy: Record<ComposerMode | 'resume', { label: string; placeholder
  * the reply box, with older entries folded away: the agent's questions, or,
  * when the run ended without finishing, why. Then the box offers to resume
  * rather than answer.
+ *
+ * `composer.insert` adds text to the box from outside (AI review findings into
+ * Request changes): each new `key` appends its `text` once.
  */
 export function Conversation({
   thread,
@@ -49,13 +52,29 @@ export function Conversation({
   now,
 }: {
   thread: ThreadEntry[]
-  composer?: { mode: ComposerMode; onSubmit: (text: string) => void; pending?: boolean }
+  composer?: {
+    mode: ComposerMode
+    onSubmit: (text: string) => void
+    pending?: boolean
+    insert?: { text: string; key: number }
+  }
   /** For stable "x min ago" in stories. */
   now?: number
 }) {
   const [text, setText] = useState('')
   const [showEarlier, setShowEarlier] = useState(false)
   const boxRef = useRef<HTMLTextAreaElement>(null)
+  const insert = composer?.insert
+  const [inserted, setInserted] = useState(insert?.key)
+  if (insert && insert.key !== inserted) {
+    setInserted(insert.key)
+    setText((t) => (t.trim() ? `${t.trimEnd()}\n\n${insert.text}` : insert.text))
+  }
+  useEffect(() => {
+    if (insert?.key === undefined) return
+    boxRef.current?.focus()
+    boxRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [insert?.key])
   const waiting = composer?.mode === 'answer' ? whyWaiting(thread) : null
   const asking = isAsking(waiting)
   const copy = composer ? composerCopy[composer.mode === 'answer' && !asking ? 'resume' : composer.mode] : null

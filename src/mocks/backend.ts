@@ -14,6 +14,7 @@ import type {
   Batch,
   Card,
   CardDiff,
+  CardReview,
   CardDrafts,
   DocNode,
   DocPage,
@@ -90,6 +91,16 @@ export class MockBackend {
   cancelledResolutions: string[] = []
   /** AI resolutions in flight, so Cancel can stop one. */
   private resolutions = new Map<string, () => void>()
+  /** Every AI review, oldest first; a card shows its latest. */
+  reviews: CardReview[] = []
+  /** How the AI review goes: some findings, nothing found, or fails. */
+  reviewOutcome: 'findings' | 'clean' | 'error' = 'findings'
+  /** How long the AI review takes, in ms. */
+  reviewDelay = 600
+  /** The project's review instructions each review ran with, in order. */
+  reviewedWith: string[] = []
+  /** AI reviews in flight, by card id, so Cancel can stop one. */
+  private reviewing = new Map<string, () => void>()
   /** Folders that are git repositories; any path containing "nogit" isn't, until initialised. */
   initialised = new Set<string>()
   /** How long Generate, Profile Maker and Ask take to answer, in ms. */
@@ -426,6 +437,12 @@ export class MockBackend {
       this.resolutions.delete(requestId as string)
       return null
     },
+    review_card: ({ cardId }: Args) => this.review(this.card(cardId)),
+    cancel_card_review: ({ cardId }: Args) => {
+      this.reviewing.get(cardId as string)?.()
+      return null
+    },
+    card_review: ({ cardId }: Args) => [...this.reviews].reverse().find((r) => r.cardId === cardId) ?? null,
     usage_records: ({ since }: Args) => this.usage.filter((u) => u.startedAt >= (since as number)),
     project_spend: ({ projectId }: Args) => this.usage.filter((u) => u.projectId === projectId).reduce((s, u) => s + u.costUsd, 0),
     api_key_status: () => ({ set: !!this.apiKey, hint: this.apiKey ? `…${this.apiKey.slice(-4)}` : null }),
@@ -988,6 +1005,66 @@ export class MockBackend {
     })
   }
 
+  /** The AI review: running at once, then the outcome `reviewOutcome` says, after `reviewDelay`. */
+  private review(card: Card) {
+    if (card.status !== 'review') this.fail('Only a card in Review can be reviewed.')
+    if (this.reviewing.has(card.id)) this.fail('A review is already running on this card.')
+    const project = this.projects.find((p) => p.id === card.projectId)!
+    this.reviewedWith.push(project.reviewInstructions)
+    const review: CardReview = {
+      id: this.id('review'),
+      cardId: card.id,
+      status: 'running',
+      summary: '',
+      findings: [],
+      model: 'sonnet',
+      usage: null,
+      error: null,
+      startedAt: Date.now(),
+      endedAt: null,
+    }
+    this.reviews.push(review)
+    const outcome = this.reviewOutcome
+    return new Promise<CardReview>((resolve) => {
+      const end = (patch: Partial<CardReview>) => {
+        this.reviewing.delete(card.id)
+        Object.assign(review, { endedAt: Date.now() }, patch)
+        if (review.usage) {
+          this.usage.push({
+            runId: review.id,
+            projectId: card.projectId,
+            cardId: card.id,
+            cardCode: `${project.key}-${card.number}`,
+            cardTitle: card.title,
+            model: review.model,
+            status: review.status === 'done' ? 'complete' : 'failed',
+            startedAt: review.startedAt,
+            costUsd: review.usage.costUsd,
+            inputTokens: review.usage.inputTokens,
+            outputTokens: review.usage.outputTokens,
+          })
+        }
+        resolve(review)
+      }
+      const usage = { costUsd: 0.08, inputTokens: 24_000, outputTokens: 900, cacheReadTokens: 0, cacheWriteTokens: 0, numTurns: 6, durationMs: 40_000 }
+      const timer = setTimeout(
+        () =>
+          end(
+            outcome === 'error'
+              ? { status: 'failed', error: 'The review didn’t finish: Claude Code exited with code 1.' }
+              : outcome === 'clean'
+                ? { status: 'done', summary: 'Nothing found: the changes look clean.', usage }
+                : { status: 'done', summary: 'Two problems worth fixing.', findings: reviewFindings, usage },
+          ),
+        this.reviewDelay,
+      )
+      this.reviewing.set(card.id, () => {
+        clearTimeout(timer)
+        end({ status: 'cancelled' })
+      })
+    })
+  }
+
   /** Whether one more agent may start in a project, within its limit and the app's. */
   hasSlot(projectId: string) {
     const running = this.runs.filter((r) => r.status === 'running')
@@ -1192,6 +1269,28 @@ function makeRun(r: Partial<Run> & { id: string; card: Card; kind: Run['kind']; 
 const finished = (items: TranscriptItem[]) => items.find((i) => i.type === 'finished') as Extract<TranscriptItem, { type: 'finished' }>
 
 /** Leave uncommitted edits in a project's folder, so approving its cards is blocked until they're cleared. */
+/** What the mock AI reviewer finds, when it finds something. */
+export const reviewFindings: CardReview['findings'] = [
+  { file: 'Assets/Scripts/Gameplay/Dash.cs', line: 42, issue: 'Debug.Log left in the dash loop. Remove it.' },
+  { file: 'Assets/Scripts/Gameplay/Dash.cs', line: 18, issue: '`cd` is unclear. Call it `cooldown`.' },
+]
+
+/** A finished AI review on `cardId`: `findings` or nothing found. */
+export function seedReview(b: MockBackend, cardId: string, findings = reviewFindings) {
+  b.reviews.push({
+    id: b.id('review'),
+    cardId,
+    status: 'done',
+    summary: findings.length ? 'Two problems worth fixing.' : 'Nothing found: the changes look clean.',
+    findings,
+    model: 'sonnet',
+    usage: { costUsd: 0.08, inputTokens: 24_000, outputTokens: 900, cacheReadTokens: 0, cacheWriteTokens: 0, numTurns: 6, durationMs: 40_000 },
+    error: null,
+    startedAt: Date.now() - 600_000,
+    endedAt: Date.now() - 560_000,
+  })
+}
+
 export function dirtyMain(b: MockBackend, projectId = 'fighter') {
   const real = cardDiffJson as unknown as CardDiff
   const files = real.files.filter((f) => f.change === 'modified')
@@ -1354,6 +1453,7 @@ export function seedDemo(b: MockBackend) {
     active: true,
     pushAfterMerge: false,
     useWorktrees: true,
+    reviewInstructions: '',
     createdAt: now - 7 * 86_400_000,
     updatedAt: now - 86_400_000,
   }

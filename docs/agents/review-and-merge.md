@@ -6,6 +6,20 @@ A card in Review has an agent's finished work on its own branch. Nothing is in y
 
 Open the card. The agent's report gives a summary and testing notes: what to open, what to try. The Changes section counts files and lines, and notes if some changes are not committed yet. **View changes** opens every changed file as a diff, with the commits behind it. You can also try the work without switching branches by using a [run profile](../run-profiles.md).
 
+## AI review
+
+The **AI review** section on a card in Review runs an independent agent over the card's changes. It is not the card's own agent: it starts fresh, reads the diff against the base branch, and lists problems such as obvious bugs, missing error handling, dead code, duplication, leftover debug output, unclear naming and code that doesn't match the surrounding style. Each finding names the file, the line and the problem. If it finds nothing, it says so.
+
+- **Run review** starts it; it takes a minute or so. **Cancel** stops it.
+- The reviewer only reads. It can't edit, commit, stash or switch branches, and it leaves the card's agent session alone.
+- It runs on Sonnet, in the card's worktree, or in the project folder with the card's branch checked out when the project doesn't use worktrees.
+- **Add to request** copies the findings into the Request changes box, to edit and send.
+- The latest review stays on the card, across closing it and restarting the app. **Review again** replaces what's shown.
+- Its cost counts toward the project's spend and budget, and shows in [Usage](../tabs/usage.md).
+- It is advice only. Approve & merge and Request changes work the same whether or not a review ran.
+
+Add your own checks, like "Flag any new dependency", in **AI review** in [Project settings](../projects/settings.md). They are added to the reviewer's prompt.
+
 ## Approving
 
 Use **Approve & merge** from the card editor or its right click menu, or drag the card from Review onto Done. Factory asks to confirm. Choices: Not yet, Review first, Approve & merge.
@@ -42,4 +56,4 @@ Once the folder is clean, Approve & merge in the dialog finishes the approval.
 
 ## Where it lives
 
-`src/pages/CardEditor.tsx`, `MainChangesDialog.tsx`; `src/components/agent/DiffView.tsx`; `src-tauri/src/runner.rs` (`approve`, `finish_approval`), `git.rs` (`merge_into_base`, `main_is_clean`, `stash_main`, `discard_main`), `diff.rs`.
+`src/pages/CardEditor.tsx`, `MainChangesDialog.tsx`, `AiReviewSection.tsx`; `src/components/agent/DiffView.tsx`; `src-tauri/src/runner.rs` (`approve`, `finish_approval`), `git.rs` (`merge_into_base`, `main_is_clean`, `stash_main`, `discard_main`), `diff.rs`, `reviewer.rs` (the AI review), `prompt.rs` (`reviewer_rules`, `reviewer_prompt`), `run_store.rs` (saved reviews).

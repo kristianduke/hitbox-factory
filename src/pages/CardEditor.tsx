@@ -36,6 +36,7 @@ import {
   queuedMessage,
   waitingOnCard,
 } from '../domain'
+import { AiReviewSection } from './AiReviewSection'
 import { AttachmentsSection } from './AttachmentsSection'
 import { ProfileRunPanel } from './ProfileRunPanel'
 
@@ -105,6 +106,8 @@ export function CardEditor({
   const profileRuns = useProfileRuns(card?.id)
   const setups = useCardProfileSetups(card?.worktreePath ? card.id : undefined)
   const startProfile = useStartProfileRun()
+  // AI review findings on their way into Request changes.
+  const [toRequest, setToRequest] = useState<{ text: string; key: number }>()
   // The in-flight save, so a run action can wait for edits to land first.
   const pendingSave = useRef<Promise<unknown> | null>(null)
 
@@ -229,6 +232,7 @@ export function CardEditor({
             ? {
                 mode: composerMode,
                 pending: actions.answer.isPending || actions.requestChanges.isPending,
+                insert: composerMode === 'review' ? toRequest : undefined,
                 onSubmit: (text) =>
                   (composerMode === 'answer' ? actions.answer : actions.requestChanges).mutate(
                     { cardId: card.id, text },
@@ -240,6 +244,10 @@ export function CardEditor({
       />
     </OverlaySection>
   ) : null
+  const reviewSection =
+    card?.status === 'review' ? (
+      <AiReviewSection card={card} onUseFindings={(text) => setToRequest((t) => ({ text, key: (t?.key ?? 0) + 1 }))} />
+    ) : null
 
   // Any other card in the project, bar the ones already waiting on this one.
   const loops = card ? waitingOnCard(card.id, cards.data ?? []) : new Set<string>()
@@ -367,6 +375,7 @@ export function CardEditor({
           conversationFirst || runSection ? (
             <>
               {conversationFirst && agentSection}
+              {reviewSection}
               {runSection}
             </>
           ) : undefined

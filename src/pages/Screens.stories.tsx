@@ -13,6 +13,7 @@ import {
   seedDemo,
   seedRelease,
   seedReleaseNotes,
+  seedReview,
   seedVersionBump,
 } from '../mocks/backend'
 import type { MockBackend } from '../mocks/backend'
@@ -206,6 +207,114 @@ export const CardInReview: Story = {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Approve & merge' }))
     await expect(await page().findByText('FGT-6 approved and merged.')).toBeInTheDocument()
     await waitFor(() => expect(within(dialog).getByText('Approved and merged into', { exact: false })).toBeInTheDocument())
+  },
+}
+
+/** The AI review section of a card in Review. */
+const aiReview = async () => {
+  const dialog = await page().findByRole('dialog', { name: /Hello file/ })
+  const heading = await within(dialog).findByRole('heading', { name: 'AI review' })
+  return { dialog, section: within(heading.closest('section')!) }
+}
+
+/** AI review, idle: run it, a spinner with Cancel, then findings that go into Request changes. */
+export const CardAiReview: Story = {
+  args: {
+    path: '/projects/fighter?card=c6',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    const { dialog, section } = await aiReview()
+    await expect(section.getByText(/independent agent checks the changes/)).toBeInTheDocument()
+    await userEvent.click(section.getByRole('button', { name: 'Run review' }))
+    await expect(await section.findByText('Reviewing the changes…')).toBeInTheDocument()
+    await expect(section.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
+
+    const findings = await section.findByRole('list', { name: 'Findings' })
+    await expect(within(findings).getAllByRole('listitem')).toHaveLength(2)
+    await expect(within(findings).getByText('Assets/Scripts/Gameplay/Dash.cs:42')).toBeInTheDocument()
+    await expect(section.getByText('$0.08')).toBeInTheDocument()
+    await expect(section.getByRole('button', { name: 'Review again' })).toBeInTheDocument()
+
+    await userEvent.click(section.getByRole('button', { name: 'Add to request' }))
+    const box = within(dialog).getByLabelText('What needs fixing') as HTMLTextAreaElement
+    await waitFor(() => expect(box.value).toMatch(/^- Assets\/Scripts\/Gameplay\/Dash\.cs:42: Debug\.Log/))
+    await expect(box).toHaveFocus()
+    // Its cost counts toward the project's spend.
+    await expect(backend!.usage.find((u) => u.runId === backend!.reviews[0].id)?.costUsd).toBe(0.08)
+  },
+}
+
+/** AI review, running: Cancel stops it, and approving never waits on it. */
+export const CardAiReviewRunning: Story = {
+  args: {
+    path: '/projects/fighter?card=c6',
+    onBackend: (b) => {
+      b.reviewDelay = 60_000
+      backend = b
+    },
+  },
+  play: async () => {
+    const { section } = await aiReview()
+    await userEvent.click(section.getByRole('button', { name: 'Run review' }))
+    await expect(await section.findByText('Reviewing the changes…')).toBeInTheDocument()
+    await userEvent.click(section.getByRole('button', { name: 'Cancel' }))
+    await expect(await section.findByText('Cancelled.')).toBeInTheDocument()
+    await expect(backend!.reviews[0].status).toBe('cancelled')
+    await expect(section.getByRole('button', { name: 'Review again' })).toBeInTheDocument()
+  },
+}
+
+/** AI review, done earlier: its findings are there on opening the card. */
+export const CardAiReviewFindings: Story = {
+  args: {
+    path: '/projects/fighter?card=c6',
+    seed: (b) => {
+      seedDemo(b)
+      seedReview(b, 'c6')
+    },
+  },
+  play: async () => {
+    const { section } = await aiReview()
+    const findings = await section.findByRole('list', { name: 'Findings' })
+    await expect(within(findings).getByText('`cd` is unclear. Call it `cooldown`.')).toBeInTheDocument()
+    await expect(section.getByText('Two problems worth fixing.')).toBeInTheDocument()
+  },
+}
+
+/** AI review, nothing found: a plain message, nothing to add to a request. */
+export const CardAiReviewNothingFound: Story = {
+  args: {
+    path: '/projects/fighter?card=c6',
+    seed: (b) => {
+      seedDemo(b)
+      seedReview(b, 'c6', [])
+    },
+  },
+  play: async () => {
+    const { section } = await aiReview()
+    await expect(await section.findByText('Nothing found.')).toBeInTheDocument()
+    await expect(section.queryByRole('list', { name: 'Findings' })).toBeNull()
+    await expect(section.queryByRole('button', { name: 'Add to request' })).toBeNull()
+  },
+}
+
+/** AI review fails: why, in the section. Approving still works. */
+export const CardAiReviewFails: Story = {
+  args: {
+    path: '/projects/fighter?card=c6',
+    onBackend: (b) => {
+      b.reviewOutcome = 'error'
+    },
+  },
+  play: async () => {
+    const { dialog, section } = await aiReview()
+    await userEvent.click(section.getByRole('button', { name: 'Run review' }))
+    await expect(await section.findByText(/The review didn’t finish/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve & merge' }))
+    await expect(await page().findByText('FGT-6 approved and merged.')).toBeInTheDocument()
   },
 }
 
@@ -2254,6 +2363,32 @@ export const ProjectSettingsWithoutWorktrees: Story = {
     await expect(page().getByRole('button', { name: 'Save changes' })).toBeDisabled()
     await userEvent.click(page().getByRole('switch', { name: 'Use worktrees' }))
     await expect(page().getByLabelText('Concurrent agents')).toHaveValue('2')
+  },
+}
+
+/** AI review's extra checks: saved with the project, and the next review runs with them. */
+export const ProjectSettingsReviewChecks: Story = {
+  args: {
+    path: '/projects/fighter/settings',
+    onBackend: (b) => {
+      b.reviewDelay = 50
+      backend = b
+    },
+  },
+  play: async () => {
+    const checks = await page().findByLabelText('Extra checks')
+    await expect(checks).toHaveValue('')
+    await userEvent.type(checks, 'Flag any new dependency.')
+    await userEvent.click(page().getByRole('button', { name: 'Save changes' }))
+    await expect(await page().findByText('Project settings saved.')).toBeInTheDocument()
+    await waitFor(() => expect(page().getByLabelText('Extra checks')).toHaveValue('Flag any new dependency.'))
+
+    await userEvent.click(page().getByRole('link', { name: 'Board' }))
+    await userEvent.click(await page().findByText('Hello file'))
+    const { section } = await aiReview()
+    await userEvent.click(section.getByRole('button', { name: 'Run review' }))
+    await expect(await section.findByRole('list', { name: 'Findings' })).toBeInTheDocument()
+    await expect(backend!.reviewedWith).toEqual(['Flag any new dependency.'])
   },
 }
 

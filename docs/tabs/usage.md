@@ -1,6 +1,6 @@
 # Usage
 
-The Usage tab in the top bar shows what agents have cost.
+The Usage tab in the top bar shows what agents have cost, AI reviews included.
 
 ## Filters
 
