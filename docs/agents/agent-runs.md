@@ -9,7 +9,8 @@ A card starts when you press **Start now** (card editor, right click menu, or a 
 The scheduler starts a Queued card only when:
 - its checkpoint's gate is open (see [Checkpoints](../tabs/checkpoints.md)),
 - every card it depends on is Done,
-- the project is active and under its concurrent agent limit, and the app is under its own limit.
+- the project is active and under its concurrent agent limit, and the app is under its own limit,
+- for a project without worktrees, no other card holds the project folder (see below).
 
 Order is checkpoint priority first, then position in the Queued column. Start now checks the same rules and queues the card if it cannot start yet. The toast says why: it names the cards it waits on, or says the agent limit is reached. A run is refused once the project budget is used up.
 
@@ -17,12 +18,23 @@ Order is checkpoint priority first, then position in the Queued column. Start no
 
 Each card gets its own git worktree, created on first start from the project's base branch, on a branch named `factory/<code>-<suffix>`. The worktrees live in the app's data folder, so your project folder is never switched to a card's branch. A card keeps its worktree and branch while it moves between Running, Needs input and Review, so follow-up runs continue the same work.
 
+### Without worktrees
+
+With **Use worktrees** off in [Project settings](../projects/settings.md), the agent works in the project folder itself. Starting a card checks out its branch there (new from the base branch, or its existing one) and nothing is created under the data folder. Because the folder is shared:
+
+- only one agent runs in the project at a time;
+- the card stays on the folder until it is approved, moved to Done or deleted. Other cards wait in Queued; Start now on one queues it;
+- a start is refused while the folder has uncommitted changes that aren't the card's own;
+- deleting the card commits anything left on its branch, then switches the folder back to the base branch. The branch stays unless it is merged.
+
+A card keeps the place it started in, so turning the option on or off leaves started cards where they are.
+
 ## What the agent is told
 
 - Its card: prompt, details, acceptance criteria and attachments.
 - The project brief.
 - Completed work in earlier checkpoints, and the cards it depends on.
-- Working rules: stay in the worktree, do exactly what the card asks, commit on its branch, never push or switch branches, note unrelated problems as follow-ups. If the repository has a `docs/` folder, agents read the relevant pages and update them on the branch.
+- Working rules: stay in the worktree (or the project folder, without worktrees), do exactly what the card asks, commit on its branch, never push or switch branches, note unrelated problems as follow-ups. If the repository has a `docs/` folder, agents read the relevant pages and update them on the branch.
 
 It finishes with a structured report: `complete` or `needs_input`, a summary, testing notes and follow-ups.
 

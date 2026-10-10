@@ -292,6 +292,10 @@ pub fn start(app: &AppHandle, card_id: &str, profile_id: &str, rerun_setup: bool
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
         .ok_or_else(|| AppError::Invalid(format!("{} has no worktree yet. Start an agent on it first.", card.code)))?;
+    // A card that ran without a worktree: the project folder, while it's on the card's branch.
+    if worktree == repo && crate::git::current_branch(&repo) != card.branch {
+        return Err(AppError::Invalid(format!("{}'s branch isn't checked out in the project folder.", card.code)));
+    }
     let cwd = if profile.working_dir.is_empty() { worktree.clone() } else { worktree.join(&profile.working_dir) };
     if !cwd.is_dir() {
         return Err(AppError::Invalid(format!(
@@ -533,8 +537,9 @@ enum Answer {
 /// Files, setup, then the steps in order.
 fn execute<H: Host>(host: &H, plan: &Plan) -> Ending {
     let id = &plan.run_id;
-    // The main folder is where they're copied from: nothing to do there.
-    if plan.card_id.is_some() {
+    // The main folder is where they're copied from: nothing to do there (and a
+    // card that ran without a worktree runs in the main folder).
+    if plan.card_id.is_some() && plan.folder != plan.repo {
         copy_local_files(host, plan);
     }
 

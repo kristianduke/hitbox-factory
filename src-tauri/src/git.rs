@@ -1,5 +1,6 @@
-//! Git, by shelling out to the user's `git`. Worktrees and merging arrive in
-//! milestone 2; for now this only inspects a repository for the project form.
+//! Git, by shelling out to the user's `git`: inspecting repositories, card
+//! worktrees (or, for projects without them, card branches in the main
+//! folder), and merging approved work.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -184,6 +185,66 @@ pub fn ensure_worktree(repo: &Path, worktree: &Path, branch: &str, base: &str) -
         run(repo, &["worktree", "add", "-b", branch, &wt, base])?;
     }
     Ok(())
+}
+
+// ------------------------------------------- cards in the main folder
+
+/// Whether two paths are the same folder.
+pub fn same_dir(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// The branch checked out in `dir`, if it's on one.
+pub fn current_branch(dir: &Path) -> Option<String> {
+    run(dir, &["symbolic-ref", "--short", "-q", "HEAD"]).ok().filter(|s| !s.is_empty())
+}
+
+/// Put the main checkout on a card's branch, for a project that runs agents
+/// without worktrees: the card's existing branch if there is one, or a new
+/// branch from `base`. Already on it: whatever is uncommitted is the card's
+/// own work. Otherwise the folder must have no uncommitted changes at all, so
+/// the agent never starts on someone else's work.
+pub fn ensure_main_on_branch(repo: &Path, branch: &str, base: &str) -> AppResult<()> {
+    if current_branch(repo).as_deref() == Some(branch) {
+        return Ok(());
+    }
+    if run(repo, &["rev-parse", "--verify", "--quiet", base]).is_err() {
+        return Err(AppError::Invalid(format!(
+            "The base branch “{base}” has no commits yet. Make a first commit in the repository, then start the card."
+        )));
+    }
+    if !run(repo, &["status", "--porcelain"])?.is_empty() {
+        return Err(AppError::Invalid(
+            "The project folder has uncommitted changes. Commit or stash them, then start the card.".into(),
+        ));
+    }
+    let branch_exists = run(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok();
+    if branch_exists {
+        run(repo, &["checkout", "--quiet", branch])?;
+    } else {
+        run(repo, &["checkout", "--quiet", "-b", branch, base])?;
+    }
+    Ok(())
+}
+
+/// Take the main checkout off a card's branch and back to `base`, committing
+/// anything left uncommitted on the card's branch first. Nothing to do if the
+/// card's branch isn't checked out.
+pub fn leave_card_branch(repo: &Path, branch: &str, base: &str, message: &str) -> AppResult<()> {
+    if current_branch(repo).as_deref() != Some(branch) {
+        return Ok(());
+    }
+    commit_leftovers(repo, message)?;
+    run(repo, &["checkout", "--quiet", base])?;
+    Ok(())
+}
+
+/// Delete a card's branch, only if it's merged.
+pub fn delete_merged_branch(repo: &Path, branch: &str) -> AppResult<()> {
+    run(repo, &["branch", "-d", branch]).map(|_| ())
 }
 
 /// Commit anything the agent left uncommitted, so approving never loses work.

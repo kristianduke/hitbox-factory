@@ -793,6 +793,11 @@ export type Project = {
 	active: boolean,
 	/**  Push the base branch to `origin` after each approved merge. */
 	pushAfterMerge: boolean,
+	/**
+	 *  Each card gets its own worktree. Off: agents work in `repo_path`
+	 *  itself, on the card's branch, one at a time.
+	 */
+	useWorktrees: boolean,
 	createdAt: number,
 	updatedAt: number,
 };
@@ -818,6 +823,7 @@ export type ProjectPatch_Deserialize = {
 	budgetUsd?: number | null,
 	active?: boolean | null,
 	pushAfterMerge?: boolean | null,
+	useWorktrees?: boolean | null,
 };
 
 /**  A partial update: only the fields present change. */
@@ -838,6 +844,7 @@ export type ProjectPatch_Serialize = {
 	budgetUsd?: number | null,
 	active: boolean | null,
 	pushAfterMerge: boolean | null,
+	useWorktrees: boolean | null,
 };
 
 export type ProjectSummary = {

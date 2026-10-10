@@ -361,8 +361,19 @@ pub fn delete_attachment(state: State<AppState>, id: String) -> AppResult<()> {
 
 /// A deleted card's worktree goes with it. Its branch goes only if it's fully
 /// merged (`git branch -d`); unmerged work stays in the repo, never discarded.
+/// A card that ran in the project folder leaves the folder in place: anything
+/// uncommitted is committed on its branch, and the folder goes back to the
+/// base branch.
 fn remove_card_worktree(project: &Project, card: &Card) {
     if let (Some(wt), Some(branch)) = (&card.worktree_path, &card.branch) {
+        let repo = Path::new(&project.repo_path);
+        if Path::new(wt) == repo {
+            let message = format!("{}: changes left uncommitted when the card was deleted", card.code);
+            if git::leave_card_branch(repo, branch, &project.base_branch, &message).is_ok() {
+                let _ = git::delete_merged_branch(repo, branch);
+            }
+            return;
+        }
         // A run that was just stopped may still hold files open for a moment.
         for _ in 0..5 {
             if git::remove_worktree(Path::new(&project.repo_path), Path::new(wt), branch).is_ok() {
@@ -413,15 +424,19 @@ fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
 #[specta::specta]
 pub fn start_card(app: AppHandle, state: State<AppState>, card_id: String) -> AppResult<StartOutcome> {
     let _slots = crate::scheduler::start_lock();
-    let (card, has_slot, waiting_on) = {
+    let (card, has_slot, holder, waiting_on) = {
         let db = state.db()?;
         let card = store::get_card(&db, &card_id)?;
         let project = store::get_project(&db, &card.project_id)?;
         let settings = run_store::get_settings(&db)?;
         let has_slot = crate::scheduler::has_slot(settings.max_concurrent, &project, &state.runner.running_by_project());
         let cards = store::list_cards(&db, &card.project_id)?;
+        // Without worktrees, a card still holding the project folder keeps the slot.
+        let holder = (!crate::scheduler::folder_free(&project, &card, &cards))
+            .then(|| crate::scheduler::folder_holder(&project, &cards).map(|h| h.code.clone()))
+            .flatten();
         let waiting_on: Vec<String> = crate::scheduler::waiting_on(&card, &cards).iter().map(|c| c.code.clone()).collect();
-        (card, has_slot, waiting_on)
+        (card, has_slot, holder, waiting_on)
     };
     if !matches!(card.status, CardStatus::Backlog | CardStatus::Queued | CardStatus::NeedsInput) {
         return Err(AppError::Invalid("Only cards in Backlog, Queued or Needs input can be started.".into()));
@@ -431,9 +446,12 @@ pub fn start_card(app: AppHandle, state: State<AppState>, card_id: String) -> Ap
         runner::card_changed(&app, &card.project_id, &card_id);
         return Ok(StartOutcome::Queued { waiting_on });
     }
-    if !has_slot {
+    if !has_slot || holder.is_some() {
         if card.status == CardStatus::NeedsInput {
-            return Err(AppError::Invalid("Agent limit reached. Try again when an agent finishes.".into()));
+            return Err(AppError::Invalid(match holder {
+                Some(code) => format!("{code} is using the project folder. Approve it or move it to Done first."),
+                None => "Agent limit reached. Try again when an agent finishes.".into(),
+            }));
         }
         run_store::set_card_status(&*state.db()?, &card_id, CardStatus::Queued)?;
         runner::card_changed(&app, &card.project_id, &card_id);
@@ -709,7 +727,14 @@ pub fn card_diff(state: State<AppState>, card_id: String) -> AppResult<CardDiff>
     };
     let repo = Path::new(&project.repo_path);
     if let (Some(wt), Some(branch)) = (&card.worktree_path, &card.branch) {
-        if Path::new(wt).exists() {
+        // A card that ran in the project folder: only while its branch is
+        // checked out there (approving switches back to the base to merge).
+        let in_place = if Path::new(wt) == repo {
+            git::current_branch(repo).as_deref() == Some(branch.as_str())
+        } else {
+            Path::new(wt).exists()
+        };
+        if in_place {
             return crate::diff::worktree_diff(repo, Path::new(wt), &project.base_branch, branch);
         }
     }

@@ -269,3 +269,15 @@ fn push_after_merge_is_off_until_turned_on() {
     let p = update_project(&db, &p.id, ProjectPatch { name: Some("Renamed".into()), ..Default::default() }).unwrap();
     assert!(p.push_after_merge);
 }
+
+#[test]
+fn worktrees_are_on_until_turned_off() {
+    let db = open_in_memory().unwrap();
+    let p = project(&db);
+    assert!(p.use_worktrees);
+    let p = update_project(&db, &p.id, ProjectPatch { use_worktrees: Some(false), ..Default::default() }).unwrap();
+    assert!(!p.use_worktrees);
+    // Other edits leave it alone, and it reads back.
+    update_project(&db, &p.id, ProjectPatch { name: Some("Renamed".into()), ..Default::default() }).unwrap();
+    assert!(!get_project(&db, &p.id).unwrap().use_worktrees);
+}

@@ -8,6 +8,9 @@
 //!   Cards with no checkpoint come after checkpointed ones.
 //! - At most `project.max_concurrent` agents per project, `max_concurrent`
 //!   across the app. Paused projects start nothing.
+//! - A project without worktrees runs one agent at a time, in its own folder,
+//!   and the card whose branch is checked out there (`folder_holder`) keeps it
+//!   until it's Done: no other card starts before then.
 //!
 //! Start now (`commands::start_card`) checks the same limits (`has_slot`), and
 //! queues the card when there's no slot or its dependencies aren't Done. Both paths hold `start_lock` from
@@ -128,9 +131,36 @@ pub fn global_free(max_concurrent: i32, running: &HashMap<String, i32>) -> i32 {
     max_concurrent - running.values().sum::<i32>()
 }
 
+/// How many agents may run in a project at once. Without worktrees they'd
+/// share its folder, so one.
+pub fn project_limit(project: &Project) -> i32 {
+    if project.use_worktrees {
+        project.max_concurrent
+    } else {
+        1
+    }
+}
+
 /// Agent slots left in one project.
 pub fn project_free(project: &Project, running: &HashMap<String, i32>) -> i32 {
-    project.max_concurrent - running.get(&project.id).copied().unwrap_or(0)
+    project_limit(project) - running.get(&project.id).copied().unwrap_or(0)
+}
+
+/// The card whose branch is checked out in the project folder (it ran there,
+/// without a worktree) and isn't Done yet. No other card may start in the
+/// folder until it's approved, moved to Done or deleted.
+pub fn folder_holder<'a>(project: &Project, cards: &'a [Card]) -> Option<&'a Card> {
+    cards.iter().find(|c| {
+        c.project_id == project.id
+            && c.status != CardStatus::Done
+            && c.worktree_path.as_deref() == Some(project.repo_path.as_str())
+    })
+}
+
+/// Whether `card` may have the project folder: the project uses worktrees, or
+/// nobody else holds it.
+pub fn folder_free(project: &Project, card: &Card, cards: &[Card]) -> bool {
+    project.use_worktrees || folder_holder(project, cards).is_none_or(|h| h.id == card.id)
 }
 
 /// Whether one more agent may start in this project now, within both limits.
@@ -152,6 +182,7 @@ pub fn plan_starts(input: &SchedulerInput) -> Vec<String> {
         .map(|p| (p.id.as_str(), project_free(p, &input.running)))
         .collect();
 
+    let projects: HashMap<&str, &Project> = input.projects.iter().map(|p| (p.id.as_str(), p)).collect();
     let by_id: HashMap<&str, &Checkpoint> = input.checkpoints.iter().map(|c| (c.id.as_str(), c)).collect();
     let mut queued: Vec<&Card> = input
         .cards
@@ -170,7 +201,11 @@ pub fn plan_starts(input: &SchedulerInput) -> Vec<String> {
             break;
         }
         let free = project_free.get_mut(card.project_id.as_str()).expect("filtered above");
-        if *free <= 0 || !gate_open(card, &by_id, &input.cards) || !waiting_on(card, &input.cards).is_empty() {
+        if *free <= 0
+            || !folder_free(projects[card.project_id.as_str()], card, &input.cards)
+            || !gate_open(card, &by_id, &input.cards)
+            || !waiting_on(card, &input.cards).is_empty()
+        {
             continue;
         }
         *free -= 1;

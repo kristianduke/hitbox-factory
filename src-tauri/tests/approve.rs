@@ -226,3 +226,60 @@ fn closing_a_run_job_ends_what_the_run_left_running() {
     // Nothing holds the file any more.
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// ------------------------------------------------ without worktrees
+
+/// A repo, and a card that ran in it directly, on its own branch.
+fn main_folder_card() -> (Fixture, PathBuf, String) {
+    let f = Fixture::new();
+    let root = f.root.join("solo");
+    std::fs::create_dir_all(&root).unwrap();
+    sh(&root, &["init", "-b", "main"]);
+    std::fs::write(root.join("Player.cs"), "class Player {}
+").unwrap();
+    sh(&root, &["add", "-A"]);
+    sh(&root, &["commit", "-m", "init"]);
+    let branch = git::card_branch("FGT-2", "solo123");
+    (f, root, branch)
+}
+
+#[test]
+fn a_card_without_a_worktree_works_on_its_branch_in_the_folder() {
+    let (_f, repo, branch) = main_folder_card();
+    git::ensure_main_on_branch(&repo, &branch, "main").unwrap();
+    assert_eq!(git::current_branch(&repo).as_deref(), Some(branch.as_str()));
+
+    // Its own uncommitted work doesn't stop it carrying on.
+    std::fs::write(repo.join("Dash.cs"), "class Dash {}
+").unwrap();
+    git::ensure_main_on_branch(&repo, &branch, "main").unwrap();
+
+    // But someone else's does stop another card starting.
+    let other = git::card_branch("FGT-3", "other12");
+    let err = git::ensure_main_on_branch(&repo, &other, "main").err().expect("dirty folder");
+    assert!(err.to_string().contains("uncommitted changes"), "{err}");
+    assert_eq!(git::current_branch(&repo).as_deref(), Some(branch.as_str()));
+}
+
+#[test]
+fn approving_a_card_without_a_worktree_merges_and_keeps_the_folder() {
+    let (f, repo, branch) = main_folder_card();
+    git::ensure_main_on_branch(&repo, &branch, "main").unwrap();
+    std::fs::write(repo.join("Dash.cs"), "class Dash {}
+").unwrap();
+
+    // What approve does: commit what's left, back to main, merge.
+    git::leave_card_branch(&repo, &branch, "main", "FGT-2: leftovers").unwrap();
+    assert_eq!(git::current_branch(&repo).as_deref(), Some("main"));
+    assert!(!repo.join("Dash.cs").exists(), "the work is on the card's branch, not main yet");
+    let outcome = git::merge_into_base(&repo, "main", &branch, "Merge FGT-2: Dash").unwrap();
+    assert!(matches!(outcome, MergeOutcome::Merged));
+
+    let project = Project { repo_path: repo.to_string_lossy().into(), ..f.project.clone() };
+    finish_approval(&f.db, &repo, &project, &f.card.id, &branch, &repo, &outcome).unwrap();
+    assert!(repo.join("Dash.cs").exists());
+    assert!(repo.join(".git").exists(), "the folder stays");
+    assert!(sh(&repo, &["branch", "--list", &branch]).is_empty(), "the merged branch goes");
+    assert_eq!(f.card().status, CardStatus::Done);
+    assert!(!f.notes().iter().any(|n| n.contains("Couldn't delete")), "{:?}", f.notes());
+}
