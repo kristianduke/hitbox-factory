@@ -334,6 +334,22 @@ export const CardStartAtLimit: Story = {
   },
 }
 
+/** Start now in the overlay shows the starting mark on the board card until the start resolves. */
+export const CardStartShowsStarting: Story = {
+  args: {
+    path: '/projects/fighter?card=c7',
+    onBackend: (b) => {
+      b.startDelay = 800
+    },
+  },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Main menu/ })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Start now' }))
+    await waitFor(() => expect(page().getAllByText('starting').length).toBe(1))
+    await waitFor(() => expect(page().queryByText('starting')).toBeNull(), { timeout: 3000 })
+  },
+}
+
 /**
  * Depends on: the card's dependencies, removable; other cards to add, minus
  * any that already wait on it (a loop). Saved, they come back on reopening.

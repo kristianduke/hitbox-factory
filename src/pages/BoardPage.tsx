@@ -23,7 +23,7 @@ import {
 import { useParams, useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { useBatches, useCards, useCheckpoints, useDeleteCard, useMoveCard, useMoveCards, useProject } from '../api/queries'
-import { cardRunsQuery, isMainDirty, useAttentionCards, useRunActions, useRuns, useStopRun } from '../api/runs'
+import { cardRunsQuery, isMainDirty, useAttentionCards, useRunActions, useRuns, useStartingCards, useStopRun } from '../api/runs'
 import type { Card, CardStatus, Run, StartOutcome } from '../bindings'
 import { FollowUpsButton } from '../components/agent/FollowUpsButton'
 import { isAsking } from '../components/agent/waiting'
@@ -95,8 +95,8 @@ export function BoardPage() {
   const [deleting, setDeleting] = useState<Card | null>(null)
   // Done cards on their way into a batch.
   const [batching, setBatching] = useState<BatchFormFor | null>(null)
-  // Cards being started, until the backend says whether they started or queued.
-  const [starting, setStarting] = useState<Set<string>>(new Set())
+  // Cards being started (from here or the overlay), until the backend says whether they started or queued.
+  const starting = useStartingCards()
   // A card on its way to Queued or Running while cards it depends on haven't started:
   // those cards, and `go`, which does the move once the person has answered.
   const [asking, setAsking] = useState<{ card: Card; deps: Card[]; go: () => Promise<boolean> } | null>(null)
@@ -132,7 +132,6 @@ export function BoardPage() {
 
   /** Start now, from the card menu or a drop on Running: starts it, or queues it at the agent limit. Null if it failed. */
   function startCard(card: Card, quiet = false): Promise<StartOutcome | null> {
-    setStarting((s) => new Set(s).add(card.id))
     return start
       .mutateAsync(card.id)
       .then((r) => {
@@ -146,13 +145,6 @@ export function BoardPage() {
         toast.error(`Couldn’t start ${card.code}: ${errorMessage(e)}`)
         return null
       })
-      .finally(() =>
-        setStarting((s) => {
-          const next = new Set(s)
-          next.delete(card.id)
-          return next
-        }),
-      )
   }
 
   /** The cards `card` depends on, deepest first, when any of them could be started; else none. */

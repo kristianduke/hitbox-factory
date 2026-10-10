@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useState } from 'react'
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { commands, events } from '../bindings'
 import type { CardDiff, RateLimit, RunEventRecord, SettingsPatch } from '../bindings'
@@ -91,12 +91,24 @@ function refreshCard(qc: QueryClient, projectId: string, cardId: string) {
   qc.invalidateQueries({ queryKey: ['usage'] })
 }
 
+const startKey = ['runs', 'start']
+
+/** Ids of the cards being started, from anywhere, until the backend says whether they started or queued. */
+export function useStartingCards() {
+  const ids = useMutationState({
+    filters: { mutationKey: startKey, status: 'pending' },
+    select: (m) => m.state.variables as string,
+  })
+  return useMemo(() => new Set(ids), [ids])
+}
+
 /** The card actions that start, steer or settle agent work. */
 export function useRunActions(projectId: string) {
   const qc = useQueryClient()
   const after = (cardId: string) => () => refreshCard(qc, projectId, cardId)
   return {
     start: useMutation({
+      mutationKey: startKey,
       mutationFn: (cardId: string) => unwrap(commands.startCard(cardId)),
       onSettled: (_r, _e, cardId) => after(cardId)(),
     }),
