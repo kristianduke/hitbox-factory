@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use hitbox_factory_lib::ask::parse_answer;
-use hitbox_factory_lib::card_maker::{read_only_command, read_only_command_in, Session};
+use hitbox_factory_lib::card_maker::{discard_rules_file, read_only_command, read_only_command_in, Session};
 use hitbox_factory_lib::db::open_in_memory;
 use hitbox_factory_lib::models::*;
 use hitbox_factory_lib::prompt;
@@ -228,4 +228,24 @@ fn ask_knows_factory_but_not_its_source_paths() {
     assert!(!rules.contains("src-tauri/src"));
     assert!(!rules.contains("src/pages"));
     assert!(!rules.contains('—'));
+}
+
+#[test]
+fn the_rules_go_by_file_not_on_the_command_line() {
+    let project = project();
+    let rules = prompt::ask_rules(false);
+    assert!(rules.len() > 30_000, "Ask's rules should be the long case");
+    let cmd = read_only_command(Path::new("claude"), &project, None, &rules, None);
+    let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+
+    // Windows refuses a command line over 32,767 characters.
+    assert!(args.iter().all(|a| a.len() < 4_000));
+    assert!(!args.iter().any(|a| a == "--append-system-prompt"));
+    let at = args.iter().position(|a| a == "--append-system-prompt-file").unwrap();
+    let path = Path::new(&args[at + 1]);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), rules);
+
+    // Gone once the command has been used.
+    discard_rules_file(&cmd);
+    assert!(!path.exists());
 }
