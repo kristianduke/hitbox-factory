@@ -18,7 +18,9 @@
 //!
 //! The scheduler runs on its own thread. Anything that could free a slot or
 //! open a gate `kick`s it (a card queued, a run ending, settings changed);
-//! it also ticks every few seconds as a safety net.
+//! it also ticks every few seconds as a safety net. Only the copy of the app
+//! that owns the data folder (`instance::Ownership`) starts cards; a copy that
+//! started second keeps asking and takes over when the first one lets go.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
@@ -28,6 +30,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 use crate::commands::AppState;
+use crate::instance::Ownership;
 use crate::models::*;
 use crate::runner::{self, Instruction};
 use crate::{run_store, store};
@@ -36,8 +39,10 @@ static KICK: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
 static START: Mutex<()> = Mutex::new(());
 const SAFETY_TICK: Duration = Duration::from_secs(15);
 
-/// Start the scheduler thread. Call once, at setup.
-pub fn spawn(app: AppHandle) {
+/// Start the scheduler thread. Call once, at setup. It holds `ownership` for
+/// the life of the app, and starts nothing while another copy owns the data
+/// folder: it takes over once that copy lets go.
+pub fn spawn(app: AppHandle, mut ownership: Ownership) {
     let (tx, rx) = channel::<()>();
     let _ = KICK.set(Mutex::new(tx));
     std::thread::spawn(move || loop {
@@ -46,6 +51,13 @@ pub fn spawn(app: AppHandle) {
                 // Coalesce a burst of kicks into one pass.
                 std::thread::sleep(Duration::from_millis(150));
                 while rx.try_recv().is_ok() {}
+                let was_owner = ownership.is_owner();
+                if !ownership.check() {
+                    continue;
+                }
+                if !was_owner {
+                    eprintln!("[hitbox-factory] the other copy of the app let go of the data folder: starting queued cards");
+                }
                 tick(&app);
             }
             Err(RecvTimeoutError::Disconnected) => break,
