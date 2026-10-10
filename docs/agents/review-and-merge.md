@@ -54,6 +54,19 @@ A merge changes your project folder, so it must be on the base branch with no un
 
 Once the folder is clean, Approve & merge in the dialog finishes the approval.
 
+## Reverting
+
+A Done card whose merge Factory remembers offers **Revert** in the card editor and its right click menu. Cards with nothing merged do not. Factory asks to confirm, then in your project folder:
+
+1. checks the folder is on the base branch with no uncommitted changes (the same Uncommitted changes dialog as approving; once clean, Revert in the dialog finishes it),
+2. adds a commit to the base branch that undoes the card's merge, named like `Revert HF-12: Title`, as you if git knows you, else as Factory,
+3. moves the card back to Backlog, so it can be run again, and forgets its merge commit,
+4. pushes the base branch if **Push after approving** is on.
+
+History is never rewritten: the merge stays and the revert is a new commit. If the revert conflicts with later work, it is aborted, the folder is left as it was, and the error names the files. Undo those edits by hand.
+
+Leaving Done works like moving a card to Backlog by hand: cards that depend on it wait again before starting, and a checkpoint it completed is open again (unless marked complete by hand), so cards behind that gate wait too. Cards that already ran are not touched.
+
 ## Where it lives
 
-`src/pages/CardEditor.tsx`, `MainChangesDialog.tsx`, `AiReviewSection.tsx`; `src/components/agent/DiffView.tsx`; `src-tauri/src/runner.rs` (`approve`, `finish_approval`), `git.rs` (`merge_into_base`, `main_is_clean`, `stash_main`, `discard_main`), `diff.rs`, `reviewer.rs` (the AI review), `prompt.rs` (`reviewer_rules`, `reviewer_prompt`), `run_store.rs` (saved reviews).
+`src/pages/CardEditor.tsx`, `MainChangesDialog.tsx`, `RevertDialog.tsx`, `AiReviewSection.tsx`; `src/components/agent/DiffView.tsx`; `src-tauri/src/runner.rs` (`approve`, `finish_approval`, `revert`, `revert_merged`), `git.rs` (`merge_into_base`, `revert_merge`, `main_is_clean`, `stash_main`, `discard_main`), `diff.rs`, `reviewer.rs` (the AI review), `prompt.rs` (`reviewer_rules`, `reviewer_prompt`), `run_store.rs` (saved reviews).
