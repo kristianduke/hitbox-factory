@@ -272,6 +272,9 @@ pub struct Card {
     pub branch: Option<String>,
     pub worktree_path: Option<String>,
     pub session_id: Option<String>,
+    /// The merge commit on the base branch that brought its work in, once
+    /// approved: what Revert undoes.
+    pub merged_commit: Option<String>,
     pub attachments: Vec<Attachment>,
     #[specta(type = specta_typescript::Number)]
     pub created_at: f64,

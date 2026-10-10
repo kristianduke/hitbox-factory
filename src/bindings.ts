@@ -67,6 +67,11 @@ export const commands = {
 	requestChanges: (cardId: string, issues: string) => typedError<Run, ErrorPayload>(__TAURI_INVOKE("request_changes", { cardId, issues })),
 	/**  Accept a card in Review: merge its branch into the base branch, then Done. */
 	approveCard: (cardId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("approve_card", { cardId })),
+	/**
+	 *  Undo a Done card's merge on the base branch with a new commit; the card
+	 *  goes back to Backlog.
+	 */
+	revertCard: (cardId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("revert_card", { cardId })),
 	stopRun: (runId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("stop_run", { runId })),
 	sendRunMessage: (runId: string, text: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("send_run_message", { runId, text })),
 	/**  Recent runs, newest first; all projects unless one is given. */
@@ -372,6 +377,11 @@ export type Card = {
 	branch: string | null,
 	worktreePath: string | null,
 	sessionId: string | null,
+	/**
+	 *  The merge commit on the base branch that brought its work in, once
+	 *  approved: what Revert undoes.
+	 */
+	mergedCommit: string | null,
 	attachments: Attachment[],
 	createdAt: number,
 	updatedAt: number,

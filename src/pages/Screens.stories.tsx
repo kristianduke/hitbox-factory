@@ -2982,7 +2982,7 @@ export const BoardMenuAddToBatch: Story = {
   },
   play: async () => {
     const { menu, items } = await cardMenu('Walk and run')
-    await expect(items).toEqual(['Open', 'Add to batch…', 'Move to Backlog', 'Copy codeFGT-1', 'Delete'])
+    await expect(items).toEqual(['Open', 'Add to batch…', 'Revert…', 'Move to Backlog', 'Copy codeFGT-1', 'Delete'])
     await userEvent.click(within(menu).getByRole('menuitem', { name: 'Add to batch…' }))
     const form = await page().findByRole('dialog', { name: 'Add FGT-1 to a batch' })
     await expect(within(form).getByRole('combobox', { name: 'Batch' })).toHaveTextContent('Week 41')
@@ -3044,5 +3044,109 @@ export const BatchesMenuRename: Story = {
     await userEvent.click(within(form).getByRole('button', { name: 'Save' }))
     await expect(await page().findByRole('heading', { name: /^v0\.1/ })).toBeInTheDocument()
     await expect(page().queryByRole('heading', { name: /^Prototype/ })).toBeNull()
+  },
+}
+
+// ------------------------------------------------------------- reverting
+
+/** The demo, with its backend kept for checking what was asked. */
+const revertArgs = (path: string, setup?: (b: MockBackend) => void) => ({
+  path,
+  seed: (b: MockBackend) => {
+    seedDemo(b)
+    setup?.(b)
+  },
+  onBackend: (b: MockBackend) => {
+    backend = b
+  },
+})
+
+const walk = () => backend!.cards.find((c) => c.id === 'c1')!
+
+/** A merged Done card's menu offers Revert: it asks first, then the card is back in Backlog. */
+export const BoardMenuRevert: Story = {
+  args: revertArgs('/projects/fighter'),
+  play: async () => {
+    const { menu } = await cardMenu('Walk and run')
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Revert…' }))
+    const confirm = await page().findByRole('dialog', { name: 'Revert FGT-1?' })
+    await expect(within(confirm).getByText(/Adds a commit to main that undoes its changes/)).toBeInTheDocument()
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Revert' }))
+    await expect(await page().findByText('FGT-1 reverted.')).toBeInTheDocument()
+    await waitFor(() => expect(within(column('Backlog')).getByText('Walk and run')).toBeInTheDocument())
+    await expect(walk().mergedCommit).toBeNull()
+  },
+}
+
+/** A Done card with nothing merged has no Revert, in the menu or the editor. */
+export const BoardNoRevertWithoutMerge: Story = {
+  args: revertArgs('/projects/fighter', (b) => {
+    b.cards.find((c) => c.id === 'c1')!.mergedCommit = null
+  }),
+  play: async () => {
+    const { items } = await cardMenu('Walk and run')
+    await expect(items).not.toContain('Revert…')
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(await page().findByText('Walk and run'))
+    const editor = await page().findByRole('dialog', { name: /Walk and run/ })
+    await expect(within(editor).queryByRole('button', { name: 'Revert' })).toBeNull()
+  },
+}
+
+/** Revert from the card: Cancel touches nothing; confirming reverts it. */
+export const CardRevert: Story = {
+  args: revertArgs('/projects/fighter?card=c1'),
+  play: async () => {
+    const editor = await page().findByRole('dialog', { name: /Walk and run/ })
+    await userEvent.click(within(editor).getByRole('button', { name: 'Revert' }))
+    let confirm = await page().findByRole('dialog', { name: 'Revert FGT-1?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(page().queryByRole('dialog', { name: 'Revert FGT-1?' })).toBeNull())
+    await expect(walk().status).toBe('done')
+
+    await userEvent.click(within(editor).getByRole('button', { name: 'Revert' }))
+    confirm = await page().findByRole('dialog', { name: 'Revert FGT-1?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Revert' }))
+    await expect(await page().findByText('FGT-1 reverted.')).toBeInTheDocument()
+    await expect(walk().status).toBe('backlog')
+    await waitFor(() => expect(within(editor).getByText(/Reverted on/)).toBeInTheDocument())
+    // Back in Backlog: it can be run again, and there's nothing left to revert.
+    await expect(within(editor).queryByRole('button', { name: 'Revert' })).toBeNull()
+  },
+}
+
+/** Revert with a dirty folder: the resolver opens, Stash clears it, and the revert finishes. */
+export const CardRevertBlockedStash: Story = {
+  args: revertArgs('/projects/fighter?card=c1', dirtyMain),
+  play: async () => {
+    const editor = await page().findByRole('dialog', { name: /Walk and run/ })
+    await userEvent.click(within(editor).getByRole('button', { name: 'Revert' }))
+    const confirm = await page().findByRole('dialog', { name: 'Revert FGT-1?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Revert' }))
+    const dialog = await page().findByRole('dialog', { name: /Uncommitted changes/ })
+    await expect(within(dialog).getByText(/Reverting needs a clean main/)).toBeInTheDocument()
+    await expect(page().queryByText(/Couldn’t revert/)).toBeNull()
+    await expect(walk().status).toBe('done')
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Stash' }))
+    await expect(await page().findByText('FGT-1 reverted.')).toBeInTheDocument()
+    await waitFor(() => expect(page().queryByRole('dialog', { name: /Uncommitted changes/ })).toBeNull())
+    await expect(backend!.mainActions).toEqual(['stash'])
+    await expect(walk().status).toBe('backlog')
+  },
+}
+
+/** A revert that conflicts changes nothing: the error names the files and the card stays Done. */
+export const BoardRevertConflict: Story = {
+  args: revertArgs('/projects/fighter', (b) => {
+    b.revertConflicts.set('c1', ['Assets/Scripts/Player.cs'])
+  }),
+  play: async () => {
+    const { menu } = await cardMenu('Walk and run')
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Revert…' }))
+    const confirm = await page().findByRole('dialog', { name: 'Revert FGT-1?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Revert' }))
+    await expect(await page().findByText(/Couldn’t revert: Reverting conflicted in “Assets\/Scripts\/Player\.cs”/)).toBeInTheDocument()
+    await expect(walk().status).toBe('done')
+    await expect(within(column('Done')).getByText('Walk and run')).toBeInTheDocument()
   },
 }

@@ -126,10 +126,15 @@ export function useRunActions(projectId: string) {
       mutationFn: (cardId: string) => unwrap(commands.approveCard(cardId)),
       onSettled: (_r, _e, cardId) => after(cardId)(),
     }),
+    /** Undo a Done card's merge with a new commit on the base branch; back to Backlog. */
+    revert: useMutation({
+      mutationFn: (cardId: string) => unwrap(commands.revertCard(cardId)),
+      onSettled: (_r, _e, cardId) => after(cardId)(),
+    }),
   }
 }
 
-/** Approving failed because the project folder has uncommitted changes: open the resolver. */
+/** Approving or reverting failed because the project folder has uncommitted changes: open the resolver. */
 export const isMainDirty = (e: unknown) => e instanceof ApiError && e.kind === 'main_dirty'
 
 /** The project folder's uncommitted changes to tracked files: what blocks a merge. */

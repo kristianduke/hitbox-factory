@@ -341,7 +341,7 @@ pub fn reorder_checkpoints(db: &Connection, project_id: &str, ids: &[String]) ->
 
 const CARD_COLS: &str = "c.id, c.project_id, c.number, p.key, c.title, c.kind, c.prompt, c.details, c.acceptance, c.tags, \
      c.checkpoint_id, c.model, c.effort, c.budget_usd, c.status, c.position, c.branch, c.worktree_path, \
-     c.session_id, c.created_at, c.updated_at, c.priority, c.batch_id";
+     c.session_id, c.created_at, c.updated_at, c.priority, c.batch_id, c.merged_commit";
 
 fn card_row(r: &Row) -> rusqlite::Result<Card> {
     let number: i32 = r.get(2)?;
@@ -369,6 +369,7 @@ fn card_row(r: &Row) -> rusqlite::Result<Card> {
         branch: r.get(16)?,
         worktree_path: r.get(17)?,
         session_id: r.get(18)?,
+        merged_commit: r.get(23)?,
         attachments: Vec::new(),
         created_at: r.get(19)?,
         updated_at: r.get(20)?,

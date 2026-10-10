@@ -26,7 +26,7 @@ Ctrl-click selects several cards. Then Queue or Back to backlog moves them all. 
 
 ## Right click menu
 
-Open, then what the status allows: Start now (Backlog, Queued), Approve & merge (Review), Stop run (Running), Add to batch (Done). Then Move to each allowed column, Copy code and Delete.
+Open, then what the status allows: Start now (Backlog, Queued), Approve & merge (Review), Stop run (Running), Add to batch and Revert (Done; Revert only once merged, see [Review and merge](../agents/review-and-merge.md)). Then Move to each allowed column, Copy code and Delete.
 
 ## The card editor
 

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { CheckCheck, Eye, FileDiff, Play, Sparkles, Square } from 'lucide-react'
+import { CheckCheck, Eye, FileDiff, Play, Sparkles, Square, Undo2 } from 'lucide-react'
 import { errorMessage } from '../api/client'
 import { useCards, useCheckpoints, useCreateCard, useDeleteCard, useProject, useUpdateCard } from '../api/queries'
 import { useCardProfileSetups, useProfileRuns, useRunProfiles, useStartProfileRun } from '../api/profiles'
@@ -39,6 +39,7 @@ import {
 import { AiReviewSection } from './AiReviewSection'
 import { AttachmentsSection } from './AttachmentsSection'
 import { ProfileRunPanel } from './ProfileRunPanel'
+import { RevertDialog, canRevert } from './RevertDialog'
 
 /**
  * The editor's draft for a card. Empty strings mean "not set": no checkpoint,
@@ -76,6 +77,7 @@ export function CardEditor({
   onClose,
   onGenerate,
   onApproveBlocked,
+  onRevertBlocked,
 }: {
   projectId: string
   open: boolean
@@ -87,6 +89,8 @@ export function CardEditor({
   onGenerate?: (request: string) => void
   /** Approving was blocked by uncommitted changes in the project folder: open the resolver. */
   onApproveBlocked?: (card: Card) => void
+  /** Reverting was blocked the same way. */
+  onRevertBlocked?: (card: Card) => void
 }) {
   const project = useProject(projectId)
   const checkpoints = useCheckpoints(projectId)
@@ -102,6 +106,7 @@ export function CardEditor({
   const hasWork = !!card && (!!card.branch || card.status === 'done')
   const diff = useCardDiff(hasWork ? card?.id : undefined, card?.status === 'running')
   const [showDiff, setShowDiff] = useState(false)
+  const [reverting, setReverting] = useState(false)
   const profiles = useRunProfiles(projectId)
   const profileRuns = useProfileRuns(card?.id)
   const setups = useCardProfileSetups(card?.worktreePath ? card.id : undefined)
@@ -350,6 +355,12 @@ export function CardEditor({
             Approve & merge
           </Button>
         )
+      case 'done':
+        return canRevert(card) ? (
+          <Button icon={Undo2} onClick={() => setReverting(true)}>
+            Revert
+          </Button>
+        ) : null
       default:
         return null
     }
@@ -554,6 +565,12 @@ export function CardEditor({
           <DiffView diff={diff.data} className="h-[70vh]" />
         </Overlay>
       )}
+      <RevertDialog
+        projectId={projectId}
+        card={reverting ? card : null}
+        onClose={() => setReverting(false)}
+        onBlocked={onRevertBlocked}
+      />
     </>
   )
 }

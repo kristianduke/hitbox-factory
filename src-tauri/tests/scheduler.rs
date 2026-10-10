@@ -67,6 +67,7 @@ fn card(id: &str, project: &str, status: CardStatus, checkpoint: Option<&str>, p
         branch: None,
         worktree_path: None,
         session_id: None,
+        merged_commit: None,
         attachments: vec![],
         created_at: 0.0,
         updated_at: 0.0,

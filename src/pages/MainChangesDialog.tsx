@@ -23,33 +23,56 @@ import { useToast } from '../components/ui/Toast'
 
 type Action = 'commit' | 'stash' | 'discard'
 
+/** What was blocked, to finish once the folder is clean. */
+export type BlockedAction = 'approve' | 'revert'
+
 /**
  * Approving merges into the project folder, and it has uncommitted changes:
  * show them, let the user commit, stash or discard them, then finish the
  * approve that was blocked. Discarding asks first; nothing is thrown away
  * without a yes. Or hand them to an agent (Resolve with AI), which commits or
  * stashes them and says what it did; once the folder is clean, Approve &
- * merge finishes the approve.
+ * merge finishes the approve. A blocked revert goes the same way, finished
+ * by Revert.
  */
 export function MainChangesDialog({
   projectId,
   card,
+  action = 'approve',
   onClose,
 }: {
   projectId: string
-  /** The card whose approve was blocked; null: closed. */
+  /** The card whose approve (or revert) was blocked; null: closed. */
   card: Card | null
+  action?: BlockedAction
   onClose: () => void
 }) {
   if (!card) return null
-  return <Resolver projectId={projectId} card={card} onClose={onClose} />
+  return <Resolver projectId={projectId} card={card} action={action} onClose={onClose} />
 }
 
-function Resolver({ projectId, card, onClose }: { projectId: string; card: Card; onClose: () => void }) {
+const FINISH = {
+  approve: { verb: 'Merging', button: 'Approve & merge', icon: CheckCheck, done: 'approved and merged', failed: 'Couldn’t merge', ready: 'merge' },
+  revert: { verb: 'Reverting', button: 'Revert', icon: Undo2, done: 'reverted', failed: 'Couldn’t revert', ready: 'revert' },
+}
+
+function Resolver({
+  projectId,
+  card,
+  action,
+  onClose,
+}: {
+  projectId: string
+  card: Card
+  action: BlockedAction
+  onClose: () => void
+}) {
   const project = useProject(projectId)
   const changes = useMainChanges(projectId)
   const clear = useClearMain(projectId)
-  const { approve } = useRunActions(projectId)
+  const actions = useRunActions(projectId)
+  const finish = actions[action]
+  const copy = FINISH[action]
   const toast = useToast()
   const [committing, setCommitting] = useState(false)
   const [message, setMessage] = useState('')
@@ -66,7 +89,7 @@ function Resolver({ projectId, card, onClose }: { projectId: string; card: Card;
   const files = changes.data?.files ?? []
   const clean = changes.isSuccess && files.length === 0
   const busy =
-    clear.commit.isPending || clear.stash.isPending || clear.discard.isPending || approve.isPending || resolve.isPending
+    clear.commit.isPending || clear.stash.isPending || clear.discard.isPending || finish.isPending || resolve.isPending
 
   function resolveWithAi() {
     if (busy) return
@@ -87,23 +110,23 @@ function Resolver({ projectId, card, onClose }: { projectId: string; card: Card;
     onClose()
   }
 
-  /** The approve that was blocked. Still dirty: show what's left. */
+  /** The approve (or revert) that was blocked. Still dirty: show what's left. */
   function retry() {
-    approve.mutate(card.id, {
+    finish.mutate(card.id, {
       onSuccess: () => {
-        toast.success(`${card.code} approved and merged.`)
+        toast.success(`${card.code} ${copy.done}.`)
         onClose()
       },
       onError: (e) => {
         if (isMainDirty(e)) return void changes.refetch()
-        toast.error(`Couldn’t merge: ${errorMessage(e)}`)
+        toast.error(`${copy.failed}: ${errorMessage(e)}`)
         onClose()
       },
     })
   }
 
-  const after = (action: Action, done: string) => {
-    setLast(action)
+  const after = (step: Action, done: string) => {
+    setLast(step)
     return {
       onSuccess: (left: CardDiff) => {
         toast.show(done)
@@ -119,7 +142,7 @@ function Resolver({ projectId, card, onClose }: { projectId: string; card: Card;
     clear.commit.mutate(message, after('commit', 'Changes committed.'))
   }
 
-  const spinning = (action: Action) => clear[action].isPending || (approve.isPending && last === action)
+  const spinning = (step: Action) => clear[step].isPending || (finish.isPending && last === step)
 
   return (
     <>
@@ -128,12 +151,12 @@ function Resolver({ projectId, card, onClose }: { projectId: string; card: Card;
         onClose={close}
         eyebrow={card.code}
         title="Uncommitted changes"
-        description={`Merging needs a clean ${base}. Commit, stash or discard these first.`}
+        description={`${copy.verb} needs a clean ${base}. Commit, stash or discard these first.`}
         size="xl"
         footer={
           clean ? (
-            <Button variant="primary" icon={CheckCheck} loading={approve.isPending} onClick={retry}>
-              Approve & merge
+            <Button variant="primary" icon={copy.icon} loading={finish.isPending} onClick={retry}>
+              {copy.button}
             </Button>
           ) : (
             <>
@@ -183,6 +206,7 @@ function Resolver({ projectId, card, onClose }: { projectId: string; card: Card;
             result={resolve.data}
             error={resolve.error}
             left={changes.isSuccess ? files.length : null}
+            ready={copy.ready}
           />
         )}
         {changes.isError ? (
@@ -257,12 +281,15 @@ function AiResolution({
   result,
   error,
   left,
+  ready,
 }: {
   state: 'running' | 'done' | 'cancelled' | 'error'
   steps: string[]
   result: MainResolution | undefined
   error: unknown
   left: number | null
+  /** What a clean folder is ready to do: merge, revert. */
+  ready: string
 }) {
   return (
     <section aria-label="AI resolution" className="flex flex-col gap-2 border border-line bg-raised/40 px-3 py-2.5">
@@ -303,7 +330,7 @@ function AiResolution({
       {state === 'error' && <p className="text-sm text-danger">{errorMessage(error)}</p>}
       {state !== 'running' && left !== null && (
         <p className={left === 0 ? 'text-xs text-accent' : 'text-xs text-warn'}>
-          {left === 0 ? 'Clean. Ready to merge.' : `Still uncommitted: ${left} file${left === 1 ? '' : 's'}.`}
+          {left === 0 ? `Clean. Ready to ${ready}.` : `Still uncommitted: ${left} file${left === 1 ? '' : 's'}.`}
         </p>
       )}
     </section>
