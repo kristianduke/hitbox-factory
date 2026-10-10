@@ -232,6 +232,37 @@ export function useMoveCard(projectId: string) {
   })
 }
 
+/**
+ * Several cards dropped together: into `status`, side by side in the order
+ * given, right after the card `after` (or at the top, with null). One
+ * `move_card` each, every one placed after the last, so it works whether
+ * they come from another column or are reordered within their own.
+ */
+export function useMoveCardsTo(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ ids, status, after }: { ids: string[]; status: CardStatus; after: string | null; optimistic: Card[] }) => {
+      let list = await unwrap(commands.listCards(projectId))
+      let anchor = after
+      for (const id of ids) {
+        const column = list.filter((c) => c.status === status && c.id !== id).sort((a, b) => a.position - b.position)
+        const index = anchor ? column.findIndex((c) => c.id === anchor) + 1 : 0
+        list = await unwrap(commands.moveCard(id, status, index))
+        anchor = id
+      }
+      return list
+    },
+    onMutate: async ({ optimistic }) => {
+      await qc.cancelQueries({ queryKey: keys.cards(projectId) })
+      qc.setQueryData(keys.cards(projectId), optimistic)
+    },
+    onSuccess: (list) => qc.setQueryData(keys.cards(projectId), list),
+    // Some may have moved before one failed: show what's there now.
+    onError: () => qc.invalidateQueries({ queryKey: keys.cards(projectId) }),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.summaries }),
+  })
+}
+
 export function useDeleteCard(projectId: string) {
   const qc = useQueryClient()
   return useMutation({
