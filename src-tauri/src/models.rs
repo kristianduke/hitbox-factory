@@ -880,6 +880,9 @@ pub enum ProfileStep {
     /// chosen Continue or Cancel. They may edit the previous step's result
     /// first.
     Approve { name: String },
+    /// Pause until a person has picked one of `options` (plain text, at
+    /// least two, no repeats). Its result is the picked option.
+    Choice { name: String, options: Vec<String> },
     /// Headless Claude Code in the run's folder, answering `prompt`. Its
     /// result is the answer. Reads only, unless `allow_edits`.
     Claude {
@@ -897,7 +900,10 @@ pub enum ProfileStep {
 impl ProfileStep {
     pub fn name(&self) -> &str {
         match self {
-            ProfileStep::Command { name, .. } | ProfileStep::Approve { name } | ProfileStep::Claude { name, .. } => name,
+            ProfileStep::Command { name, .. }
+            | ProfileStep::Approve { name }
+            | ProfileStep::Choice { name, .. }
+            | ProfileStep::Claude { name, .. } => name,
         }
     }
 
@@ -958,13 +964,14 @@ pub enum ProfileRunStatus {
     /// Running the setup command first.
     SettingUp,
     Running,
-    /// Paused at an approve step, for Continue or Cancel.
+    /// Paused at an approve step, for Continue or Cancel, or a choice step,
+    /// for an option or Cancel.
     AwaitingApproval,
     /// Ended on its own.
     Exited,
     /// Stopped by a person, or the app closing.
     Stopped,
-    /// Cancelled at an approve step.
+    /// Cancelled at an approve or choice step.
     Cancelled,
     /// Couldn't start, or its setup or a step before the last failed.
     Failed,
@@ -976,9 +983,10 @@ pub enum StepStatus {
     /// Not reached yet.
     Waiting,
     Running,
-    /// An approve step, waiting for Continue or Cancel.
+    /// An approve step, waiting for Continue or Cancel; or a choice step,
+    /// waiting for an option or Cancel.
     AwaitingApproval,
-    /// Exited 0, or approved.
+    /// Exited 0, approved, or picked.
     Done,
     /// Exited non-zero, or couldn't start.
     Failed,
@@ -986,7 +994,7 @@ pub enum StepStatus {
     Skipped,
     /// Under way when the run was stopped.
     Stopped,
-    /// An approve step someone cancelled.
+    /// An approve or choice step someone cancelled.
     Cancelled,
 }
 
@@ -998,7 +1006,7 @@ pub struct StepRun {
     pub status: StepStatus,
     /// A command step's, once it has exited.
     pub exit_code: Option<i32>,
-    /// Once it has finished: what a command printed, or Claude's answer; as
+    /// Once it has finished: what a command printed, Claude's answer, or the option picked; as
     /// edited at an approve step after it.
     pub result: Option<String>,
     /// A Claude step's, when known.

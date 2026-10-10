@@ -167,6 +167,35 @@ fn claude_and_approve_steps_are_read() {
 }
 
 #[test]
+fn choice_steps_are_read() {
+    let p = parse_profile(&json!({
+        "name": "Release",
+        "steps": [
+            { "kind": "choice", "name": "bump", "options": [" patch", "minor", "", "patch", "major"] },
+            { "kind": "choice", "name": "lonely", "options": ["only"] },
+            { "kind": "command", "name": "release", "command": "npm version {{bump}}" }
+        ]
+    }))
+    .unwrap();
+    assert_eq!(
+        p.steps,
+        vec![
+            ProfileStep::Choice { name: "bump".into(), options: vec!["patch".into(), "minor".into(), "major".into()] },
+            ProfileStep::Command { name: "release".into(), command: "npm version {{bump}}".into() },
+        ]
+    );
+
+    // Only a choice: nothing to run.
+    let only = json!({ "name": "Pick", "steps": [{ "kind": "choice", "name": "c", "options": ["a", "b"] }] });
+    assert!(parse_profile(&only).is_none());
+
+    let rules = prompt::profile_maker_rules();
+    assert!(rules.contains("`choice`"), "missing choice in:
+{rules}");
+    assert!(prompt::PROFILE_SCHEMA.contains("\"choice\""));
+}
+
+#[test]
 fn the_hint_comes_with_the_project_around_it() {
     let db = open_in_memory().unwrap();
     let mut project = create_project(

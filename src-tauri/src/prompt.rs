@@ -327,12 +327,13 @@ pub const PROFILE_SCHEMA: &str = r#"{
       "items": {
         "type": "object",
         "properties": {
-          "kind": { "type": "string", "enum": ["command", "approve", "claude"], "description": "command runs a command line; approve pauses for the person to check (and maybe edit) the step before; claude asks Claude Code a prompt, and its answer is the step's result." },
+          "kind": { "type": "string", "enum": ["command", "approve", "choice", "claude"], "description": "command runs a command line; approve pauses for the person to check (and maybe edit) the step before; choice pauses for the person to pick one of options, and the pick is the step's result; claude asks Claude Code a prompt, and its answer is the step's result." },
           "name": { "type": "string", "description": "Short and lowercase: letters, digits and dashes, like \"build\" or \"dev\". Later steps refer to it." },
           "command": { "type": "string", "description": "For a command step: the command line, from the working folder. $PORT wherever it takes a port. Empty otherwise." },
-          "prompt": { "type": "string", "description": "For a claude step: what to ask. Empty otherwise." }
+          "prompt": { "type": "string", "description": "For a claude step: what to ask. Empty otherwise." },
+          "options": { "type": "array", "items": { "type": "string" }, "description": "For a choice step: what the person picks from, at least two, like [\"patch\", \"minor\", \"major\"]. Empty otherwise." }
         },
-        "required": ["kind", "name", "command", "prompt"]
+        "required": ["kind", "name", "command", "prompt", "options"]
       }
     },
     "workingDir": { "type": "string", "description": "The folder to run it in, relative to the repository root, with forward slashes. Empty for the root." },
@@ -373,13 +374,14 @@ the run uses, say). Step kinds:
   - `claude`: Claude Code answers `prompt`, reading the repository (and git history) without changing anything. Its \
 result is the answer.
   - `approve`: pauses for the person to check the step before, and maybe edit its result, before carrying on.
+  - `choice`: pauses for the person to pick one of `options` (plain text, at least two). Its result is the pick.
 - A later step uses an earlier step's result by name: `{{{{name}}}}` is the text, `{{{{name.file}}}}` the path of a \
 file holding it. In a command, prefer `{{{{name.file}}}}`: the text may run to many lines.
-- Only reach for claude and approve steps when asked for something like them. For example, a \"Release\" profile: \
+- Only reach for claude, approve and choice steps when asked for something like them. For example, a \"Release\" profile: \
 command `check` runs `npm run check`; claude `notes` asks \"Write release notes from git log since the last commit \
 titled Release. One short line per user-facing change, no em dashes, skip internal changes.\"; approve `edit-notes` \
 lets the person edit the notes; command `release` runs `npm run release -- --bump patch --notes-file \
-{{{{notes.file}}}}`.
+{{{{notes.file}}}}`. To ask which bump instead: choice `bump` with options patch, minor and major, then `--bump {{{{bump}}}}`.
 - Each run gets a free port. `$PORT` in the command, the environment variables and the URL is replaced with it, and \
 PORT is set in the environment. Two cards can run the same profile at once, so anything that listens must listen on \
 $PORT, passed the way the tool takes it (`npm run dev -- --port $PORT`, `--port=$PORT`, or a variable the app reads), \
@@ -418,7 +420,7 @@ pub fn profile_prompt(project: &Project, profiles: &[RunProfile], hint: &str) ->
                 .iter()
                 .filter_map(|s| match s {
                     ProfileStep::Command { command, .. } => Some(format!("`{command}`")),
-                    ProfileStep::Approve { .. } | ProfileStep::Claude { .. } => None,
+                    ProfileStep::Approve { .. } | ProfileStep::Choice { .. } | ProfileStep::Claude { .. } => None,
                 })
                 .collect();
             p.push_str(&format!("- {}: {}\n", r.name, commands.join(", then ")));

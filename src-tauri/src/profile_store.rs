@@ -209,7 +209,7 @@ fn clean(input: RunProfileInput) -> AppResult<Clean> {
 pub const CLAUDE_MODELS: [&str; 2] = ["sonnet", "opus"];
 
 /// Steps as stored: at least one, names trimmed and unique, commands and
-/// prompts not empty.
+/// prompts not empty, a choice's options trimmed, two or more and unique.
 fn clean_steps(steps: Vec<ProfileStep>) -> AppResult<Vec<ProfileStep>> {
     if steps.is_empty() {
         return Err(AppError::Invalid("A profile needs at least one step.".into()));
@@ -225,6 +225,16 @@ fn clean_steps(steps: Vec<ProfileStep>) -> AppResult<Vec<ProfileStep>> {
                 ProfileStep::Command { name: name.trim().to_string(), command }
             }
             ProfileStep::Approve { name } => ProfileStep::Approve { name: name.trim().to_string() },
+            ProfileStep::Choice { name, options } => {
+                let options: Vec<String> = options.iter().map(|o| o.trim().to_string()).filter(|o| !o.is_empty()).collect();
+                if options.len() < 2 {
+                    return Err(AppError::Invalid(format!("Step {} needs at least two options.", i + 1)));
+                }
+                if let Some(o) = options.iter().enumerate().find_map(|(j, o)| options[..j].contains(o).then_some(o)) {
+                    return Err(AppError::Invalid(format!("Step {} has “{o}” twice.", i + 1)));
+                }
+                ProfileStep::Choice { name: name.trim().to_string(), options }
+            }
             ProfileStep::Claude { name, prompt, model, budget_usd, allow_edits } => {
                 let prompt = prompt.trim().to_string();
                 if prompt.is_empty() {

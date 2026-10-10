@@ -242,6 +242,55 @@ export const AwaitingApproval: StoryObj<{ onAnswer: (proceed: boolean) => void; 
   },
 }
 
+/** Paused at a choice step: a button per option, and Cancel. */
+export const AwaitingChoice: StoryObj<{ onAnswer: (proceed: boolean) => void; onChoose: (option: string) => void }> = {
+  args: { onAnswer: fn(), onChoose: fn() },
+  render: (args) => (
+    <RunOutput
+      className="w-[40rem]"
+      run={run({
+        profileName: 'Bump version',
+        url: null,
+        ready: false,
+        status: 'awaiting_approval',
+        steps: [
+          step('check', 'done', 'npm run check', 0),
+          {
+            step: { kind: 'choice', name: 'bump', options: ['patch', 'minor', 'major'] },
+            status: 'awaiting_approval',
+            exitCode: null,
+            result: null,
+            costUsd: null,
+          },
+          step('version', 'waiting', 'npm version {{bump}}'),
+        ],
+      })}
+      lines={out([
+        [0, 'system', 'check: npm run check  (port 5174)'],
+        [0, 'stdout', 'All good.'],
+        [1, 'system', 'bump: waiting for patch, minor, major or Cancel.'],
+      ])}
+      onAnswer={args.onAnswer}
+      onChoose={args.onChoose}
+      onStop={fn()}
+    />
+  ),
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Waiting for a choice')).toBeInTheDocument()
+    await expect(c.getByRole('tab', { name: /bump, Waiting/ })).toHaveAttribute('aria-selected', 'true')
+    await expect(c.getByRole('log')).toHaveTextContent('bump: waiting for patch, minor, major or Cancel.')
+    await expect(c.queryByRole('group', { name: 'Approval' })).toBeNull()
+
+    const choice = c.getByRole('group', { name: 'Choice' })
+    await expect(within(choice).getAllByRole('button').map((b) => b.textContent)).toEqual(['Cancel', 'patch', 'minor', 'major'])
+    await userEvent.click(within(choice).getByRole('button', { name: 'minor' }))
+    await expect(args.onChoose).toHaveBeenCalledWith('minor')
+    await userEvent.click(within(choice).getByRole('button', { name: 'Cancel' }))
+    await expect(args.onAnswer).toHaveBeenLastCalledWith(false)
+  },
+}
+
 /** Cancelled at the approve step: ended, not failed; the rest skipped. */
 export const Cancelled: Story = {
   render: () => (

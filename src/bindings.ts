@@ -163,6 +163,11 @@ export const commands = {
 	 *  (the run ends cancelled).
 	 */
 	answerProfileStep: (runId: string, proceed: boolean, edited: string | null) => typedError<null, ErrorPayload>(__TAURI_INVOKE("answer_profile_step", { runId, proceed, edited })),
+	/**
+	 *  Answer a profile run waiting at a choice step with one of its options,
+	 *  which becomes the step's result. Cancel is `answer_profile_step`.
+	 */
+	chooseProfileStep: (runId: string, option: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("choose_profile_step", { runId, option })),
 	/**  This session's profile runs, newest first: one card's, or all of them. */
 	listProfileRuns: (cardId: string | null) => typedError<ProfileRun[], ErrorPayload>(__TAURI_INVOKE("list_profile_runs", { cardId })),
 	/**  This session's profile runs in the project's own folder, newest first. */
@@ -719,13 +724,16 @@ export type ProfileRunChanged = ProfileRun;
 export type ProfileRunStatus = 
 /**  Running the setup command first. */
 "setting_up" | "running" | 
-/**  Paused at an approve step, for Continue or Cancel. */
+/**
+ *  Paused at an approve step, for Continue or Cancel, or a choice step,
+ *  for an option or Cancel.
+ */
 "awaiting_approval" | 
 /**  Ended on its own. */
 "exited" | 
 /**  Stopped by a person, or the app closing. */
 "stopped" | 
-/**  Cancelled at an approve step. */
+/**  Cancelled at an approve or choice step. */
 "cancelled" | 
 /**  Couldn't start, or its setup or a step before the last failed. */
 "failed";
@@ -750,6 +758,11 @@ export type ProfileStep =
  *  first.
  */
 { kind: "approve"; name: string } | 
+/**
+ *  Pause until a person has picked one of `options` (plain text, at
+ *  least two, no repeats). Its result is the picked option.
+ */
+{ kind: "choice"; name: string; options: string[] } | 
 /**
  *  Headless Claude Code in the run's folder, answering `prompt`. Its
  *  result is the answer. Reads only, unless `allow_edits`.
@@ -1011,7 +1024,7 @@ export type StepRun = {
 	/**  A command step's, once it has exited. */
 	exitCode: number | null,
 	/**
-	 *  Once it has finished: what a command printed, or Claude's answer; as
+	 *  Once it has finished: what a command printed, Claude's answer, or the option picked; as
 	 *  edited at an approve step after it.
 	 */
 	result: string | null,
@@ -1022,9 +1035,12 @@ export type StepRun = {
 export type StepStatus = 
 /**  Not reached yet. */
 "waiting" | "running" | 
-/**  An approve step, waiting for Continue or Cancel. */
+/**
+ *  An approve step, waiting for Continue or Cancel; or a choice step,
+ *  waiting for an option or Cancel.
+ */
 "awaiting_approval" | 
-/**  Exited 0, or approved. */
+/**  Exited 0, approved, or picked. */
 "done" | 
 /**  Exited non-zero, or couldn't start. */
 "failed" | 
@@ -1032,7 +1048,7 @@ export type StepStatus =
 "skipped" | 
 /**  Under way when the run was stopped. */
 "stopped" | 
-/**  An approve step someone cancelled. */
+/**  An approve or choice step someone cancelled. */
 "cancelled";
 
 export type Tag = {

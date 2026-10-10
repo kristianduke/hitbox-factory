@@ -77,13 +77,16 @@ struct RawStep {
     command: String,
     #[serde(default)]
     prompt: String,
+    #[serde(default)]
+    options: Vec<String>,
 }
 
 /// The agent's answer, tidied into something the editor (and then the
 /// store's rules) will take: no name or command is no draft; a path outside
 /// the repository, a PORT variable, or a duplicate is dropped rather than
 /// failing the whole draft, and so is a step with nothing to run. Step names
-/// are made valid and unique. A Claude step reads only, on Sonnet, with no
+/// are made valid and unique. A choice step keeps its distinct options, and
+/// is dropped with fewer than two. A Claude step reads only, on Sonnet, with no
 /// budget of its own. An answer with one `command` instead of `steps` is one
 /// command step.
 pub fn parse_profile(v: &Value) -> Option<RunProfileInput> {
@@ -92,12 +95,26 @@ pub fn parse_profile(v: &Value) -> Option<RunProfileInput> {
     let mut steps: Vec<ProfileStep> = Vec::new();
     let mut raw_steps = raw.steps;
     if raw_steps.is_empty() {
-        raw_steps.push(RawStep { kind: "command".into(), name: "run".into(), command: raw.command, prompt: String::new() });
+        raw_steps.push(RawStep {
+            kind: "command".into(),
+            name: "run".into(),
+            command: raw.command,
+            prompt: String::new(),
+            options: Vec::new(),
+        });
     }
     for step in raw_steps {
         let (command, prompt) = (step.command.trim().to_string(), step.prompt.trim().to_string());
+        let mut options: Vec<String> = Vec::new();
+        for o in &step.options {
+            let o = o.trim().to_string();
+            if !o.is_empty() && !options.contains(&o) {
+                options.push(o);
+            }
+        }
         let kind = match step.kind.trim() {
             "approve" => "approve",
+            "choice" if options.len() >= 2 => "choice",
             "claude" if !prompt.is_empty() => "claude",
             _ if !command.is_empty() => "command",
             _ => continue,
@@ -105,12 +122,13 @@ pub fn parse_profile(v: &Value) -> Option<RunProfileInput> {
         let name = step_name(&step.name, &steps);
         steps.push(match kind {
             "approve" => ProfileStep::Approve { name },
+            "choice" => ProfileStep::Choice { name, options },
             "claude" => ProfileStep::Claude { name, prompt, model: "sonnet".into(), budget_usd: None, allow_edits: false },
             _ => ProfileStep::Command { name, command },
         });
     }
     // Something to run, not just pauses.
-    if name.is_empty() || steps.iter().all(|s| matches!(s, ProfileStep::Approve { .. })) {
+    if name.is_empty() || steps.iter().all(|s| matches!(s, ProfileStep::Approve { .. } | ProfileStep::Choice { .. })) {
         return None;
     }
 

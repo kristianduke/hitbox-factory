@@ -442,15 +442,39 @@ pub fn stop<H: Host>(host: &H, run_id: &str) -> AppResult<()> {
 
 /// Answer a run waiting at an approve step: `proceed` carries on with the
 /// next step, with `edited` (when given) as the previous step's result from
-/// then on; otherwise the run ends cancelled.
+/// then on; otherwise the run ends cancelled. At a choice step, only Cancel.
 pub fn answer<H: Host>(host: &H, run_id: &str, proceed: bool, edited: Option<String>) -> AppResult<()> {
     let approval = {
         let mut runs = host.runner().runs.lock().map_err(poisoned)?;
         let live = runs.get_mut(run_id).ok_or_else(|| AppError::NotFound("That run is gone.".into()))?;
+        let waiting = live.run.steps.iter().find(|s| s.status == StepStatus::AwaitingApproval);
+        if proceed && waiting.is_some_and(|s| matches!(s.step, ProfileStep::Choice { .. })) {
+            return Err(AppError::Invalid("Pick one of the options.".into()));
+        }
         live.approval.take().ok_or_else(|| AppError::Invalid("That run isn't waiting for approval.".into()))?
     };
     let answer = if proceed { Answer::Continue(edited) } else { Answer::Cancel };
     approval.send(answer).map_err(|_| AppError::Invalid("That run isn't waiting for approval.".into()))
+}
+
+/// Answer a run waiting at a choice step with one of its options, which
+/// becomes the step's result. Cancel is `answer` with `proceed` false.
+pub fn choose<H: Host>(host: &H, run_id: &str, option: &str) -> AppResult<()> {
+    let approval = {
+        let mut runs = host.runner().runs.lock().map_err(poisoned)?;
+        let live = runs.get_mut(run_id).ok_or_else(|| AppError::NotFound("That run is gone.".into()))?;
+        let waiting = live.run.steps.iter().find(|s| s.status == StepStatus::AwaitingApproval).map(|s| &s.step);
+        let Some(ProfileStep::Choice { options, .. }) = waiting else {
+            return Err(AppError::Invalid("That run isn't waiting for a choice.".into()));
+        };
+        if !options.iter().any(|o| o == option) {
+            return Err(AppError::Invalid(format!("“{option}” isn't one of the options.")));
+        }
+        live.approval.take().ok_or_else(|| AppError::Invalid("That run isn't waiting for a choice.".into()))?
+    };
+    approval
+        .send(Answer::Pick(option.to_string()))
+        .map_err(|_| AppError::Invalid("That run isn't waiting for a choice.".into()))
 }
 
 /// Stop every run on a card (before its worktree goes).
@@ -497,10 +521,12 @@ enum Ending {
     Failed(String),
 }
 
-/// What a person answered at an approve step.
+/// What a person answered at an approve or choice step.
 enum Answer {
     /// Carry on, with the previous step's result edited (or not).
     Continue(Option<String>),
+    /// Carry on with this option as the choice step's result.
+    Pick(String),
     Cancel,
 }
 
@@ -588,7 +614,7 @@ fn execute<H: Host>(host: &H, plan: &Plan) -> Ending {
                     });
                 }
             }
-            ProfileStep::Approve { name } => match wait_for_approval(host, id, i, name) {
+            ProfileStep::Approve { name } => match wait_for_approval(host, id, i, name, "Continue or Cancel") {
                 Some(Answer::Continue(edited)) => {
                     if let (Some(text), Some(before)) = (edited, i.checked_sub(1)) {
                         if result(host, id, before).is_some() {
@@ -598,7 +624,23 @@ fn execute<H: Host>(host: &H, plan: &Plan) -> Ending {
                     }
                     step_moved(host, id, i, StepStatus::Done, None);
                 }
-                Some(Answer::Cancel) => {
+                // `choose` picks only at a choice step.
+                Some(Answer::Cancel) | Some(Answer::Pick(_)) => {
+                    step_moved(host, id, i, StepStatus::Cancelled, None);
+                    return Ending::Cancelled;
+                }
+                None => {
+                    step_moved(host, id, i, StepStatus::Stopped, None);
+                    return Ending::Stopped;
+                }
+            },
+            ProfileStep::Choice { name, options } => match wait_for_approval(host, id, i, name, &format!("{} or Cancel", options.join(", "))) {
+                Some(Answer::Pick(option)) => {
+                    set_result(host, id, i, option, None);
+                    step_moved(host, id, i, StepStatus::Done, None);
+                }
+                // Only `choose` picks, and only at a choice step.
+                Some(Answer::Continue(_)) | Some(Answer::Cancel) => {
                     step_moved(host, id, i, StepStatus::Cancelled, None);
                     return Ending::Cancelled;
                 }
@@ -835,9 +877,9 @@ fn step_moved<H: Host>(host: &H, run_id: &str, i: usize, status: StepStatus, exi
     });
 }
 
-/// Pause at an approve step until someone answers; None when the run is
-/// stopped instead.
-fn wait_for_approval<H: Host>(host: &H, run_id: &str, i: usize, name: &str) -> Option<Answer> {
+/// Pause at an approve or choice step until someone answers (`waiting_for`
+/// says with what); None when the run is stopped instead.
+fn wait_for_approval<H: Host>(host: &H, run_id: &str, i: usize, name: &str, waiting_for: &str) -> Option<Answer> {
     let (tx, rx) = mpsc::channel();
     {
         let mut runs = host.runner().runs.lock().ok()?;
@@ -848,10 +890,11 @@ fn wait_for_approval<H: Host>(host: &H, run_id: &str, i: usize, name: &str) -> O
         live.approval = Some(tx);
     }
     step_moved(host, run_id, i, StepStatus::AwaitingApproval, None);
-    system(host, run_id, format!("{name}: waiting for Continue or Cancel."));
+    system(host, run_id, format!("{name}: waiting for {waiting_for}."));
     let answer = rx.recv().ok();
-    match answer {
+    match &answer {
         Some(Answer::Continue(_)) => system(host, run_id, "Continued.".into()),
+        Some(Answer::Pick(option)) => system(host, run_id, format!("{name}: picked {option}.")),
         Some(Answer::Cancel) => system(host, run_id, "Cancelled.".into()),
         None => {}
     }

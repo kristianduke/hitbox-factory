@@ -613,6 +613,14 @@ pub fn answer_profile_step(app: AppHandle, run_id: String, proceed: bool, edited
     profile_runner::answer(&app, &run_id, proceed, edited)
 }
 
+/// Answer a profile run waiting at a choice step with one of its options,
+/// which becomes the step's result. Cancel is `answer_profile_step`.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn choose_profile_step(app: AppHandle, run_id: String, option: String) -> AppResult<()> {
+    profile_runner::choose(&app, &run_id, &option)
+}
+
 /// This session's profile runs, newest first: one card's, or all of them.
 #[tauri::command(async)]
 #[specta::specta]
