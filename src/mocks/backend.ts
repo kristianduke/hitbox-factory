@@ -52,7 +52,7 @@ import completeJson from '../fixtures/transcripts/complete.json'
 import needsInputJson from '../fixtures/transcripts/needs_input.json'
 import cardDiffJson from '../fixtures/diffs/card.json'
 import { whyWaiting } from '../components/agent/waiting'
-import { waitingOn, waitingOnCard } from '../domain'
+import { folderHolder, waitingOn, waitingOnCard } from '../domain'
 
 type Args = Record<string, unknown>
 
@@ -493,16 +493,24 @@ export class MockBackend {
       const waits = waitingOn(c, this.cards).map((d) => d.code)
       if (waits.length && c.status !== 'needs_input') {
         this.setStatus(c, 'queued')
-        return { kind: 'queued', waitingOn: waits }
+        return { kind: 'queued', waitingOn: waits, holder: null }
       }
+      // Without worktrees, a card still holding the project folder keeps it.
+      const project = this.projects.find((p) => p.id === c.projectId)!
+      const held = project.useWorktrees ? undefined : folderHolder(project, this.cards.filter((x) => x.projectId === c.projectId))
+      const holder = held && held.id !== c.id ? held.code : null
       // The same agent limits as the scheduler: no slot queues the card instead.
-      if (!this.hasSlot(c.projectId)) {
-        if (c.status === 'needs_input') this.fail('Agent limit reached. Try again when an agent finishes.')
+      if (!this.hasSlot(c.projectId) || holder) {
+        if (c.status === 'needs_input')
+          this.fail(
+            holder
+              ? `${holder} is using the project folder. Approve it, move it to Done or discard its changes first.`
+              : 'Agent limit reached. Try again when an agent finishes.',
+          )
         this.setStatus(c, 'queued')
-        return { kind: 'queued', waitingOn: [] }
+        return { kind: 'queued', waitingOn: [], holder }
       }
       // Without worktrees the agent works in the folder itself: it must be clean.
-      const project = this.projects.find((p) => p.id === c.projectId)!
       if (!project.useWorktrees && this.mainChanges.get(c.projectId)?.files.length)
         this.fail('The project folder has uncommitted changes. Commit or stash them, then start the card.', 'main_dirty')
       return { kind: 'started', run: this.startRun(c, c.sessionId ? 'answer' : 'initial') }
@@ -539,6 +547,18 @@ export class MockBackend {
       this.setStatus(c, 'backlog')
       c.mergedCommit = null
       this.addThread(c.id, 'system', 'Reverted on `main` in 7d1e0b4. Back to Backlog.')
+      return null
+    },
+    discard_card: ({ cardId }: Args) => {
+      const c = this.card(cardId)
+      const started = !!(c.branch || c.worktreePath)
+      if (c.status === 'done') this.fail("Done cards can't be discarded. Use Revert instead.")
+      if (!['needs_input', 'review'].includes(c.status) && !(started && ['backlog', 'queued'].includes(c.status)))
+        this.fail(`${c.code} hasn't started, so there's nothing to discard.`)
+      const branch = c.branch ?? `factory/${c.code.toLowerCase()}`
+      Object.assign(c, { branch: null, worktreePath: null, sessionId: null })
+      this.setStatus(c, 'backlog')
+      this.addThread(c.id, 'system', `Discarded its changes and deleted \`${branch}\`. Back to Backlog.`)
       return null
     },
     stop_run: ({ runId }: Args) => {
@@ -1107,6 +1127,12 @@ export class MockBackend {
     this.runs.push(run)
     this.setStatus(card, 'running')
     card.sessionId ??= this.id('session')
+    // Without worktrees, the card takes the project folder until it lets go.
+    const project = this.projects.find((p) => p.id === card.projectId)
+    if (project && !project.useWorktrees && !card.worktreePath) {
+      card.branch ??= `factory/${card.code.toLowerCase()}-${card.id}`
+      card.worktreePath = project.repoPath
+    }
     this.appendEvent(run.id, { type: 'user_message', text: `# Card ${card.code}: ${card.title}\n\n${card.prompt}` })
     return run
   }

@@ -72,6 +72,11 @@ export const commands = {
 	 *  goes back to Backlog.
 	 */
 	revertCard: (cardId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("revert_card", { cardId })),
+	/**
+	 *  Throw away a started card's work (its changes and branch) and send it
+	 *  back to Backlog, to start fresh from its prompt.
+	 */
+	discardCard: (cardId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("discard_card", { cardId })),
 	stopRun: (runId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("stop_run", { runId })),
 	sendRunMessage: (runId: string, text: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("send_run_message", { runId, text })),
 	/**  Recent runs, newest first; all projects unless one is given. */
@@ -1100,12 +1105,14 @@ export type SoundKind = "review" | "input";
 
 /**
  *  What Start now did: started an agent, or queued the card because the
- *  project or the app was at its agent limit, or because cards it depends on
- *  aren't Done yet.
+ *  project or the app was at its agent limit, another card holds the project
+ *  folder, or cards it depends on aren't Done yet.
  */
 export type StartOutcome = { kind: "started"; run: Run } | { kind: "queued"; 
 /**  Codes of the unfinished cards it waits on; empty when it's the agent limit. */
-waitingOn: string[] };
+waitingOn: string[]; 
+/**  Code of the card holding the project folder (no worktrees), when that's why. */
+holder: string | null };
 
 /**  Card counts per status, for a project's tile. */
 export type StatusCounts = {

@@ -32,7 +32,13 @@ The board header also has a checkpoint filter and a Compact or Detailed card siz
 
 ## Right click menu
 
-Open, then what the status allows: Start now (Backlog, Queued), Approve & merge (Review), Stop run (Running), Add to batch and Revert (Done; Revert only once merged, see [Review and merge](../agents/review-and-merge.md)). Then Move to each allowed column, Copy code and Delete.
+Open, then what the status allows: Start now (Backlog, Queued), Approve & merge (Review), Stop run (Running), Add to batch and Revert (Done; Revert only once merged, see [Review and merge](../agents/review-and-merge.md)), Discard changes (a card that has started and isn't merged, see below). Then Move to each allowed column, Copy code and Delete.
+
+## Discard changes
+
+Throws a card's work away so it can start again from its prompt. Offered on Needs input and Review cards, and on a started card shelved back to Backlog or Queued. Not on Done cards: use Revert.
+
+After a confirm (the changes and branch can't be recovered), it stops the card's agent if one is still going, deletes its uncommitted changes, commits and branch, and moves it to the end of Backlog. Without worktrees the project folder goes back to the base branch, so the next card can start. With worktrees the card's worktree is removed. The prompt, details, acceptance criteria, attachments and run history stay.
 
 ## The card editor
 
@@ -50,12 +56,12 @@ Click a card to open it. The open card is in the URL as `?card=`, so other scree
 - **Budget (USD)**: a cap for each run. The agent stops when it is reached.
 - **Attachments**: designs, screenshots and files. Create the card first, then add. Drop files anywhere on the window while the card is open. Agents can read them.
 
-Once a card has runs, the editor also shows the agent conversation (first, when the card is Running, Needs input or Review), the list of runs with cost and a link to each transcript, and a Changes summary with View changes. A card in Review has Approve & merge. A running card has Watch live and Stop. If the project has [run profiles](../run-profiles.md), a Run button tries the card's work from its worktree.
+Once a card has runs, the editor also shows the agent conversation (first, when the card is Running, Needs input or Review), the list of runs with cost and a link to each transcript, and a Changes summary with View changes. A card in Review has Approve & merge. A running card has Watch live and Stop. A started card that isn't merged has Discard changes. In a project without worktrees, the card holding the project folder says "Using the project folder" under its status. If the project has [run profiles](../run-profiles.md), a Run button tries the card's work from its worktree.
 
 ## Card badges
 
-A queued card shows why it waits: `after <checkpoint>` or `waits on <codes>`. Running cards show a spinner. Needs input cards show a question mark and "asked" when the agent asked questions, or an alert and "stopped" when the run failed or was stopped, the same split as the [Inbox](../tabs/inbox.md). A paperclip counts attachments. A follow-ups button lists what the last run noticed and left alone, and can turn one into a card through [Generate](generate.md).
+A queued card shows why it waits: `after <checkpoint>` or `waits on <codes>`. Running cards show a spinner. Needs input cards show a question mark and "asked" when the agent asked questions, or an alert and "stopped" when the run failed or was stopped, the same split as the [Inbox](../tabs/inbox.md). In a project without worktrees, the card holding the project folder (stopped, in Review or shelved) shows `using project folder`. A paperclip counts attachments. A follow-ups button lists what the last run noticed and left alone, and can turn one into a card through [Generate](generate.md).
 
 ## Where it lives
 
-`src/pages/BoardPage.tsx`, `CardEditor.tsx`, `AttachmentsSection.tsx`; `src/domain.ts` (columns, kinds, models, move rules, which mirror `manual_move_allowed` in `src-tauri/src/store.rs`).
+`src/pages/BoardPage.tsx`, `CardEditor.tsx`, `AttachmentsSection.tsx`, `DiscardDialog.tsx`; `src/domain.ts` (columns, kinds, models, move rules, which mirror `manual_move_allowed` in `src-tauri/src/store.rs`).

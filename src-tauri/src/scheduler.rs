@@ -160,13 +160,18 @@ pub fn project_free(project: &Project, running: &HashMap<String, i32>) -> i32 {
 
 /// The card whose branch is checked out in the project folder (it ran there,
 /// without a worktree) and isn't Done yet. No other card may start in the
-/// folder until it's approved, moved to Done or deleted.
+/// folder until it's approved, moved to Done, discarded or deleted.
 pub fn folder_holder<'a>(project: &Project, cards: &'a [Card]) -> Option<&'a Card> {
     cards.iter().find(|c| {
         c.project_id == project.id
             && c.status != CardStatus::Done
             && c.worktree_path.as_deref() == Some(project.repo_path.as_str())
     })
+}
+
+/// Why a card can't have the project folder yet, and how to free it.
+pub fn folder_held(holder: &str) -> String {
+    format!("{holder} is using the project folder. Approve it, move it to Done or discard its changes first.")
 }
 
 /// Whether `card` may have the project folder: the project uses worktrees, or
