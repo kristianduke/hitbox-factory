@@ -35,7 +35,7 @@ fn write(app: &AppHandle, project_id: &str, hint: &str, request_id: &str) -> App
         (store::get_project(&db, project_id)?, profile_store::list_run_profiles(&db, project_id)?)
     };
     let text = prompt::profile_prompt(&project, &profiles, hint);
-    let result = card_maker::ask(app, &project, Some(prompt::PROFILE_SCHEMA), &prompt::profile_maker_rules(), &text, request_id)?;
+    let result = card_maker::ask(app, &project, Some(prompt::PROFILE_SCHEMA), &prompt::profile_maker_rules(), &text, request_id, crate::run_store::SpendSource::ProfileMaker)?;
     let answer = &result["structured_output"];
     parse_profile(answer).ok_or_else(|| {
         let why = if answer.is_object() { "its draft had no name or command".into() } else { card_maker::failure(&result) };

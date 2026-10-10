@@ -192,3 +192,38 @@ fn review_instructions_are_saved_trimmed() {
     assert_eq!(p.review_instructions, "Flag any new dependency.");
     assert_eq!(get_project(&db, &p.id).unwrap().review_instructions, "Flag any new dependency.");
 }
+
+#[test]
+fn other_claude_calls_count_toward_spend_and_usage() {
+    use hitbox_factory_lib::run_store::{record_spend, SpendSource};
+    let db = open_in_memory().unwrap();
+    let (project, card) = setup(&db);
+    let run = run_store::insert_run(
+        &db,
+        NewRun { card_id: &card.id, project_id: &project.id, kind: RunKind::Initial, model: "haiku", effort: "high", prompt: "p", session_id: None },
+    )
+    .unwrap();
+    run_store::finish_run(&db, &run.id, RunStatus::Complete, Some(&used(0.25)), None, None).unwrap();
+    let review = run_store::insert_review(&db, &card.id, "sonnet").unwrap();
+    finish(&db, &review.id, ReviewStatus::Done, &[], Some(&used(0.10)));
+
+    let result = |cost: f64| json!({ "type": "result", "total_cost_usd": cost, "usage": { "input_tokens": 5, "output_tokens": 7 } });
+    for (source, cost) in [
+        (SpendSource::CardMaker, 0.01),
+        (SpendSource::Ask, 0.02),
+        (SpendSource::ProfileMaker, 0.04),
+        (SpendSource::Resolve, 0.08),
+    ] {
+        record_spend(&db, &project.id, source, "sonnet", &result(cost)).unwrap();
+    }
+    // No cost in the event: nothing to record.
+    record_spend(&db, &project.id, SpendSource::Ask, "sonnet", &json!({ "type": "result" })).unwrap();
+
+    assert!((run_store::project_spend(&db, &project.id).unwrap() - 0.50).abs() < 1e-9);
+    let records = run_store::usage_records(&db, 0.0).unwrap();
+    assert_eq!(records.len(), 6);
+    let titles: Vec<&str> = records.iter().filter(|r| r.card_id.is_empty()).map(|r| r.card_title.as_str()).collect();
+    for t in ["Card Maker", "Ask", "Profile Maker", "Resolve with AI"] {
+        assert!(titles.contains(&t), "{t} is listed");
+    }
+}

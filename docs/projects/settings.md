@@ -35,7 +35,7 @@ Free text added to every agent's prompt. Use it for the stack, where code lives 
 
 - **Claude subscription**: uses the CLI's own login. Costs shown are equivalents.
 - **API key**: uses the key set in [App settings](../app/settings-and-updates.md). Costs are real spend.
-- **Project budget (USD)**: a ceiling across all runs and AI reviews. Nothing new starts once it is reached, and a running agent is capped at what is left.
+- **Project budget (USD)**: a ceiling on what the project spends. Agent runs, AI reviews, Card Maker, Ask, Profile Maker and Resolve with AI all count. Nothing new starts once it is reached, and a running agent is capped at what is left.
 
 ## Remote
 

@@ -145,6 +145,7 @@ fn work(app: &AppHandle, project_id: &str, request_id: &str) -> AppResult<MainRe
         }
     };
     let result = card_maker::run(cmd, &text, request_id, &mut on_line)?;
+    run_store::record_spend(&*state.db()?, &project.id, run_store::SpendSource::Resolve, &project.default_model, &result)?;
 
     let summary = result["structured_output"]["summary"].as_str().map(str::trim).unwrap_or_default().to_string();
     let failed = result["is_error"].as_bool().unwrap_or(false) || summary.is_empty();

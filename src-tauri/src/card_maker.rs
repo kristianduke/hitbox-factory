@@ -23,6 +23,7 @@ use tauri::{AppHandle, Manager};
 use crate::commands::AppState;
 use crate::error::{AppError, AppResult};
 use crate::models::*;
+use crate::run_store::SpendSource;
 use crate::{prompt, run_store, runner, store};
 
 /// Writing a card (or a profile, or an answer) is a short job; it doesn't
@@ -107,7 +108,7 @@ fn write(
         (project, cards, checkpoint)
     };
     let text = prompt::draft_prompt(&project, &cards, checkpoint.as_ref(), request);
-    let result = ask(app, &project, Some(&prompt::draft_schema()), &prompt::card_maker_rules(), &text, request_id)?;
+    let result = ask(app, &project, Some(&prompt::draft_schema()), &prompt::card_maker_rules(), &text, request_id, SpendSource::CardMaker)?;
     parse_drafts(&result["structured_output"], &cards)
         .ok_or_else(|| AppError::Other(format!("Generate didn't write a card: {}.", failure(&result))))
 }
@@ -123,8 +124,9 @@ pub(crate) fn ask(
     rules: &str,
     text: &str,
     request_id: &str,
+    source: SpendSource,
 ) -> AppResult<Value> {
-    ask_in_session(app, project, schema, rules, text, request_id, Session::None)
+    ask_in_session(app, project, schema, rules, text, request_id, Session::None, source)
 }
 
 /// Whether a `claude -p` keeps its session, and which one it picks up.
@@ -146,6 +148,7 @@ pub(crate) fn ask_in_session(
     text: &str,
     request_id: &str,
     session: Session,
+    source: SpendSource,
 ) -> AppResult<Value> {
     let state = app.state::<AppState>();
     let settings = run_store::get_settings(&*state.db()?)?;
@@ -155,7 +158,10 @@ pub(crate) fn ask_in_session(
 
     let mut cmd = read_only_command_in(&claude, project, schema, rules, remaining, session);
     runner::set_billing_env(&mut cmd, api_key.as_deref());
-    run(cmd, text, request_id, &mut |_| {})
+    let result = run(cmd, text, request_id, &mut |_| {})?;
+    // Counted whatever the answer was, and even if the person cancelled since.
+    run_store::record_spend(&*state.db()?, &project.id, source, &project.default_model, &result)?;
+    Ok(result)
 }
 
 /// How a `claude -p` is asked: where, with which model, what it may spend,
