@@ -209,11 +209,8 @@ pub fn run() {
             let conn = db::open(&data_dir.join("factory.db"))?;
             // Another copy of the app on this folder (a dev build, say) still
             // has its agents running: leave their runs, and its queue, to it.
-            let claim = instance::claim(&data_dir)?;
-            let owner = claim.is_some();
-            if owner {
-                // Held for the life of the process.
-                std::mem::forget(claim);
+            let ownership = instance::Ownership::new(&data_dir)?;
+            if ownership.is_owner() {
                 // Runs from a previous session can't be reattached; settle them,
                 // and clear away any profile run's results files left by a crash.
                 run_store::sweep_orphaned_runs(&conn)?;
@@ -228,11 +225,10 @@ pub fn run() {
                 runner: Default::default(),
                 profiles: Default::default(),
             });
-            // Queued cards start on their own from here on.
-            if owner {
-                scheduler::spawn(app.handle().clone());
-                scheduler::kick();
-            }
+            // Queued cards start on their own from here on, or from when the
+            // other copy lets go of the folder.
+            scheduler::spawn(app.handle().clone(), ownership);
+            scheduler::kick();
             // Plan usage for the Usage and Agents screens, before any run reports it.
             plan_usage::spawn(app.handle().clone());
             tray::create(app)?;

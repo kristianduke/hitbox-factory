@@ -17,6 +17,8 @@ Factory always shows a tray icon. With **Keep in tray when closed** on, closing 
 
 Only one copy of Factory runs at a time. Launching it again brings the running copy to the front, even from the tray.
 
+If Factory starts while an earlier copy is still closing (or a dev build is open on the same data), the new copy waits to start Queued cards. It takes over within about 15 seconds of the other copy closing.
+
 ## Updates
 
 Release builds check for a newer version a few seconds after launch and every six hours, then ask before installing. The prompt shows the release notes and warns if agents are working, because installing restarts the app. Later puts it off for that version.
