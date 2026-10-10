@@ -228,6 +228,8 @@ export const commands = {
 	listDocs: (projectId: string) => typedError<DocNode[], ErrorPayload>(__TAURI_INVOKE("list_docs", { projectId })),
 	/**  One docs page, by its path in the docs folder. */
 	readDoc: (projectId: string, path: string) => typedError<DocPage, ErrorPayload>(__TAURI_INVOKE("read_doc", { projectId, path })),
+	/**  Play an attention sound, for the preview buttons in Settings. */
+	playSound: (kind: SoundKind) => __TAURI_INVOKE<void>("play_sound", { kind }),
 };
 
 /** Events */
@@ -1063,13 +1065,22 @@ export type Settings = {
 	maxConcurrent: number,
 	/**  Closing the window hides it to the tray; agents keep running. */
 	closeToTray: boolean,
+	/**  Play a sound when a card reaches Review. */
+	soundOnReview: boolean,
+	/**  Play a sound when a card needs input. */
+	soundOnInput: boolean,
 };
 
 export type SettingsPatch = {
 	claudePath?: string | null,
 	maxConcurrent?: number | null,
 	closeToTray?: boolean | null,
+	soundOnReview?: boolean | null,
+	soundOnInput?: boolean | null,
 };
+
+/**  Which attention sound. */
+export type SoundKind = "review" | "input";
 
 /**
  *  What Start now did: started an agent, or queued the card because the

@@ -261,6 +261,8 @@ pub fn get_settings(db: &Connection) -> AppResult<Settings> {
         claude_path: get("claude_path")?.unwrap_or_default(),
         max_concurrent: get("max_concurrent")?.and_then(|v| v.parse().ok()).unwrap_or(4),
         close_to_tray: get("close_to_tray")?.and_then(|v| v.parse().ok()).unwrap_or(true),
+        sound_on_review: get("sound_on_review")?.and_then(|v| v.parse().ok()).unwrap_or(true),
+        sound_on_input: get("sound_on_input")?.and_then(|v| v.parse().ok()).unwrap_or(true),
     })
 }
 
@@ -283,6 +285,12 @@ pub fn update_settings(db: &Connection, p: SettingsPatch) -> AppResult<Settings>
     }
     if let Some(v) = p.close_to_tray {
         set("close_to_tray", v.to_string())?;
+    }
+    if let Some(v) = p.sound_on_review {
+        set("sound_on_review", v.to_string())?;
+    }
+    if let Some(v) = p.sound_on_input {
+        set("sound_on_input", v.to_string())?;
     }
     get_settings(db)
 }

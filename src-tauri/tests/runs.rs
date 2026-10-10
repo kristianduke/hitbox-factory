@@ -119,6 +119,17 @@ fn settings_default_and_validate() {
 }
 
 #[test]
+fn sounds_default_on_and_persist() {
+    let db = open_in_memory().unwrap();
+    let s = run_store::get_settings(&db).unwrap();
+    assert!(s.sound_on_review && s.sound_on_input);
+    let s = run_store::update_settings(&db, SettingsPatch { sound_on_review: Some(false), ..Default::default() }).unwrap();
+    assert!(!s.sound_on_review && s.sound_on_input);
+    let s = run_store::get_settings(&db).unwrap();
+    assert!(!s.sound_on_review && s.sound_on_input);
+}
+
+#[test]
 fn close_to_tray_defaults_on_and_persists() {
     let db = open_in_memory().unwrap();
     assert!(run_store::get_settings(&db).unwrap().close_to_tray);

@@ -9,6 +9,7 @@ Settings is the gear in the top bar. These apply across all projects. Each proje
 - **GitHub**: sign in or out. See [GitHub](../projects/github.md).
 - **Concurrent agents**: 1 to 32 across all projects. A project's own limit applies as well.
 - **Keep in tray when closed**: see below.
+- **Sounds**: a short sound when a card reaches Review (**Card ready for review**) and a different one when it needs input (**Card needs input**, which also covers a failed run). Both are on by default. Play previews each one. Stopping a run yourself plays nothing. Sounds play even when the window is hidden to the tray. The Windows notification still shows, with its own sound.
 - **Updates**: see below.
 
 ## Tray
