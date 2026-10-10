@@ -12,8 +12,9 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde::Deserialize;
@@ -245,8 +246,14 @@ pub fn command_in(claude: &Path, call: &Call, session: Session) -> Command {
     if let Some(schema) = call.schema {
         cmd.args(["--json-schema", schema]);
     }
-    cmd.args(["--append-system-prompt", call.rules])
-        .args(["--permission-mode", "dontAsk", "--strict-mcp-config"]);
+    // By file: Ask's rules carry all of Factory's docs, far past Windows'
+    // command line limit.
+    match write_rules_file(call.rules) {
+        Ok(path) => cmd.arg(RULES_FLAG).arg(path),
+        // Unwritable temp folder: inline still works for short rules.
+        Err(_) => cmd.args(["--append-system-prompt", call.rules]),
+    };
+    cmd.args(["--permission-mode", "dontAsk", "--strict-mcp-config"]);
     match session {
         Session::None => {
             cmd.arg("--no-session-persistence");
@@ -277,6 +284,45 @@ pub fn command_in(claude: &Path, call: &Call, session: Session) -> Command {
     }
     cmd.arg("--disallowedTools").args(denied);
     cmd
+}
+
+const RULES_FLAG: &str = "--append-system-prompt-file";
+
+fn rules_dir() -> PathBuf {
+    std::env::temp_dir().join("hitbox-factory-rules")
+}
+
+/// `rules` in a fresh temp file. `run_with` removes it once the process ends;
+/// any left by a crash go with the next sweep.
+fn write_rules_file(rules: &str) -> std::io::Result<PathBuf> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = rules_dir();
+    std::fs::create_dir_all(&dir)?;
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    for old in std::fs::read_dir(&dir)?.flatten() {
+        let stale = old.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if stale.is_some_and(|age| age > day) {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    let path = dir.join(format!("rules-{}-{}.md", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::write(&path, rules)?;
+    Ok(path)
+}
+
+/// Remove the rules file `command_in` wrote for `cmd`, if any.
+pub fn discard_rules_file(cmd: &Command) {
+    let mut args = cmd.get_args();
+    while let Some(arg) = args.next() {
+        if arg == RULES_FLAG {
+            if let Some(path) = args.next() {
+                let path = Path::new(path);
+                if path.parent() == Some(rules_dir().as_path()) {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+    }
 }
 
 const EDITS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
@@ -323,6 +369,17 @@ pub(crate) fn run(cmd: Command, text: &str, request_id: &str, on_line: &mut dyn 
 /// stop) and answers whether to carry on. No window, and stdio piped.
 pub fn run_with(
     mut cmd: Command,
+    text: &str,
+    started: &mut dyn FnMut(&Child) -> bool,
+    on_line: &mut dyn FnMut(&str),
+) -> AppResult<Value> {
+    let result = spawn_and_read(&mut cmd, text, started, on_line);
+    discard_rules_file(&cmd);
+    result
+}
+
+fn spawn_and_read(
+    cmd: &mut Command,
     text: &str,
     started: &mut dyn FnMut(&Child) -> bool,
     on_line: &mut dyn FnMut(&str),
