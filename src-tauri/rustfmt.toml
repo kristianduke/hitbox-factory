@@ -1,0 +1,4 @@
+# Matches the house style (long lines, short chains and literals kept on one line).
+# Stable options only.
+max_width = 130
+use_small_heuristics = "Max"
