@@ -120,18 +120,10 @@ fn background_task_brings_a_second_result() {
     let reports: Vec<ReportStatus> = items
         .iter()
         .filter_map(|i| match i {
-            TranscriptItem::Finished {
-                report: Some(r), ..
-            } => Some(r.status),
+            TranscriptItem::Finished { report: Some(r), .. } => Some(r.status),
             _ => None,
         })
         .collect();
-    assert_eq!(
-        reports,
-        [ReportStatus::NeedsInput, ReportStatus::Complete],
-        "the first result isn't the last"
-    );
-    assert!(items
-        .iter()
-        .any(|i| matches!(i, TranscriptItem::Text { text } if text == "It finished.")));
+    assert_eq!(reports, [ReportStatus::NeedsInput, ReportStatus::Complete], "the first result isn't the last");
+    assert!(items.iter().any(|i| matches!(i, TranscriptItem::Text { text } if text == "It finished.")));
 }

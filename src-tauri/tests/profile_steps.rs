@@ -77,13 +77,7 @@ fn statuses(run: &ProfileRun) -> Vec<StepStatus> {
 }
 
 fn printed(app: &App, id: &str, step: usize) -> Vec<String> {
-    app.0
-        .step_output(id, step)
-        .unwrap()
-        .into_iter()
-        .filter(|l| l.stream == OutputStream::Stdout)
-        .map(|l| l.text)
-        .collect()
+    app.0.step_output(id, step).unwrap().into_iter().filter(|l| l.stream == OutputStream::Stdout).map(|l| l.text).collect()
 }
 
 #[test]
@@ -130,7 +124,8 @@ fn a_lone_command_ends_as_it_always_has() {
 #[test]
 fn a_failing_step_fails_the_run_and_skips_the_rest() {
     let (app, dir) = (App::default(), folder("fail"));
-    let run = start(&app, &dir, vec![cmd("build", "echo built"), cmd("test", "exit 3"), cmd("serve", "echo served> third.txt")], None);
+    let run =
+        start(&app, &dir, vec![cmd("build", "echo built"), cmd("test", "exit 3"), cmd("serve", "echo served> third.txt")], None);
     let run = ended(&app, &run.id);
     assert_eq!(run.status, ProfileRunStatus::Failed);
     assert_eq!(run.error.as_deref(), Some("test failed (exit code 3)."));
@@ -207,7 +202,8 @@ fn stop_mid_queue_ends_the_step_and_everything_it_started() {
     let (app, dir) = (App::default(), folder("stop"));
     // The middle step leaves something in the background and carries on
     // itself; both would write a file a few seconds in.
-    let slow = "start /b cmd /c \"ping -n 4 127.0.0.1 >nul & echo bg> background.txt\" & ping -n 5 127.0.0.1 >nul & echo late> late.txt";
+    let slow =
+        "start /b cmd /c \"ping -n 4 127.0.0.1 >nul & echo bg> background.txt\" & ping -n 5 127.0.0.1 >nul & echo late> late.txt";
     let run = start(&app, &dir, vec![cmd("build", "echo built"), cmd("slow", slow), cmd("after", "echo after> after.txt")], None);
     wait(&app, &run.id, |r| r.steps[1].status == StepStatus::Running);
     std::thread::sleep(Duration::from_millis(500));

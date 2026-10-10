@@ -221,7 +221,12 @@ fn the_request_comes_with_the_project_around_it() {
     )
     .unwrap();
     project.brief = "A 2D fighter in Unity 6.".into();
-    let cp = create_checkpoint(&db, &project.id, NewCheckpoint { name: "Combat".into(), description: Some("Attacks exist.".into()), after_checkpoint_id: None }).unwrap();
+    let cp = create_checkpoint(
+        &db,
+        &project.id,
+        NewCheckpoint { name: "Combat".into(), description: Some("Attacks exist.".into()), after_checkpoint_id: None },
+    )
+    .unwrap();
     for title in ["Walk and run", "Jump"] {
         create_card(
             &db,

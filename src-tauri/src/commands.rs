@@ -403,10 +403,7 @@ fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
         Some(i) if i > 0 => (&file_name[..i], &file_name[i..]),
         _ => (file_name, ""),
     };
-    (2..)
-        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
-        .find(|p| !p.exists())
-        .unwrap()
+    (2..).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).unwrap()
 }
 
 // -------------------------------------------------------------------- runs
@@ -481,11 +478,8 @@ pub fn answer_card(app: AppHandle, state: State<AppState>, card_id: String, answ
         if card.status != CardStatus::NeedsInput {
             return Err(AppError::Invalid("This card isn't waiting for input.".into()));
         }
-        let questions = run_store::list_card_runs(&db, &card_id)?
-            .into_iter()
-            .find_map(|r| r.report)
-            .map(|r| r.questions)
-            .unwrap_or_default();
+        let questions =
+            run_store::list_card_runs(&db, &card_id)?.into_iter().find_map(|r| r.report).map(|r| r.questions).unwrap_or_default();
         run_store::add_thread(&db, &card_id, None, ThreadKind::Answer, answers.trim(), None)?;
         (questions, card.session_id.is_some())
     };
@@ -929,7 +923,12 @@ pub fn project_remote(state: State<AppState>, project_id: String) -> AppResult<c
 /// Put a local-only project on GitHub as a new repository.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn publish_project(state: State<AppState>, project_id: String, name: String, is_private: bool) -> AppResult<crate::github::RemoteInfo> {
+pub fn publish_project(
+    state: State<AppState>,
+    project_id: String,
+    name: String,
+    is_private: bool,
+) -> AppResult<crate::github::RemoteInfo> {
     let project = store::get_project(&*state.db()?, &project_id)?;
     crate::github::publish(Path::new(&project.repo_path), &project.base_branch, &name, is_private)
 }

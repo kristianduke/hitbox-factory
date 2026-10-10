@@ -35,7 +35,15 @@ fn write(app: &AppHandle, project_id: &str, hint: &str, request_id: &str) -> App
         (store::get_project(&db, project_id)?, profile_store::list_run_profiles(&db, project_id)?)
     };
     let text = prompt::profile_prompt(&project, &profiles, hint);
-    let result = card_maker::ask(app, &project, Some(prompt::PROFILE_SCHEMA), &prompt::profile_maker_rules(), &text, request_id, crate::run_store::SpendSource::ProfileMaker)?;
+    let result = card_maker::ask(
+        app,
+        &project,
+        Some(prompt::PROFILE_SCHEMA),
+        &prompt::profile_maker_rules(),
+        &text,
+        request_id,
+        crate::run_store::SpendSource::ProfileMaker,
+    )?;
     let answer = &result["structured_output"];
     parse_profile(answer).ok_or_else(|| {
         let why = if answer.is_object() { "its draft had no name or command".into() } else { card_maker::failure(&result) };
@@ -165,11 +173,8 @@ pub fn parse_profile(v: &Value) -> Option<RunProfileInput> {
 /// A valid step name from what the agent wrote (`Build it` is `build-it`),
 /// not used by an earlier step.
 fn step_name(raw: &str, taken: &[ProfileStep]) -> String {
-    let mut base: String = raw
-        .trim()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c.to_ascii_lowercase() } else { '-' })
-        .collect();
+    let mut base: String =
+        raw.trim().chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c.to_ascii_lowercase() } else { '-' }).collect();
     base = base.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-");
     base.truncate(28);
     if !base.starts_with(|c: char| c.is_ascii_alphabetic()) {

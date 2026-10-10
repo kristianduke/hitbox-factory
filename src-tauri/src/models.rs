@@ -581,7 +581,9 @@ pub struct Run {
 #[derive(Serialize, Type, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StartOutcome {
-    Started { run: Run },
+    Started {
+        run: Run,
+    },
     Queued {
         /// Codes of the unfinished cards it waits on; empty when it's the agent limit.
         #[serde(rename = "waitingOn")]
@@ -620,7 +622,9 @@ pub enum TranscriptItem {
         cwd: String,
     },
     /// What the agent says.
-    Text { text: String },
+    Text {
+        text: String,
+    },
     ToolUse {
         id: String,
         name: String,
@@ -636,8 +640,12 @@ pub enum TranscriptItem {
         is_error: bool,
     },
     /// A message we (the person, via the app) sent into the run.
-    UserMessage { text: String },
-    RateLimit { limit: RateLimit },
+    UserMessage {
+        text: String,
+    },
+    RateLimit {
+        limit: RateLimit,
+    },
     Finished {
         /// The CLI's result subtype: `success`, `error_max_budget_usd`, …
         outcome: String,
@@ -649,7 +657,10 @@ pub enum TranscriptItem {
         permission_denials: Vec<String>,
     },
     /// The process said something on stderr, or ended oddly.
-    Notice { text: String, is_error: bool },
+    Notice {
+        text: String,
+        is_error: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize, Type, Clone, Debug)]

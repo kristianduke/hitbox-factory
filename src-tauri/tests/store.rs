@@ -215,11 +215,8 @@ fn checkpoint_links_cannot_cycle_and_deletes_close_the_chain() {
     assert_eq!((a.sort_order, b.sort_order, c.sort_order), (0, 1, 2));
 
     // A → C would make A wait on C, which waits on A.
-    let cycle = update_checkpoint(
-        &db,
-        &a.id,
-        CheckpointPatch { after_checkpoint_id: Some(Some(c.id.clone())), ..Default::default() },
-    );
+    let cycle =
+        update_checkpoint(&db, &a.id, CheckpointPatch { after_checkpoint_id: Some(Some(c.id.clone())), ..Default::default() });
     assert!(matches!(cycle, Err(AppError::Invalid(_))));
 
     // Removing B links C straight to A.
@@ -238,8 +235,7 @@ fn deleting_a_project_cascades() {
     let db = open_in_memory().unwrap();
     let p = project(&db);
     card(&db, &p, "A");
-    create_checkpoint(&db, &p.id, NewCheckpoint { name: "M1".into(), description: None, after_checkpoint_id: None })
-        .unwrap();
+    create_checkpoint(&db, &p.id, NewCheckpoint { name: "M1".into(), description: None, after_checkpoint_id: None }).unwrap();
     delete_project(&db, &p.id).unwrap();
     let n: i32 = db.query_row("SELECT COUNT(*) FROM cards", [], |r| r.get(0)).unwrap();
     let m: i32 = db.query_row("SELECT COUNT(*) FROM checkpoints", [], |r| r.get(0)).unwrap();

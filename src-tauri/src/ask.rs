@@ -42,8 +42,7 @@ pub fn ask(
         (store::get_project(&db, project_id)?, session_id)
     };
     let asked_at = store::now();
-    let result =
-        card_maker::tracked(request_id, || answer(app, &project, question, request_id, session_id.as_deref(), edit));
+    let result = card_maker::tracked(request_id, || answer(app, &project, question, request_id, session_id.as_deref(), edit));
 
     let (answer, error, session_id) = match &result {
         Ok((answer, session_id)) => (Some(answer.clone()), None, session_id.clone()),

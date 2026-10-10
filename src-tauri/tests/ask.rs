@@ -38,8 +38,11 @@ fn the_question_comes_with_the_brief() {
 fn edit_mode_has_its_own_rules() {
     let rules = prompt::ask_rules(true);
     for needle in ["Edit mode is on", "you don't commit", "listing the files you changed"] {
-        assert!(rules.contains(needle), "missing {needle:?} in:
-{rules}");
+        assert!(
+            rules.contains(needle),
+            "missing {needle:?} in:
+{rules}"
+        );
     }
     assert!(!rules.contains("Don't edit files"));
     assert!(!rules.contains('—'));
@@ -111,13 +114,7 @@ fn a_thread_keeps_its_session() {
 // ----------------------------------------------------------- conversations
 
 fn turn(id: &str, question: &str, answer: Option<&str>, error: Option<&str>, asked_at: f64) -> AskTurn {
-    AskTurn {
-        id: id.into(),
-        question: question.into(),
-        answer: answer.map(Into::into),
-        error: error.map(Into::into),
-        asked_at,
-    }
+    AskTurn { id: id.into(), question: question.into(), answer: answer.map(Into::into), error: error.map(Into::into), asked_at }
 }
 
 fn two_projects() -> rusqlite::Connection {
@@ -149,8 +146,7 @@ fn a_conversation_is_made_by_its_first_question_and_keeps_its_turns() {
     assert_eq!(c.project_id, fighter);
     assert!(store::list_ask_turns(&db, "c1").unwrap().is_empty());
 
-    store::save_ask_turn(&db, "c1", &turn("t1", "Which file handles input?", Some("Input.cs"), None, 1.0), Some("s1"))
-        .unwrap();
+    store::save_ask_turn(&db, "c1", &turn("t1", "Which file handles input?", Some("Input.cs"), None, 1.0), Some("s1")).unwrap();
     // A failed and a cancelled one keep the session that stands.
     store::save_ask_turn(&db, "c1", &turn("t2", "And jumps?", None, Some("It broke."), 2.0), None).unwrap();
     store::save_ask_turn(&db, "c1", &turn("t3", "And dashes?", None, None, 3.0), None).unwrap();

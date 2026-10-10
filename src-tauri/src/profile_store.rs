@@ -12,8 +12,7 @@ const COLS: &str = "id, project_id, name, steps, working_dir, env, url, setup_co
      created_at, updated_at";
 
 fn json<T: serde::de::DeserializeOwned>(s: String) -> rusqlite::Result<T> {
-    serde_json::from_str(&s)
-        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
+    serde_json::from_str(&s).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
 }
 
 fn profile_row(r: &Row) -> rusqlite::Result<RunProfile> {
@@ -48,11 +47,10 @@ pub fn get_run_profile(db: &Connection, id: &str) -> AppResult<RunProfile> {
 pub fn create_run_profile(db: &Connection, project_id: &str, input: RunProfileInput) -> AppResult<RunProfile> {
     get_project(db, project_id)?;
     let p = clean(input)?;
-    let order: i32 = db.query_row(
-        "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM run_profiles WHERE project_id = ?1",
-        [project_id],
-        |r| r.get(0),
-    )?;
+    let order: i32 =
+        db.query_row("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM run_profiles WHERE project_id = ?1", [project_id], |r| {
+            r.get(0)
+        })?;
     let id = new_id();
     db.execute(
         "INSERT INTO run_profiles (id, project_id, name, steps, working_dir, env, url, setup_command, copy_files,
@@ -106,9 +104,8 @@ pub fn mark_setup_ran(db: &Connection, profile_id: &str, card_id: &str, worktree
 
 /// The profiles whose setup has run in the card's worktree at `worktree`.
 pub fn card_setups(db: &Connection, card_id: &str, worktree: &str) -> AppResult<Vec<String>> {
-    let mut stmt = db.prepare(
-        "SELECT profile_id FROM run_profile_setups WHERE card_id = ?1 AND worktree_path = ?2 ORDER BY ran_at",
-    )?;
+    let mut stmt =
+        db.prepare("SELECT profile_id FROM run_profile_setups WHERE card_id = ?1 AND worktree_path = ?2 ORDER BY ran_at")?;
     let rows = stmt.query_map(params![card_id, worktree], |r| r.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }

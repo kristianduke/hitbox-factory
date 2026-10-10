@@ -123,8 +123,7 @@ pub fn finish_run(
 /// their processes went with it. Mark them stopped and free their cards.
 pub fn sweep_orphaned_runs(db: &Connection) -> AppResult<Vec<(String, String)>> {
     let mut stmt = db.prepare("SELECT id, card_id FROM runs WHERE status = 'running'")?;
-    let orphans: Vec<(String, String)> =
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    let orphans: Vec<(String, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     for (run_id, card_id) in &orphans {
         finish_run(db, run_id, RunStatus::Stopped, None, None, Some("The app closed while this run was working."))?;
         set_card_status(db, card_id, CardStatus::NeedsInput)?;
@@ -159,9 +158,8 @@ pub fn list_events(db: &Connection, run_id: &str) -> AppResult<Vec<RunEventRecor
             run_id: r.get(0)?,
             seq: r.get(1)?,
             at: r.get(2)?,
-            item: serde_json::from_str(&item).map_err(|e| {
-                rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
-            })?,
+            item: serde_json::from_str(&item)
+                .map_err(|e| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e)))?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -533,8 +531,7 @@ pub fn usage_records(db: &Connection, since: f64) -> AppResult<Vec<UsageRecord>>
 /// What a project's runs, AI reviews, Card Maker, Ask, Profile Maker and
 /// Resolve calls have cost, all time.
 pub fn project_spend(db: &Connection, project_id: &str) -> AppResult<f64> {
-    let runs: f64 =
-        list_runs(db, Some(project_id), i32::MAX)?.iter().filter_map(|r| r.usage.as_ref()).map(|u| u.cost_usd).sum();
+    let runs: f64 = list_runs(db, Some(project_id), i32::MAX)?.iter().filter_map(|r| r.usage.as_ref()).map(|u| u.cost_usd).sum();
     let reviews: f64 = review_usage(db, Some(project_id), f64::MIN)?.iter().map(|r| r.cost_usd).sum();
     let other: f64 = spend_usage(db, Some(project_id), f64::MIN)?.iter().map(|r| r.cost_usd).sum();
     Ok(runs + reviews + other)

@@ -40,7 +40,15 @@ fn setup(db: &Connection) -> (Project, Card) {
 fn run(db: &Connection, c: &Card) -> Run {
     run_store::insert_run(
         db,
-        NewRun { card_id: &c.id, project_id: &c.project_id, kind: RunKind::Initial, model: "haiku", effort: "high", prompt: "p", session_id: None },
+        NewRun {
+            card_id: &c.id,
+            project_id: &c.project_id,
+            kind: RunKind::Initial,
+            model: "haiku",
+            effort: "high",
+            prompt: "p",
+            session_id: None,
+        },
     )
     .unwrap()
 }
@@ -126,7 +134,12 @@ fn initial_prompt_has_everything_the_agent_needs() {
     let db = open_in_memory().unwrap();
     let (mut project, card) = setup(&db);
     project.brief = "A 2D fighter in Unity 6.".into();
-    let cp = create_checkpoint(&db, &project.id, NewCheckpoint { name: "Combat".into(), description: Some("Attacks exist.".into()), after_checkpoint_id: None }).unwrap();
+    let cp = create_checkpoint(
+        &db,
+        &project.id,
+        NewCheckpoint { name: "Combat".into(), description: Some("Attacks exist.".into()), after_checkpoint_id: None },
+    )
+    .unwrap();
     let prior = vec![PriorWork {
         checkpoint: "Movement".into(),
         description: "Walking and running.".into(),
@@ -164,10 +177,7 @@ fn initial_prompt_has_everything_the_agent_needs() {
 
 #[test]
 fn resume_prompts() {
-    let a = prompt::answer_prompt(
-        &[AgentQuestion { question: "Local or cloud saves?".into(), options: vec![] }],
-        "Local JSON.",
-    );
+    let a = prompt::answer_prompt(&[AgentQuestion { question: "Local or cloud saves?".into(), options: vec![] }], "Local JSON.");
     assert!(a.contains("Local or cloud saves?") && a.contains("Local JSON."));
     assert!(prompt::fix_prompt("Dash goes through walls.").contains("Dash goes through walls."));
     let r = prompt::rebase_prompt("main", &["Player.cs".into()]);
@@ -178,7 +188,14 @@ fn resume_prompts() {
 fn usage_and_project_spend() {
     let db = open_in_memory().unwrap();
     let (project, card) = setup(&db);
-    let used = |cost: f64| RunUsage { cost_usd: cost, input_tokens: 10, cache_read_tokens: 1000, cache_write_tokens: 100, output_tokens: 50, ..Default::default() };
+    let used = |cost: f64| RunUsage {
+        cost_usd: cost,
+        input_tokens: 10,
+        cache_read_tokens: 1000,
+        cache_write_tokens: 100,
+        output_tokens: 50,
+        ..Default::default()
+    };
     let a = run(&db, &card);
     run_store::finish_run(&db, &a.id, RunStatus::Complete, Some(&used(0.25)), None, None).unwrap();
     let b = run(&db, &card);
@@ -198,33 +215,15 @@ fn attention_cards_say_what_they_wait_for() {
     let (_, card) = setup(&db);
     let r = run(&db, &card);
     run_store::set_card_status(&db, &card.id, CardStatus::NeedsInput).unwrap();
-    run_store::add_thread(
-        &db,
-        &card.id,
-        Some(&r.id),
-        ThreadKind::System,
-        "You stopped the agent.",
-        None,
-    )
-    .unwrap();
+    run_store::add_thread(&db, &card.id, Some(&r.id), ThreadKind::System, "You stopped the agent.", None).unwrap();
 
     let list = list_attention_cards(&db).unwrap();
     let waiting = list[0].waiting.as_ref().expect("a reason");
-    assert_eq!(
-        (waiting.kind, waiting.body.as_str()),
-        (ThreadKind::System, "You stopped the agent.")
-    );
+    assert_eq!((waiting.kind, waiting.body.as_str()), (ThreadKind::System, "You stopped the agent."));
 
     // Your answer after it doesn't hide why the card stopped.
     run_store::add_thread(&db, &card.id, None, ThreadKind::Answer, "Go on.", None).unwrap();
-    assert_eq!(
-        list_attention_cards(&db).unwrap()[0]
-            .waiting
-            .as_ref()
-            .unwrap()
-            .kind,
-        ThreadKind::System
-    );
+    assert_eq!(list_attention_cards(&db).unwrap()[0].waiting.as_ref().unwrap().kind, ThreadKind::System);
 
     // Review cards carry no reason.
     run_store::set_card_status(&db, &card.id, CardStatus::Review).unwrap();

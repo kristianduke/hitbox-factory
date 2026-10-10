@@ -74,7 +74,13 @@ fn card(id: &str, project: &str, status: CardStatus, checkpoint: Option<&str>, p
     }
 }
 
-fn input(projects: Vec<Project>, checkpoints: Vec<Checkpoint>, cards: Vec<Card>, max: i32, running: &[(&str, i32)]) -> SchedulerInput {
+fn input(
+    projects: Vec<Project>,
+    checkpoints: Vec<Checkpoint>,
+    cards: Vec<Card>,
+    max: i32,
+    running: &[(&str, i32)],
+) -> SchedulerInput {
     SchedulerInput {
         max_concurrent: max,
         projects,
@@ -90,10 +96,7 @@ use CardStatus::*;
 #[test]
 fn a_linked_checkpoint_waits_for_the_one_before() {
     let cps = vec![checkpoint("movement", 0, None), checkpoint("combat", 1, Some("movement"))];
-    let cards = vec![
-        card("walk", "p", Running, Some("movement"), 0),
-        card("dash", "p", Queued, Some("combat"), 0),
-    ];
+    let cards = vec![card("walk", "p", Running, Some("movement"), 0), card("dash", "p", Queued, Some("combat"), 0)];
     assert!(plan_starts(&input(vec![project("p", 4)], cps.clone(), cards, 4, &[("p", 1)])).is_empty());
 
     // Movement done → Combat opens.
@@ -113,11 +116,7 @@ fn gates_look_all_the_way_up_the_chain() {
 
 #[test]
 fn unlinked_tracks_run_in_parallel() {
-    let cps = vec![
-        checkpoint("movement", 0, None),
-        checkpoint("combat", 1, Some("movement")),
-        checkpoint("ui", 2, None),
-    ];
+    let cps = vec![checkpoint("movement", 0, None), checkpoint("combat", 1, Some("movement")), checkpoint("ui", 2, None)];
     let cards = vec![
         card("walk", "p", Queued, Some("movement"), 1),
         card("dash", "p", Queued, Some("combat"), 0), // blocked: movement not done
@@ -254,7 +253,11 @@ fn start_now_and_the_scheduler_agree_on_a_slot() {
     for (max, project_max, running) in [(4, 1, 0), (4, 1, 1), (1, 4, 1), (2, 2, 1), (2, 2, 2)] {
         let p = project("p", project_max);
         let i = input(vec![p.clone()], vec![], vec![card("q", "p", Queued, None, 0)], max, &[("p", running)]);
-        assert_eq!(has_slot(max, &p, &i.running), !plan_starts(&i).is_empty(), "max {max}, project {project_max}, running {running}");
+        assert_eq!(
+            has_slot(max, &p, &i.running),
+            !plan_starts(&i).is_empty(),
+            "max {max}, project {project_max}, running {running}"
+        );
     }
 }
 

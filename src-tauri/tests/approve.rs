@@ -235,8 +235,12 @@ fn main_folder_card() -> (Fixture, PathBuf, String) {
     let root = f.root.join("solo");
     std::fs::create_dir_all(&root).unwrap();
     sh(&root, &["init", "-b", "main"]);
-    std::fs::write(root.join("Player.cs"), "class Player {}
-").unwrap();
+    std::fs::write(
+        root.join("Player.cs"),
+        "class Player {}
+",
+    )
+    .unwrap();
     sh(&root, &["add", "-A"]);
     sh(&root, &["commit", "-m", "init"]);
     let branch = git::card_branch("FGT-2", "solo123");
@@ -250,8 +254,12 @@ fn a_card_without_a_worktree_works_on_its_branch_in_the_folder() {
     assert_eq!(git::current_branch(&repo).as_deref(), Some(branch.as_str()));
 
     // Its own uncommitted work doesn't stop it carrying on.
-    std::fs::write(repo.join("Dash.cs"), "class Dash {}
-").unwrap();
+    std::fs::write(
+        repo.join("Dash.cs"),
+        "class Dash {}
+",
+    )
+    .unwrap();
     git::ensure_main_on_branch(&repo, &branch, "main").unwrap();
 
     // But someone else's does stop another card starting.
@@ -265,8 +273,12 @@ fn a_card_without_a_worktree_works_on_its_branch_in_the_folder() {
 fn approving_a_card_without_a_worktree_merges_and_keeps_the_folder() {
     let (f, repo, branch) = main_folder_card();
     git::ensure_main_on_branch(&repo, &branch, "main").unwrap();
-    std::fs::write(repo.join("Dash.cs"), "class Dash {}
-").unwrap();
+    std::fs::write(
+        repo.join("Dash.cs"),
+        "class Dash {}
+",
+    )
+    .unwrap();
 
     // What approve does: commit what's left, back to main, merge.
     git::leave_card_branch(&repo, &branch, "main", "FGT-2: leftovers").unwrap();

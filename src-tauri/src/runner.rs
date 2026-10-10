@@ -127,9 +127,10 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
             (RunKind::Initial, text, None)
         }
         Instruction::Resume { kind, message } => {
-            let session = card.session_id.clone().ok_or_else(|| {
-                AppError::Invalid("This card has no agent session to continue. Start it fresh instead.".into())
-            })?;
+            let session = card
+                .session_id
+                .clone()
+                .ok_or_else(|| AppError::Invalid("This card has no agent session to continue. Start it fresh instead.".into()))?;
             (kind, message, Some(session))
         }
     };
@@ -159,9 +160,7 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
     let in_main = worktree == Path::new(&project.repo_path);
     if in_main {
         if let Some(code) = holder {
-            return Err(AppError::Invalid(format!(
-                "{code} is using the project folder. Approve it or move it to Done first."
-            )));
+            return Err(AppError::Invalid(format!("{code} is using the project folder. Approve it or move it to Done first.")));
         }
         git::ensure_main_on_branch(&worktree, &branch, &project.base_branch)?;
     } else {
@@ -230,13 +229,7 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
                 session_id: resume.as_deref(),
             },
         )?;
-        run_store::set_card_work(
-            &db,
-            &card.id,
-            Some(&branch),
-            Some(&worktree.to_string_lossy()),
-            card.session_id.as_deref(),
-        )?;
+        run_store::set_card_work(&db, &card.id, Some(&branch), Some(&worktree.to_string_lossy()), card.session_id.as_deref())?;
         run_store::set_card_status(&db, &card.id, CardStatus::Running)?;
         run
     };
@@ -337,13 +330,9 @@ pub fn send_message(app: &AppHandle, run_id: &str, text: &str) -> AppResult<()> 
     let state = app.state::<AppState>();
     {
         let mut procs = state.runner.procs.lock().map_err(poisoned)?;
-        let proc = procs
-            .get_mut(run_id)
-            .ok_or_else(|| AppError::Invalid("That run has already finished.".into()))?;
-        let stdin = proc
-            .stdin
-            .as_mut()
-            .ok_or_else(|| AppError::Invalid("That run is wrapping up and can't take messages.".into()))?;
+        let proc = procs.get_mut(run_id).ok_or_else(|| AppError::Invalid("That run has already finished.".into()))?;
+        let stdin =
+            proc.stdin.as_mut().ok_or_else(|| AppError::Invalid("That run is wrapping up and can't take messages.".into()))?;
         write_user_message(stdin, text)?;
     }
     let run = run_store::get_run(&*state.db()?, run_id)?;
@@ -593,9 +582,11 @@ fn push_after_merge(app: &AppHandle, project: &Project, card_id: &str) {
 /// The API key to run with, for projects that bill one.
 pub(crate) fn api_key_for(project: &Project) -> AppResult<Option<String>> {
     match project.billing {
-        Billing::ApiKey => Ok(Some(crate::secrets::KeyStore::app().get()?.ok_or_else(|| {
-            AppError::Invalid("This project bills an API key, but none is set. Add one in Settings.".into())
-        })?)),
+        Billing::ApiKey => {
+            Ok(Some(crate::secrets::KeyStore::app().get()?.ok_or_else(|| {
+                AppError::Invalid("This project bills an API key, but none is set. Add one in Settings.".into())
+            })?))
+        }
         Billing::Subscription => Ok(None),
     }
 }
@@ -681,14 +672,8 @@ fn finalize(app: &AppHandle, run: &Run, finished: Option<TranscriptItem>, exit: 
     let state = app.state::<AppState>();
     // Removing the process drops its job: anything the agent left running
     // (a dev server, a watcher) ends here.
-    let stop_requested = state
-        .runner
-        .procs
-        .lock()
-        .ok()
-        .and_then(|mut p| p.remove(&run.id))
-        .map(|p| p.stop_requested)
-        .unwrap_or(false);
+    let stop_requested =
+        state.runner.procs.lock().ok().and_then(|mut p| p.remove(&run.id)).map(|p| p.stop_requested).unwrap_or(false);
 
     let Ok(db) = state.db() else { return };
 
@@ -706,7 +691,11 @@ fn finalize(app: &AppHandle, run: &Run, finished: Option<TranscriptItem>, exit: 
             finished_usage(&finished),
             None,
             Some("Stopped by you.".into()),
-            (ThreadKind::System, "You stopped the agent. Its work so far is on the card's branch. Resume it with a message, or shelve the card.".into()),
+            (
+                ThreadKind::System,
+                "You stopped the agent. Its work so far is on the card's branch. Resume it with a message, or shelve the card."
+                    .into(),
+            ),
         ),
         (Some(TranscriptItem::Finished { is_error: false, usage, report: Some(report), permission_denials, .. }), _) => {
             let note = denials_note(permission_denials);
@@ -812,7 +801,11 @@ pub(crate) fn failure_reason(outcome: &str, errors: &[String]) -> String {
         "success" => "it finished without sending its report".to_string(),
         other => other.replace('_', " "),
     };
-    if errors.is_empty() { what } else { format!("{what} ({})", errors.join("; ")) }
+    if errors.is_empty() {
+        what
+    } else {
+        format!("{what} ({})", errors.join("; "))
+    }
 }
 
 fn denials_note(denials: &[String]) -> String {
@@ -851,10 +844,7 @@ pub(crate) fn kill_tree(pid: u32) -> AppResult<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let out = Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .creation_flags(0x0800_0000)
-            .output()?;
+        let out = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).creation_flags(0x0800_0000).output()?;
         if !out.status.success() {
             let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
             // Already gone is fine.
@@ -966,9 +956,7 @@ pub fn resolve_claude(settings: &Settings) -> AppResult<PathBuf> {
             return Ok(candidate);
         }
     }
-    Err(AppError::Invalid(
-        "Couldn't find Claude Code. Install it (claude.com/claude-code), or set its path in Settings.".into(),
-    ))
+    Err(AppError::Invalid("Couldn't find Claude Code. Install it (claude.com/claude-code), or set its path in Settings.".into()))
 }
 
 fn attachments_dir(data_dir: &Path, card_id: &str) -> Option<PathBuf> {

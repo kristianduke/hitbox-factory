@@ -110,7 +110,12 @@ fn worktree_diff_covers_everything_the_agent_did() {
     let (root, repo, wt, branch) = scenario();
     let d = worktree_diff(&repo, &wt, "main", &branch).unwrap();
 
-    let find = |p: &str| d.files.iter().find(|f| f.path == p).unwrap_or_else(|| panic!("no {p} in {:?}", d.files.iter().map(|f| &f.path).collect::<Vec<_>>()));
+    let find = |p: &str| {
+        d.files
+            .iter()
+            .find(|f| f.path == p)
+            .unwrap_or_else(|| panic!("no {p} in {:?}", d.files.iter().map(|f| &f.path).collect::<Vec<_>>()))
+    };
     assert_eq!(find("Assets/Scripts/Player.cs").change, FileChange::Modified);
     assert_eq!(find("Assets/Scripts/DashAbility.cs").change, FileChange::Added);
     assert_eq!(find("Assets/Scripts/OldInput.cs").change, FileChange::Deleted);

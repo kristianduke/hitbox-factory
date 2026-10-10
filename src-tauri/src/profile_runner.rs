@@ -369,13 +369,7 @@ pub fn launch<H: Host>(host: &H, profile: RunProfile, place: Place, setup: bool)
             steps: profile
                 .steps
                 .iter()
-                .map(|s| StepRun {
-                    step: s.clone(),
-                    status: StepStatus::Waiting,
-                    exit_code: None,
-                    result: None,
-                    cost_usd: None,
-                })
+                .map(|s| StepRun { step: s.clone(), status: StepStatus::Waiting, exit_code: None, result: None, cost_usd: None })
                 .collect(),
             exit_code: None,
             error: None,
@@ -476,9 +470,7 @@ pub fn choose<H: Host>(host: &H, run_id: &str, option: &str) -> AppResult<()> {
         }
         live.approval.take().ok_or_else(|| AppError::Invalid("That run isn't waiting for a choice.".into()))?
     };
-    approval
-        .send(Answer::Pick(option.to_string()))
-        .map_err(|_| AppError::Invalid("That run isn't waiting for a choice.".into()))
+    approval.send(Answer::Pick(option.to_string())).map_err(|_| AppError::Invalid("That run isn't waiting for a choice.".into()))
 }
 
 /// Stop every run on a card (before its worktree goes).
@@ -639,21 +631,23 @@ fn execute<H: Host>(host: &H, plan: &Plan) -> Ending {
                     return Ending::Stopped;
                 }
             },
-            ProfileStep::Choice { name, options } => match wait_for_approval(host, id, i, name, &format!("{} or Cancel", options.join(", "))) {
-                Some(Answer::Pick(option)) => {
-                    set_result(host, id, i, option, None);
-                    step_moved(host, id, i, StepStatus::Done, None);
+            ProfileStep::Choice { name, options } => {
+                match wait_for_approval(host, id, i, name, &format!("{} or Cancel", options.join(", "))) {
+                    Some(Answer::Pick(option)) => {
+                        set_result(host, id, i, option, None);
+                        step_moved(host, id, i, StepStatus::Done, None);
+                    }
+                    // Only `choose` picks, and only at a choice step.
+                    Some(Answer::Continue(_)) | Some(Answer::Cancel) => {
+                        step_moved(host, id, i, StepStatus::Cancelled, None);
+                        return Ending::Cancelled;
+                    }
+                    None => {
+                        step_moved(host, id, i, StepStatus::Stopped, None);
+                        return Ending::Stopped;
+                    }
                 }
-                // Only `choose` picks, and only at a choice step.
-                Some(Answer::Continue(_)) | Some(Answer::Cancel) => {
-                    step_moved(host, id, i, StepStatus::Cancelled, None);
-                    return Ending::Cancelled;
-                }
-                None => {
-                    step_moved(host, id, i, StepStatus::Stopped, None);
-                    return Ending::Stopped;
-                }
-            },
+            }
             ProfileStep::Claude { name, prompt, model, budget_usd, allow_edits } => {
                 step_moved(host, id, i, StepStatus::Running, None);
                 let may = if *allow_edits { ", may edit files" } else { ", reading only" };
@@ -1290,4 +1284,3 @@ pub fn strip_ansi(text: &str) -> String {
 fn poisoned<T>(_: T) -> AppError {
     AppError::Other("Internal state lock was poisoned.".into())
 }
-

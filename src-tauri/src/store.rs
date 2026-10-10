@@ -10,10 +10,7 @@ use crate::error::{AppError, AppResult};
 use crate::models::*;
 
 pub fn now() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as f64)
-        .unwrap_or(0.0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
 }
 
 pub fn new_id() -> String {
@@ -29,14 +26,11 @@ fn enc<T: serde::Serialize>(v: &T) -> String {
     }
 }
 fn dec<T: serde::de::DeserializeOwned>(s: String) -> rusqlite::Result<T> {
-    serde_json::from_value(serde_json::Value::String(s.clone())).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-    })
+    serde_json::from_value(serde_json::Value::String(s.clone()))
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
 }
 fn dec_json<T: serde::de::DeserializeOwned>(s: String) -> rusqlite::Result<T> {
-    serde_json::from_str(&s).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-    })
+    serde_json::from_str(&s).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
 }
 
 fn required(value: &str, what: &str) -> AppResult<String> {
@@ -159,31 +153,61 @@ pub fn create_project(db: &Connection, input: NewProject, is_unity: bool) -> App
 pub fn update_project(db: &Connection, id: &str, p: ProjectPatch) -> AppResult<Project> {
     let mut sets: Vec<(&str, rusqlite::types::Value)> = Vec::new();
     use rusqlite::types::Value as V;
-    if let Some(v) = p.name { sets.push(("name", V::Text(required(&v, "The name")?))) }
-    if let Some(v) = p.key { sets.push(("key", V::Text(project_key(&v)?))) }
-    if let Some(v) = p.repo_path { sets.push(("repo_path", V::Text(required(&v, "The repository folder")?))) }
-    if let Some(v) = p.base_branch { sets.push(("base_branch", V::Text(required(&v, "The base branch")?))) }
-    if let Some(v) = p.billing { sets.push(("billing", V::Text(enc(&v)))) }
-    if let Some(v) = p.permission_mode { sets.push(("permission_mode", V::Text(enc(&v)))) }
+    if let Some(v) = p.name {
+        sets.push(("name", V::Text(required(&v, "The name")?)))
+    }
+    if let Some(v) = p.key {
+        sets.push(("key", V::Text(project_key(&v)?)))
+    }
+    if let Some(v) = p.repo_path {
+        sets.push(("repo_path", V::Text(required(&v, "The repository folder")?)))
+    }
+    if let Some(v) = p.base_branch {
+        sets.push(("base_branch", V::Text(required(&v, "The base branch")?)))
+    }
+    if let Some(v) = p.billing {
+        sets.push(("billing", V::Text(enc(&v))))
+    }
+    if let Some(v) = p.permission_mode {
+        sets.push(("permission_mode", V::Text(enc(&v))))
+    }
     if let Some(v) = p.allowed_tools {
         let cleaned: Vec<String> = v.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
         sets.push(("allowed_tools", V::Text(serde_json::to_string(&cleaned)?)))
     }
-    if let Some(v) = p.default_model { sets.push(("default_model", V::Text(required(&v, "The default model")?))) }
-    if let Some(v) = p.default_effort { sets.push(("default_effort", V::Text(required(&v, "The default effort")?))) }
+    if let Some(v) = p.default_model {
+        sets.push(("default_model", V::Text(required(&v, "The default model")?)))
+    }
+    if let Some(v) = p.default_effort {
+        sets.push(("default_effort", V::Text(required(&v, "The default effort")?)))
+    }
     if let Some(v) = p.max_concurrent {
         if !(1..=16).contains(&v) {
             return Err(AppError::Invalid("Concurrent agents must be between 1 and 16.".into()));
         }
         sets.push(("max_concurrent", V::Integer(v as i64)))
     }
-    if let Some(v) = p.mcp_config_path { sets.push(("mcp_config_path", v.map(V::Text).unwrap_or(V::Null))) }
-    if let Some(v) = p.brief { sets.push(("brief", V::Text(v))) }
-    if let Some(v) = p.budget_usd { sets.push(("budget_usd", v.map(V::Real).unwrap_or(V::Null))) }
-    if let Some(v) = p.active { sets.push(("active", V::Integer(v as i64))) }
-    if let Some(v) = p.push_after_merge { sets.push(("push_after_merge", V::Integer(v as i64))) }
-    if let Some(v) = p.use_worktrees { sets.push(("use_worktrees", V::Integer(v as i64))) }
-    if let Some(v) = p.review_instructions { sets.push(("review_instructions", V::Text(v.trim().to_string()))) }
+    if let Some(v) = p.mcp_config_path {
+        sets.push(("mcp_config_path", v.map(V::Text).unwrap_or(V::Null)))
+    }
+    if let Some(v) = p.brief {
+        sets.push(("brief", V::Text(v)))
+    }
+    if let Some(v) = p.budget_usd {
+        sets.push(("budget_usd", v.map(V::Real).unwrap_or(V::Null)))
+    }
+    if let Some(v) = p.active {
+        sets.push(("active", V::Integer(v as i64)))
+    }
+    if let Some(v) = p.push_after_merge {
+        sets.push(("push_after_merge", V::Integer(v as i64)))
+    }
+    if let Some(v) = p.use_worktrees {
+        sets.push(("use_worktrees", V::Integer(v as i64)))
+    }
+    if let Some(v) = p.review_instructions {
+        sets.push(("review_instructions", V::Text(v.trim().to_string())))
+    }
     apply_patch(db, "projects", id, sets)?;
     get_project(db, id)
 }
@@ -231,9 +255,7 @@ fn checkpoint_row(r: &Row) -> rusqlite::Result<Checkpoint> {
 }
 
 pub fn list_checkpoints(db: &Connection, project_id: &str) -> AppResult<Vec<Checkpoint>> {
-    let mut stmt = db.prepare(&format!(
-        "SELECT {CHECKPOINT_COLS} FROM checkpoints WHERE project_id = ?1 ORDER BY sort_order"
-    ))?;
+    let mut stmt = db.prepare(&format!("SELECT {CHECKPOINT_COLS} FROM checkpoints WHERE project_id = ?1 ORDER BY sort_order"))?;
     let rows = stmt.query_map([project_id], checkpoint_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -273,11 +295,10 @@ pub fn create_checkpoint(db: &Connection, project_id: &str, input: NewCheckpoint
     if let Some(after) = &input.after_checkpoint_id {
         check_link(db, project_id, None, after)?;
     }
-    let order: i32 = db.query_row(
-        "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM checkpoints WHERE project_id = ?1",
-        [project_id],
-        |r| r.get(0),
-    )?;
+    let order: i32 =
+        db.query_row("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM checkpoints WHERE project_id = ?1", [project_id], |r| {
+            r.get(0)
+        })?;
     let id = new_id();
     db.execute(
         "INSERT INTO checkpoints (id, project_id, name, description, sort_order, after_checkpoint_id, created_at)
@@ -291,15 +312,21 @@ pub fn update_checkpoint(db: &Connection, id: &str, p: CheckpointPatch) -> AppRe
     use rusqlite::types::Value as V;
     let current = get_checkpoint(db, id)?;
     let mut sets: Vec<(&str, V)> = Vec::new();
-    if let Some(v) = p.name { sets.push(("name", V::Text(required(&v, "The name")?))) }
-    if let Some(v) = p.description { sets.push(("description", V::Text(v))) }
+    if let Some(v) = p.name {
+        sets.push(("name", V::Text(required(&v, "The name")?)))
+    }
+    if let Some(v) = p.description {
+        sets.push(("description", V::Text(v)))
+    }
     if let Some(v) = p.after_checkpoint_id {
         if let Some(after) = &v {
             check_link(db, &current.project_id, Some(id), after)?;
         }
         sets.push(("after_checkpoint_id", v.map(V::Text).unwrap_or(V::Null)))
     }
-    if let Some(v) = p.completed_override { sets.push(("completed_override", V::Integer(v as i64))) }
+    if let Some(v) = p.completed_override {
+        sets.push(("completed_override", V::Integer(v as i64)))
+    }
     apply_patch(db, "checkpoints", id, sets)?;
     get_checkpoint(db, id)
 }
@@ -467,10 +494,7 @@ fn set_dependencies(db: &Connection, card_id: &str, project_id: &str, ids: &[Str
     }
     db.execute("DELETE FROM card_dependencies WHERE card_id = ?1", [card_id])?;
     for id in wanted {
-        db.execute(
-            "INSERT INTO card_dependencies (card_id, depends_on_card_id) VALUES (?1, ?2)",
-            params![card_id, id],
-        )?;
+        db.execute("INSERT INTO card_dependencies (card_id, depends_on_card_id) VALUES (?1, ?2)", params![card_id, id])?;
     }
     Ok(())
 }
@@ -558,22 +582,42 @@ pub fn update_card(db: &Connection, id: &str, p: CardPatch) -> AppResult<Card> {
     use rusqlite::types::Value as V;
     let current = get_card(db, id)?;
     let mut sets: Vec<(&str, V)> = Vec::new();
-    if let Some(v) = p.title { sets.push(("title", V::Text(required(&v, "The title")?))) }
-    if let Some(v) = p.kind { sets.push(("kind", V::Text(enc(&v)))) }
-    if let Some(v) = p.priority { sets.push(("priority", V::Text(enc(&v)))) }
-    if let Some(v) = p.prompt { sets.push(("prompt", V::Text(v))) }
-    if let Some(v) = p.details { sets.push(("details", V::Text(v))) }
-    if let Some(v) = p.acceptance { sets.push(("acceptance", V::Text(serde_json::to_string(&v)?))) }
-    if let Some(v) = p.tags { sets.push(("tags", V::Text(serde_json::to_string(&v)?))) }
+    if let Some(v) = p.title {
+        sets.push(("title", V::Text(required(&v, "The title")?)))
+    }
+    if let Some(v) = p.kind {
+        sets.push(("kind", V::Text(enc(&v))))
+    }
+    if let Some(v) = p.priority {
+        sets.push(("priority", V::Text(enc(&v))))
+    }
+    if let Some(v) = p.prompt {
+        sets.push(("prompt", V::Text(v)))
+    }
+    if let Some(v) = p.details {
+        sets.push(("details", V::Text(v)))
+    }
+    if let Some(v) = p.acceptance {
+        sets.push(("acceptance", V::Text(serde_json::to_string(&v)?)))
+    }
+    if let Some(v) = p.tags {
+        sets.push(("tags", V::Text(serde_json::to_string(&v)?)))
+    }
     if let Some(v) = p.checkpoint_id {
         if let Some(cp) = &v {
             check_checkpoint_in_project(db, &current.project_id, cp)?;
         }
         sets.push(("checkpoint_id", v.map(V::Text).unwrap_or(V::Null)))
     }
-    if let Some(v) = p.model { sets.push(("model", v.map(V::Text).unwrap_or(V::Null))) }
-    if let Some(v) = p.effort { sets.push(("effort", v.map(V::Text).unwrap_or(V::Null))) }
-    if let Some(v) = p.budget_usd { sets.push(("budget_usd", v.map(V::Real).unwrap_or(V::Null))) }
+    if let Some(v) = p.model {
+        sets.push(("model", v.map(V::Text).unwrap_or(V::Null)))
+    }
+    if let Some(v) = p.effort {
+        sets.push(("effort", v.map(V::Text).unwrap_or(V::Null)))
+    }
+    if let Some(v) = p.budget_usd {
+        sets.push(("budget_usd", v.map(V::Real).unwrap_or(V::Null)))
+    }
     let tx = db.unchecked_transaction()?;
     if let Some(deps) = &p.depends_on {
         set_dependencies(&tx, id, &current.project_id, deps)?;
@@ -616,9 +660,7 @@ pub fn move_card(db: &Connection, id: &str, status: CardStatus, index: i32) -> A
 
     let tx = db.unchecked_transaction()?;
     let mut ids: Vec<String> = {
-        let mut stmt = tx.prepare(
-            "SELECT id FROM cards WHERE project_id = ?1 AND status = ?2 AND id != ?3 ORDER BY position",
-        )?;
+        let mut stmt = tx.prepare("SELECT id FROM cards WHERE project_id = ?1 AND status = ?2 AND id != ?3 ORDER BY position")?;
         let rows = stmt.query_map(params![card.project_id, enc(&status), id], |r| r.get::<_, String>(0))?;
         rows.collect::<Result<_, _>>()?
     };
@@ -635,9 +677,8 @@ pub fn move_card(db: &Connection, id: &str, status: CardStatus, index: i32) -> A
         )?;
         // Close the gap in the column it left.
         let mut stmt = tx.prepare("SELECT id FROM cards WHERE project_id = ?1 AND status = ?2 ORDER BY position")?;
-        let left: Vec<String> = stmt
-            .query_map(params![card.project_id, enc(&card.status)], |r| r.get(0))?
-            .collect::<Result<_, _>>()?;
+        let left: Vec<String> =
+            stmt.query_map(params![card.project_id, enc(&card.status)], |r| r.get(0))?.collect::<Result<_, _>>()?;
         drop(stmt);
         for (i, cid) in left.iter().enumerate() {
             tx.execute("UPDATE cards SET position = ?1 WHERE id = ?2", params![i as i32, cid])?;
@@ -670,9 +711,7 @@ pub fn list_attention_cards(db: &Connection) -> AppResult<Vec<AttentionCard>> {
     let mut cards = Vec::new();
     for p in list_projects(db)? {
         cards.extend(
-            list_cards(db, &p.id)?
-                .into_iter()
-                .filter(|c| matches!(c.status, CardStatus::NeedsInput | CardStatus::Review)),
+            list_cards(db, &p.id)?.into_iter().filter(|c| matches!(c.status, CardStatus::NeedsInput | CardStatus::Review)),
         );
     }
     cards.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
@@ -718,7 +757,8 @@ fn label(s: CardStatus) -> &'static str {
 
 // ----------------------------------------------------------------- batches
 
-const BATCH_COLS: &str = "b.id, b.project_id, b.name, b.notes,      (SELECT COUNT(*) FROM cards c WHERE c.batch_id = b.id), b.created_at";
+const BATCH_COLS: &str =
+    "b.id, b.project_id, b.name, b.notes,      (SELECT COUNT(*) FROM cards c WHERE c.batch_id = b.id), b.created_at";
 
 fn batch_row(r: &Row) -> rusqlite::Result<Batch> {
     Ok(Batch {
@@ -764,8 +804,12 @@ pub fn update_batch(db: &Connection, id: &str, p: BatchPatch) -> AppResult<Batch
     use rusqlite::types::Value as V;
     get_batch(db, id)?;
     let mut sets: Vec<(&str, V)> = Vec::new();
-    if let Some(v) = p.name { sets.push(("name", V::Text(required(&v, "The name")?))) }
-    if let Some(v) = p.notes { sets.push(("notes", V::Text(v))) }
+    if let Some(v) = p.name {
+        sets.push(("name", V::Text(required(&v, "The name")?)))
+    }
+    if let Some(v) = p.notes {
+        sets.push(("notes", V::Text(v)))
+    }
     apply_patch(db, "batches", id, sets)?;
     get_batch(db, id)
 }
@@ -840,13 +884,7 @@ fn back_to_done(db: &Connection, project_id: &str, ids: &[String]) -> AppResult<
 const ASK_CONVERSATION_COLS: &str = "id, project_id, title, created_at, updated_at";
 
 fn ask_conversation_row(r: &Row) -> rusqlite::Result<AskConversation> {
-    Ok(AskConversation {
-        id: r.get(0)?,
-        project_id: r.get(1)?,
-        title: r.get(2)?,
-        created_at: r.get(3)?,
-        updated_at: r.get(4)?,
-    })
+    Ok(AskConversation { id: r.get(0)?, project_id: r.get(1)?, title: r.get(2)?, created_at: r.get(3)?, updated_at: r.get(4)? })
 }
 
 /// The project's Ask conversations, the one asked in last first.
@@ -860,13 +898,9 @@ pub fn list_ask_conversations(db: &Connection, project_id: &str) -> AppResult<Ve
 }
 
 pub fn get_ask_conversation(db: &Connection, id: &str) -> AppResult<AskConversation> {
-    db.query_row(
-        &format!("SELECT {ASK_CONVERSATION_COLS} FROM ask_conversations WHERE id = ?1"),
-        [id],
-        ask_conversation_row,
-    )
-    .optional()?
-    .ok_or_else(|| AppError::NotFound("That conversation no longer exists.".into()))
+    db.query_row(&format!("SELECT {ASK_CONVERSATION_COLS} FROM ask_conversations WHERE id = ?1"), [id], ask_conversation_row)
+        .optional()?
+        .ok_or_else(|| AppError::NotFound("That conversation no longer exists.".into()))
 }
 
 /// A conversation's turns, oldest first.
@@ -883,19 +917,12 @@ pub fn list_ask_turns(db: &Connection, conversation_id: &str) -> AppResult<Vec<A
 
 /// Ready a conversation for `question`: made, titled after it, if it's new.
 /// Returns the session the question resumes, if any.
-pub fn start_ask_turn(
-    db: &Connection,
-    project_id: &str,
-    conversation_id: &str,
-    question: &str,
-) -> AppResult<Option<String>> {
+pub fn start_ask_turn(db: &Connection, project_id: &str, conversation_id: &str, question: &str) -> AppResult<Option<String>> {
     get_project(db, project_id)?;
     let found: Option<(String, Option<String>)> = db
-        .query_row(
-            "SELECT project_id, session_id FROM ask_conversations WHERE id = ?1",
-            [conversation_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
+        .query_row("SELECT project_id, session_id FROM ask_conversations WHERE id = ?1", [conversation_id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .optional()?;
     match found {
         Some((owner, _)) if owner != project_id => {
