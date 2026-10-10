@@ -51,9 +51,16 @@ export function KanbanCard({
         className,
       )}
     >
-      {corner && <div className="float-right ml-2 empty:hidden">{corner}</div>}
+      {corner && (
+        <div
+          data-corner
+          className={cx('float-right ml-2 flex items-center empty:hidden', (code || codeAside) ? 'h-4' : 'h-5')}
+        >
+          {corner}
+        </div>
+      )}
       {(code || codeAside) && (
-        <p className="flex items-center gap-1.5 font-mono text-[10px] tracking-wider text-fg-faint">
+        <p className="flex h-4 items-center gap-1.5 font-mono text-[10px] tracking-wider text-fg-faint">
           {code && <span>{code}</span>}
           {codeAside}
         </p>
