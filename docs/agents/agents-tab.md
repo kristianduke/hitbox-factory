@@ -7,7 +7,7 @@ The Agents tab in the top bar shows every agent run across all projects.
 The left side lists runs: **Working now** first, then earlier ones. Pick one to read its transcript, live while it runs. The header shows how many agents are working. Plan usage meters sit at the bottom of the list (see [Usage](../tabs/usage.md)).
 
 For the open run you can:
-- read the transcript: what the agent said, the tools it used and its final report,
+- read the transcript: what the agent said, the tools it used and its final report. Each entry shows the local time it happened (HH:MM:SS), with a date line where a run crosses into a new day,
 - send it a message (Enter to send) while it runs,
 - Stop it,
 - open its card or its Changes.

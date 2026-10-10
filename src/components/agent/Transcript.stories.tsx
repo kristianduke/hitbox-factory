@@ -22,10 +22,16 @@ const needsInput = [prompt, ...(needsInputJson as TranscriptItem[])]
 const budget = [prompt, ...(budgetJson as TranscriptItem[])]
 const crashed = [prompt, ...(crashedJson as TranscriptItem[])]
 
+/** Fake times for plain fixture items: a few seconds apart, ending now. */
+const timed = (items: TranscriptItem[], step = 4000) => {
+  const start = Date.now() - items.length * step
+  return items.map((_, i) => start + i * step)
+}
+
 const meta = {
   title: 'Agent/Transcript',
   component: Transcript,
-  args: { items: complete, className: 'w-[44rem]' },
+  args: { items: complete, times: timed(complete), className: 'w-[44rem]' },
   parameters: { layout: 'padded' },
 } satisfies Meta<typeof Transcript>
 
@@ -44,14 +50,14 @@ export const Complete: Story = {
 }
 
 export const NeedsInput: Story = {
-  args: { items: needsInput },
+  args: { items: needsInput, times: timed(needsInput) },
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).getByText('Stopped with questions')).toBeInTheDocument()
   },
 }
 
 export const BudgetExceeded: Story = {
-  args: { items: budget },
+  args: { items: budget, times: timed(budget) },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await expect(canvas.getByText('Run failed')).toBeInTheDocument()
@@ -68,13 +74,21 @@ export const Crashed: Story = {
   },
 }
 
+const midRun: TranscriptItem[] = [
+  ...complete.slice(0, 4),
+  { type: 'user_message', text: 'Also put the word FILES before the number.' },
+  ...complete.slice(4),
+]
+
 export const WithMessageMidRun: Story = {
+  args: { items: midRun, times: timed(midRun) },
+}
+
+/** A run that crosses midnight gets a date line where the day changes. */
+export const AcrossDays: Story = {
   args: {
-    items: [
-      ...complete.slice(0, 4),
-      { type: 'user_message', text: 'Also put the word FILES before the number.' },
-      ...complete.slice(4),
-    ],
+    items: complete,
+    times: timed(complete, 3 * 3600_000).map((t) => t - 24 * 3600_000),
   },
 }
 
@@ -87,9 +101,12 @@ function Replay() {
     return () => clearTimeout(t)
   }, [n])
   const done = n >= complete.length
+  // Stamp each step as it arrives.
+  const [times, setTimes] = useState<number[]>([Date.now()])
+  useEffect(() => setTimes((t) => (t.length < n ? [...t, Date.now()] : t)), [n])
   return (
     <div className="h-[28rem] w-[44rem] overflow-y-auto border border-line p-3">
-      <Transcript items={complete.slice(0, n)} live={!done} />
+      <Transcript items={complete.slice(0, n)} times={times.slice(0, n)} live={!done} />
     </div>
   )
 }

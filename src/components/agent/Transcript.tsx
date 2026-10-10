@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Bot,
@@ -28,9 +28,21 @@ type ToolResult = Extract<Item, { type: 'tool_result' }>
  * A run, step by step: what the agent said, the tools it used (collapsed to
  * one line each, results tucked inside), messages sent to it, and how it
  * ended. `live` adds a working indicator and follows new steps as they
- * arrive, unless you've scrolled up to read.
+ * arrive, unless you've scrolled up to read. With `times`, each entry shows
+ * its local time in a left gutter, and a date line marks each new day.
  */
-export function Transcript({ items, live = false, className }: { items: Item[]; live?: boolean; className?: string }) {
+export function Transcript({
+  items,
+  times,
+  live = false,
+  className,
+}: {
+  items: Item[]
+  /** When each item happened (ms since epoch), parallel to `items`. Omit for no timestamps. */
+  times?: number[]
+  live?: boolean
+  className?: string
+}) {
   const results = new Map<string, ToolResult>()
   for (const i of items) if (i.type === 'tool_result') results.set(i.toolUseId, i)
 
@@ -44,9 +56,39 @@ export function Transcript({ items, live = false, className }: { items: Item[]; 
   }, [items.length, stick])
 
   let firstMessage = true
+  let lastDay = ''
   return (
     <div className={cx('flex flex-col gap-2', className)}>
       {items.map((item, i) => {
+        const node = render(item, i)
+        if (node === null || times?.[i] === undefined) return node
+        const at = times[i]
+        const day = formatDay(at)
+        const newDay = day !== lastDay && lastDay !== ''
+        lastDay = day
+        return (
+          <Fragment key={i}>
+            {newDay && <p className="py-1 text-center font-mono text-[11px] text-fg-faint">{day}</p>}
+            <div className="flex items-start gap-2">
+              <time dateTime={new Date(at).toISOString()} className="w-[8ch] shrink-0 pt-1.5 font-mono text-[11px] text-fg-faint tabular-nums" title={new Date(at).toLocaleString()}>
+                {formatClock(at)}
+              </time>
+              <div className="min-w-0 flex-1">{node}</div>
+            </div>
+          </Fragment>
+        )
+      })}
+      {live && (
+        <p role="status" className="flex items-center gap-2 py-1 text-xs text-fg-faint">
+          <LoaderCircle size={13} strokeWidth={1.75} className="animate-spin text-accent" aria-hidden="true" />
+          Working…
+        </p>
+      )}
+      <div ref={endRef} />
+    </div>
+  )
+
+  function render(item: Item, i: number): React.ReactNode {
         switch (item.type) {
           case 'started':
             return <Started key={i} model={item.model} />
@@ -82,17 +124,13 @@ export function Transcript({ items, live = false, className }: { items: Item[]; 
           default:
             return null
         }
-      })}
-      {live && (
-        <p role="status" className="flex items-center gap-2 py-1 text-xs text-fg-faint">
-          <LoaderCircle size={13} strokeWidth={1.75} className="animate-spin text-accent" aria-hidden="true" />
-          Working…
-        </p>
-      )}
-      <div ref={endRef} />
-    </div>
-  )
+  }
 }
+
+const clockFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
+const formatClock = (at: number) => clockFormat.format(at)
+const formatDay = (at: number) => dayFormat.format(at)
 
 function Started({ model }: { model: string }) {
   return (
