@@ -109,6 +109,9 @@ pub struct Project {
     pub active: bool,
     /// Push the base branch to `origin` after each approved merge.
     pub push_after_merge: bool,
+    /// Each card gets its own worktree. Off: agents work in `repo_path`
+    /// itself, on the card's branch, one at a time.
+    pub use_worktrees: bool,
     #[specta(type = specta_typescript::Number)]
     pub created_at: f64,
     #[specta(type = specta_typescript::Number)]
@@ -162,6 +165,8 @@ pub struct ProjectPatch {
     pub active: Option<bool>,
     #[serde(default)]
     pub push_after_merge: Option<bool>,
+    #[serde(default)]
+    pub use_worktrees: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Type, Clone, Debug)]

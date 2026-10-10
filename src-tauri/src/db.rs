@@ -277,6 +277,8 @@ pub fn migrations() -> Migrations<'static> {
         CREATE INDEX ask_turns_conversation ON ask_turns(conversation_id, asked_at);
         "#,
     ),
+    // Worktrees off: agents work in the project folder itself, one at a time.
+    M::up("ALTER TABLE projects ADD COLUMN use_worktrees INTEGER NOT NULL DEFAULT 1;"),
     ])
 }
 

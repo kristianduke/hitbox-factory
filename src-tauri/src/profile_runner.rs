@@ -533,8 +533,9 @@ enum Answer {
 /// Files, setup, then the steps in order.
 fn execute<H: Host>(host: &H, plan: &Plan) -> Ending {
     let id = &plan.run_id;
-    // The main folder is where they're copied from: nothing to do there.
-    if plan.card_id.is_some() {
+    // The main folder is where they're copied from: nothing to do there (and a
+    // card that ran without a worktree runs in the main folder).
+    if plan.card_id.is_some() && plan.folder != plan.repo {
         copy_local_files(host, plan);
     }
 

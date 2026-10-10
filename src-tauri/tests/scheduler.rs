@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use hitbox_factory_lib::models::*;
-use hitbox_factory_lib::scheduler::{has_slot, plan_starts, waiting_on, SchedulerInput};
+use hitbox_factory_lib::scheduler::{folder_free, has_slot, plan_starts, waiting_on, SchedulerInput};
 
 fn project(id: &str, max: i32) -> Project {
     Project {
@@ -23,6 +23,7 @@ fn project(id: &str, max: i32) -> Project {
         budget_usd: None,
         active: true,
         push_after_merge: false,
+        use_worktrees: true,
         created_at: 0.0,
         updated_at: 0.0,
     }
@@ -253,4 +254,48 @@ fn start_now_and_the_scheduler_agree_on_a_slot() {
         let i = input(vec![p.clone()], vec![], vec![card("q", "p", Queued, None, 0)], max, &[("p", running)]);
         assert_eq!(has_slot(max, &p, &i.running), !plan_starts(&i).is_empty(), "max {max}, project {project_max}, running {running}");
     }
+}
+
+fn without_worktrees(id: &str, max: i32) -> Project {
+    Project { use_worktrees: false, ..project(id, max) }
+}
+
+/// A card that ran in the project folder, so has its branch checked out there.
+fn in_folder(mut c: Card) -> Card {
+    c.worktree_path = Some("C:/game".into());
+    c.branch = Some(format!("factory/{}", c.id));
+    c
+}
+
+#[test]
+fn without_worktrees_one_agent_runs_whatever_the_limit() {
+    let running = |r: &[(&str, i32)]| r.iter().map(|(p, n)| (p.to_string(), *n)).collect::<HashMap<_, _>>();
+    let p = without_worktrees("p", 4);
+    assert!(has_slot(4, &p, &running(&[])));
+    assert!(!has_slot(4, &p, &running(&[("p", 1)])));
+
+    let cards = vec![card("a", "p", Queued, None, 0), card("b", "p", Queued, None, 1)];
+    assert_eq!(plan_starts(&input(vec![p.clone()], vec![], cards.clone(), 4, &[])), vec!["a".to_string()]);
+    assert!(plan_starts(&input(vec![p], vec![], cards, 4, &[("p", 1)])).is_empty());
+}
+
+#[test]
+fn a_card_holding_the_folder_keeps_it_until_done() {
+    let p = without_worktrees("p", 4);
+    let queued = card("b", "p", Queued, None, 1);
+    let mut cards = vec![in_folder(card("a", "p", Review, None, 0)), queued.clone()];
+    assert!(!folder_free(&p, &queued, &cards));
+    assert!(plan_starts(&input(vec![p.clone()], vec![], cards.clone(), 4, &[])).is_empty(), "a is in Review on its branch");
+
+    // The holder itself may start again (sent back to Queued, say).
+    cards[0].status = Queued;
+    assert!(folder_free(&p, &cards[0].clone(), &cards));
+
+    cards[0].status = Done;
+    assert!(folder_free(&p, &queued, &cards));
+    assert_eq!(plan_starts(&input(vec![p.clone()], vec![], cards.clone(), 4, &[])), vec!["b".to_string()]);
+
+    // With worktrees on, a card left in the folder doesn't block anything.
+    cards[0].status = Review;
+    assert!(folder_free(&project("p", 4), &queued, &cards));
 }

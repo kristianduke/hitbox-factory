@@ -61,7 +61,7 @@ fn project_key(value: &str) -> AppResult<String> {
 
 const PROJECT_COLS: &str = "id, name, key, repo_path, base_branch, billing, permission_mode, allowed_tools, \
      default_model, default_effort, max_concurrent, mcp_config_path, brief, budget_usd, active, \
-     created_at, updated_at, push_after_merge";
+     created_at, updated_at, push_after_merge, use_worktrees";
 
 fn project_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -83,6 +83,7 @@ fn project_row(r: &Row) -> rusqlite::Result<Project> {
         created_at: r.get(15)?,
         updated_at: r.get(16)?,
         push_after_merge: r.get(17)?,
+        use_worktrees: r.get(18)?,
     })
 }
 
@@ -180,6 +181,7 @@ pub fn update_project(db: &Connection, id: &str, p: ProjectPatch) -> AppResult<P
     if let Some(v) = p.budget_usd { sets.push(("budget_usd", v.map(V::Real).unwrap_or(V::Null))) }
     if let Some(v) = p.active { sets.push(("active", V::Integer(v as i64))) }
     if let Some(v) = p.push_after_merge { sets.push(("push_after_merge", V::Integer(v as i64))) }
+    if let Some(v) = p.use_worktrees { sets.push(("use_worktrees", V::Integer(v as i64))) }
     apply_patch(db, "projects", id, sets)?;
     get_project(db, id)
 }

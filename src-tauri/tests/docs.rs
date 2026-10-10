@@ -107,11 +107,11 @@ fn card_agents_are_told_about_the_docs() {
     )
     .unwrap();
 
-    let with = prompt::working_rules(&project, "factory/fgt-1", true);
+    let with = prompt::working_rules(&project, "factory/fgt-1", true, true);
     assert!(with.contains("docs are markdown pages in `docs/`"), "{with}");
     assert!(with.contains("update or add pages there"), "{with}");
 
-    let without = prompt::working_rules(&project, "factory/fgt-1", false);
+    let without = prompt::working_rules(&project, "factory/fgt-1", true, false);
     assert!(without.contains("If the card asks for docs"), "{without}");
     assert!(!without.contains("update or add pages there"), "{without}");
 

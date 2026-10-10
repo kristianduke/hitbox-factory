@@ -31,15 +31,16 @@ pub const REPORT_SCHEMA: &str = r#"{
   "required": ["status", "summary", "questions"]
 }"#;
 
-/// Appended to Claude Code's own system prompt for every run. `has_docs`:
-/// the card's worktree has a docs folder.
-pub fn working_rules(project: &Project, branch: &str, has_docs: bool) -> String {
+/// Appended to Claude Code's own system prompt for every run. `in_worktree`:
+/// the run has its own worktree, not the project folder. `has_docs`: the
+/// folder it runs in has a docs folder.
+pub fn working_rules(project: &Project, branch: &str, in_worktree: bool, has_docs: bool) -> String {
     format!(
         "You are an engineer working through a planned task (a \"card\") in Hitbox Factory, an app that hands \
 cards to agents and has people review the results. Nobody is watching live: work autonomously.
 
 How to work:
-- You are in a git worktree on branch `{branch}`, made for this card. Stay inside it.
+- {place}
 - Do exactly what the card asks, no more. Note unrelated problems in `followUps` instead of fixing them.
 - Commit your work on this branch with clear messages as you reach sensible points, and before you finish.
   Never push, never switch branches, never touch other branches.
@@ -54,6 +55,13 @@ Ask specific questions, offer concrete options where there are obvious ones, and
 Small, reversible choices are yours; make them and mention them in the summary.
 
 When done (status `complete`): summarise what changed, and in `testingNotes` tell the person how to check it{unity}.",
+        place = if in_worktree {
+            format!("You are in a git worktree on branch `{branch}`, made for this card. Stay inside it.")
+        } else {
+            format!(
+                "You are in the project's own folder, on branch `{branch}`, made for this card. Stay inside it, and stay on this branch."
+            )
+        },
         docs = if has_docs {
             format!(
                 "- The project's docs are markdown pages in `{DOCS_DIR}/` (the app shows them in its Docs tab). Read the \

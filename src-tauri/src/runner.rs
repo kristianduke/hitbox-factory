@@ -1,6 +1,7 @@
 //! Running cards through headless Claude Code.
 //!
-//! One `claude -p` process per run, in the card's git worktree, speaking
+//! One `claude -p` process per run, in the card's git worktree (or, for a
+//! project without worktrees, the project folder on the card's branch), speaking
 //! stream-json both ways: stdin stays open while it works (so people can send
 //! messages into a live run) and is closed at its first `result`. That isn't
 //! always the end: a turn that leaves background tasks or subagents going
@@ -82,7 +83,7 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
     }
 
     // Gather everything under one short lock.
-    let (project, card, settings, checkpoint, prior, (deps, waiting)) = {
+    let (project, card, settings, checkpoint, prior, (deps, waiting), holder) = {
         let db = state.db()?;
         let card = store::get_card(&db, card_id)?;
         let project = store::get_project(&db, &card.project_id)?;
@@ -91,7 +92,9 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
         let checkpoint = card.checkpoint_id.as_ref().and_then(|id| checkpoints.iter().find(|c| &c.id == id)).cloned();
         let prior = prior_work(&db, &project.id, checkpoint.as_ref(), &checkpoints)?;
         let deps = dependency_work(&db, &card)?;
-        (project, card, settings, checkpoint, prior, deps)
+        let cards = store::list_cards(&db, &project.id)?;
+        let holder = crate::scheduler::folder_holder(&project, &cards).filter(|h| h.id != card.id).map(|h| h.code.clone());
+        (project, card, settings, checkpoint, prior, deps, holder)
     };
 
     let (kind, prompt_text, resume) = match instruction {
@@ -142,14 +145,28 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
         (a, b) => a.or(b),
     };
 
-    // The card's worktree and branch.
+    // The card's worktree and branch. A card keeps the place it started in;
+    // a new one follows the project's setting: its own worktree, or the
+    // project folder itself.
     let branch = card.branch.clone().unwrap_or_else(|| git::card_branch(&card.code, &card.id));
-    let worktree = card
-        .worktree_path
-        .clone()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| state.data_dir.join("worktrees").join(&project.id).join(card.code.to_lowercase()));
-    git::ensure_worktree(Path::new(&project.repo_path), &worktree, &branch, &project.base_branch)?;
+    let worktree = card.worktree_path.clone().map(PathBuf::from).unwrap_or_else(|| {
+        if project.use_worktrees {
+            state.data_dir.join("worktrees").join(&project.id).join(card.code.to_lowercase())
+        } else {
+            PathBuf::from(&project.repo_path)
+        }
+    });
+    let in_main = worktree == Path::new(&project.repo_path);
+    if in_main {
+        if let Some(code) = holder {
+            return Err(AppError::Invalid(format!(
+                "{code} is using the project folder. Approve it or move it to Done first."
+            )));
+        }
+        git::ensure_main_on_branch(&worktree, &branch, &project.base_branch)?;
+    } else {
+        git::ensure_worktree(Path::new(&project.repo_path), &worktree, &branch, &project.base_branch)?;
+    }
 
     let model = card.model.clone().unwrap_or_else(|| project.default_model.clone());
     let effort = card.effort.clone().unwrap_or_else(|| project.default_effort.clone());
@@ -160,7 +177,7 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
         .args(["-p", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json"])
         .args(["--model", &model, "--effort", &effort])
         .args(["--json-schema", prompt::REPORT_SCHEMA])
-        .args(["--append-system-prompt", &prompt::working_rules(&project, &branch, crate::docs::has_docs(&worktree))]);
+        .args(["--append-system-prompt", &prompt::working_rules(&project, &branch, !in_main, crate::docs::has_docs(&worktree))]);
     if let Some(session) = &resume {
         cmd.args(["--resume", session]);
     }
@@ -387,10 +404,15 @@ pub fn approve(app: &AppHandle, card_id: &str) -> AppResult<()> {
     // rewrite them while they're committed.
     crate::profile_runner::stop_card(app, card_id);
 
-    // A folder git no longer knows (left by an approval that merged but
-    // couldn't delete it) has nothing to commit.
-    if git::is_worktree(repo, &worktree) {
-        git::commit_leftovers(&worktree, &format!("{}: changes left uncommitted at approval", card.code))?;
+    let leftovers = format!("{}: changes left uncommitted at approval", card.code);
+    if worktree == repo {
+        // It ran in the project folder: commit there, and go back to the base
+        // branch to merge.
+        git::leave_card_branch(repo, &branch, &project.base_branch, &leftovers)?;
+    } else if git::is_worktree(repo, &worktree) {
+        // A folder git no longer knows (left by an approval that merged but
+        // couldn't delete it) has nothing to commit.
+        git::commit_leftovers(&worktree, &leftovers)?;
     }
     let message = format!("Merge {}: {}", card.code, card.title);
     match git::merge_into_base(repo, &project.base_branch, &branch, &message)? {
@@ -432,7 +454,9 @@ pub fn approve(app: &AppHandle, card_id: &str) -> AppResult<()> {
 
 /// The merge is in: record it, take the card's worktree down and mark it
 /// Done. From here nothing fails the approval: a worktree folder that can't
-/// be deleted is noted on the card and left behind. Returns the merge commit.
+/// be deleted is noted on the card and left behind. A card that ran in the
+/// project folder (`worktree` is `repo`) only loses its branch; the folder
+/// stays. Returns the merge commit.
 pub fn finish_approval(
     db: &Mutex<rusqlite::Connection>,
     repo: &Path,
@@ -449,7 +473,13 @@ pub fn finish_approval(
         git::MergeOutcome::Merged => git::rev_parse(repo, "HEAD").ok(),
         _ => git::merge_commit_for(repo, &project.base_branch, branch).ok().flatten(),
     };
-    let removed = remove_worktree_retrying(repo, worktree, branch);
+    let removed = if worktree == repo {
+        // Merged by now, so `-d` takes it; if not, the branch just stays.
+        let _ = git::delete_merged_branch(repo, branch);
+        Ok(())
+    } else {
+        remove_worktree_retrying(repo, worktree, branch)
+    };
     let db = db.lock().map_err(poisoned)?;
     crate::profile_store::forget_setups(&db, card_id)?;
     run_store::set_merged_commit(&db, card_id, merged.as_deref())?;
