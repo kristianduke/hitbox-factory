@@ -318,7 +318,7 @@ function RunTile({
           <Spinner label="Loading transcript…" />
         ) : (
           // Capped so one or two agents on a wide screen don't run lines edge to edge.
-          <Transcript items={(events.data ?? []).map((e) => e.item)} live className="mx-auto max-w-3xl" />
+          <Transcript items={(events.data ?? []).map((e) => e.item)} times={(events.data ?? []).map((e) => e.at)} live className="mx-auto max-w-3xl" />
         )}
       </div>
       <ChangesOverlay run={run} diff={changes.diff} open={changes.open} onClose={() => changes.setOpen(false)} />
@@ -395,7 +395,7 @@ function RunDetail({ run, project }: { run: Run; project: string }) {
         {events.isPending ? (
           <Spinner label="Loading transcript…" />
         ) : (
-          <Transcript items={(events.data ?? []).map((e) => e.item)} live={live} className="mx-auto max-w-3xl" />
+          <Transcript items={(events.data ?? []).map((e) => e.item)} times={(events.data ?? []).map((e) => e.at)} live={live} className="mx-auto max-w-3xl" />
         )}
         {run.error && !live && (
           <p className="mx-auto mt-3 max-w-3xl text-xs text-fg-muted">{run.error}</p>
