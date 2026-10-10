@@ -511,7 +511,6 @@ export class MockBackend {
         return { kind: 'queued', waitingOn: [], holder }
       }
       // Without worktrees the agent works in the folder itself: it must be clean.
-      const project = this.projects.find((p) => p.id === c.projectId)!
       if (!project.useWorktrees && this.mainChanges.get(c.projectId)?.files.length)
         this.fail('The project folder has uncommitted changes. Commit or stash them, then start the card.', 'main_dirty')
       return { kind: 'started', run: this.startRun(c, c.sessionId ? 'answer' : 'initial') }
