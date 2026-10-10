@@ -8,8 +8,16 @@ use hitbox_factory_lib::diff::{merged_diff, parse_unified, worktree_diff};
 use hitbox_factory_lib::git::{self, git, MergeOutcome};
 use hitbox_factory_lib::models::*;
 
+const FIXED_DATE: &str = "2026-01-01T12:00:00+00:00";
+
 fn sh(dir: &Path, args: &[&str]) -> String {
-    let out = git(dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap();
+    // Fixed identity and dates so commit hashes (and the card.json fixture) are stable.
+    let out = git(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .envs([("GIT_AUTHOR_DATE", FIXED_DATE), ("GIT_COMMITTER_DATE", FIXED_DATE)])
+        .args(args)
+        .output()
+        .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
