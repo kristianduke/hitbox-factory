@@ -1240,18 +1240,34 @@ export const Inbox: Story = {
 
 /** Select several (Ctrl-click), queue them in one go; ones that can't move are reported. */
 export const BoardQueueSelected: Story = {
-  args: { path: '/projects/fighter' },
+  args: {
+    path: '/projects/fighter',
+    seed: (b) => {
+      seedDemo(b)
+      b.cards.push(makeCard({ id: 'c23', projectId: 'fighter', number: 23, title: 'Credits roll', status: 'needs_input', position: 23 }))
+    },
+  },
   play: async () => {
     const user = userEvent.setup()
     const cardEl = async (title: string) => (await page().findByText(title)).closest('[role="button"]') as HTMLElement
+    // Needs input can't be queued by hand.
     await user.keyboard('{Control>}')
-    await user.click(await cardEl('Main menu')) // backlog → can queue
-    await user.click(await cardEl('Pause menu')) // running → can't
+    await user.click(await cardEl('Save system'))
+    await user.click(await cardEl('Credits roll'))
     await user.keyboard('{/Control}')
     const bar = page().getByRole('toolbar', { name: 'Selected cards' })
     await expect(within(bar).getByText('2 selected')).toBeInTheDocument()
     await user.click(within(bar).getByRole('button', { name: 'Queue' }))
-    await expect(await page().findByText("1 moved to Queued; 1 can't go there by hand.")).toBeInTheDocument()
+    await expect(await page().findByText("0 moved to Queued; 2 can't go there by hand.")).toBeInTheDocument()
+
+    // A pick in another column starts the selection over there.
+    await user.keyboard('{Control>}')
+    await user.click(await cardEl('Pause menu'))
+    await user.click(await cardEl('Main menu'))
+    await user.keyboard('{/Control}')
+    await expect(within(page().getByRole('toolbar', { name: 'Selected cards' })).getByText('1 selected')).toBeInTheDocument()
+    await user.click(within(page().getByRole('toolbar', { name: 'Selected cards' })).getByRole('button', { name: 'Queue' }))
+    await expect(await page().findByText('1 card moved to Queued.')).toBeInTheDocument()
     const queued = page().getByRole('region', { name: 'Queued' })
     await waitFor(() => expect(within(queued).getByText('Main menu')).toBeInTheDocument())
     await expect(page().queryByRole('toolbar', { name: 'Selected cards' })).toBeNull()
@@ -1526,6 +1542,86 @@ export const BoardApproveBlockedStash: Story = {
     await approvedAfter('stash')
     const done = page().getByRole('region', { name: 'Done' })
     await waitFor(() => expect(within(done).getByText('Hello file')).toBeInTheDocument())
+  },
+}
+
+/** A second card in Review, after Hello file. */
+const secondReview = (b: MockBackend) =>
+  b.cards.push(makeCard({ id: 'c22', projectId: 'fighter', number: 22, title: 'Round timer', status: 'review', position: 22 }))
+
+/** Selects both Review cards and drops them on Done together (Space, →, Space): one confirm for both. */
+async function dropSelectionOnDone() {
+  const user = userEvent.setup()
+  await user.keyboard('{Control>}')
+  await user.click(await boardCard('Hello file'))
+  await user.click(await boardCard('Round timer'))
+  await user.keyboard('{/Control}')
+  await expect(within(page().getByRole('toolbar', { name: 'Selected cards' })).getByText('2 selected')).toBeInTheDocument()
+  ;(await boardCard('Hello file')).focus()
+  await userEvent.keyboard(' ')
+  await userEvent.keyboard('{ArrowRight}')
+  await expect(column('Done')).toHaveAttribute('data-drop-zone', 'true')
+  await userEvent.keyboard(' ')
+  const dialog = await page().findByRole('dialog', { name: 'Merge 2 cards?' })
+  await expect(within(dialog).getByText(/merge into main one at a time/)).toBeInTheDocument()
+  const list = within(dialog).getByRole('list', { name: 'Cards to merge' })
+  await expect(within(list).getByText('FGT-6')).toBeInTheDocument()
+  await expect(within(list).getByText('FGT-22')).toBeInTheDocument()
+  return dialog
+}
+
+/** Several Review cards dropped on Done: confirmed once, merged one by one, one toast for the lot. */
+export const BoardDropSelectionOnDone: Story = {
+  args: {
+    path: '/projects/fighter',
+    seed: (b) => {
+      seedDemo(b)
+      secondReview(b)
+    },
+    onBackend: (b) => (backend = b),
+  },
+  play: async () => {
+    const dialog = await dropSelectionOnDone()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve & merge' }))
+    await expect(await page().findByText('2 cards approved and merged.')).toBeInTheDocument()
+    await waitFor(() => expect(within(column('Done')).getByText('Round timer')).toBeInTheDocument())
+    await expect(within(column('Done')).getByText('Hello file')).toBeInTheDocument()
+    await expect(backend!.cards.find((c) => c.id === 'c22')!.status).toBe('done')
+    await expect(page().queryByRole('toolbar', { name: 'Selected cards' })).toBeNull()
+  },
+}
+
+/** A dirty project folder stops the run of merges at the first card and opens the resolver for it. */
+export const BoardDropSelectionOnDoneBlocked: Story = {
+  args: blockedByMain('/projects/fighter', secondReview),
+  play: async () => {
+    const confirm = await dropSelectionOnDone()
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Approve & merge' }))
+    await resolver()
+    await expect(await page().findByText('0 of 2 merged. Stopped at FGT-6.')).toBeInTheDocument()
+    await expect(backend!.cards.find((c) => c.id === 'c22')!.status).toBe('review')
+  },
+}
+
+/** A selection dragged to another column moves together, in order, and the selection clears. */
+export const BoardDragSelection: Story = {
+  args: { path: '/projects/fighter', onBackend: (b) => (backend = b) },
+  play: async () => {
+    const user = userEvent.setup()
+    await user.keyboard('{Control>}')
+    await user.click(await boardCard('Jump with coyote time'))
+    await user.click(await boardCard('Dash ability'))
+    await user.keyboard('{/Control}')
+    const r = column('Backlog').getBoundingClientRect()
+    await dragTo(await boardCard('Dash ability'), r.left + 3, r.bottom - 4)
+
+    await waitFor(() => expect(backend!.cards.find((c) => c.id === 'c3')!.status).toBe('backlog'))
+    await expect(backend!.cards.find((c) => c.id === 'c2')!.status).toBe('backlog')
+    const order = () => [...column('Backlog').querySelectorAll('[role="button"]')].map((el) => el.textContent ?? '')
+    await waitFor(() => expect(order()).toHaveLength(3))
+    await expect(order()[1]).toContain('Jump with coyote time')
+    await expect(order()[2]).toContain('Dash ability')
+    await expect(page().queryByRole('toolbar', { name: 'Selected cards' })).toBeNull()
   },
 }
 

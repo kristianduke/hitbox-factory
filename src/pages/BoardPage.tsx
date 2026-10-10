@@ -23,7 +23,7 @@ import {
 } from 'lucide-react'
 import { useParams, useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
-import { useBatches, useCards, useCheckpoints, useDeleteCard, useMoveCard, useMoveCards, useProject } from '../api/queries'
+import { useBatches, useCards, useCheckpoints, useDeleteCard, useMoveCard, useMoveCards, useMoveCardsTo, useProject } from '../api/queries'
 import { cardRunsQuery, isMainDirty, useAttentionCards, useRunActions, useRuns, useStartingCards, useStopRun } from '../api/runs'
 import type { Card, CardStatus, Run, StartOutcome } from '../bindings'
 import { FollowUpsButton } from '../components/agent/FollowUpsButton'
@@ -76,6 +76,7 @@ export function BoardPage() {
   useBatches(projectId)
   const move = useMoveCard(projectId)
   const moveMany = useMoveCards(projectId)
+  const moveGroup = useMoveCardsTo(projectId)
   const remove = useDeleteCard(projectId)
   const { start, approve } = useRunActions(projectId)
   const stop = useStopRun()
@@ -90,8 +91,10 @@ export function BoardPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   // Generate, open with this request to start from (null: closed).
   const [making, setMaking] = useState<string | null>(null)
-  // A card dropped from Review onto Done: Done means merged, so ask first.
-  const [merging, setMerging] = useState<Card | null>(null)
+  // Cards dropped from Review onto Done: Done means merged, so ask first.
+  const [merging, setMerging] = useState<Card[] | null>(null)
+  // The confirmed merges are going through, one at a time.
+  const [approving, setApproving] = useState(false)
   // A card whose approve (or revert) was blocked by uncommitted changes in the project folder.
   const [blocked, setBlocked] = useState<{ card: Card; action: BlockedAction } | null>(null)
   const blockedOn = (action: BlockedAction) => (card: Card) => setBlocked({ card, action })
@@ -103,9 +106,9 @@ export function BoardPage() {
   const [batching, setBatching] = useState<BatchFormFor | null>(null)
   // Cards being started (from here or the overlay), until the backend says whether they started or queued.
   const starting = useStartingCards()
-  // A card on its way to Queued or Running while cards it depends on haven't started:
+  // Cards on their way to Queued or Running while cards they depend on haven't started:
   // those cards, and `go`, which does the move once the person has answered.
-  const [asking, setAsking] = useState<{ card: Card; deps: Card[]; go: () => Promise<boolean> } | null>(null)
+  const [asking, setAsking] = useState<{ cards: Card[]; deps: Card[]; go: () => Promise<boolean> } | null>(null)
 
   // Escape clears a selection (when no dialog is open to take the key first).
   useEffect(() => {
@@ -153,17 +156,73 @@ export function BoardPage() {
       })
   }
 
-  /** The cards `card` depends on, deepest first, when any of them could be started; else none. */
-  function startableDeps(card: Card) {
-    const deps = unfinishedChain(card, all)
-    return deps.some((d) => d.status === 'backlog') ? deps : []
+  /** Start several, in order, with one toast for the lot. False if none started. */
+  async function startCards(cards: Card[]) {
+    if (cards.length === 1) return (await startCard(cards[0])) !== null
+    const started: string[] = []
+    const queued: string[] = []
+    for (const card of cards) {
+      const r = await startCard(card, true)
+      if (r) (r.kind === 'queued' ? queued : started).push(card.code)
+    }
+    if (started.length && queued.length) toast.show(`${started.join(', ')} started; ${queued.join(', ')} queued.`)
+    else if (started.length) toast.success(`${started.join(', ')} handed to agents.`)
+    else if (queued.length) toast.show(`${queued.join(', ')} queued.`)
+    return started.length + queued.length > 0
   }
 
-  /** Move to Queued or Running (`go` does it), asking first about cards it depends on that haven't started. */
-  function beforeStart(card: Card, go: () => Promise<boolean>) {
-    const deps = startableDeps(card)
-    if (deps.length) setAsking({ card, deps, go })
+  /**
+   * The cards `cards` depend on, deepest first, when any of them could be
+   * started; else none. Cards among `cards` themselves don't count.
+   */
+  function startableDeps(cards: Card[]) {
+    const own = new Set(cards.map((c) => c.id))
+    const deps = new Map<string, Card>()
+    for (const card of cards) for (const d of unfinishedChain(card, all)) if (!own.has(d.id)) deps.set(d.id, d)
+    return [...deps.values()].some((d) => d.status === 'backlog') ? [...deps.values()] : []
+  }
+
+  /** Move to Queued or Running (`go` does it), asking first about cards they depend on that haven't started. */
+  function beforeStart(cards: Card[], go: () => Promise<boolean>) {
+    const deps = startableDeps(cards)
+    if (deps.length) setAsking({ cards, deps, go })
     else void go()
+  }
+
+  /** Approve and merge each, in turn, then one toast. A dirty project folder stops it there and opens the resolver. */
+  async function approveAll(cards: Card[]) {
+    setApproving(true)
+    const merged: Card[] = []
+    const failed: string[] = []
+    let stopped: Card | null = null
+    for (const card of cards) {
+      try {
+        await approve.mutateAsync(card.id)
+        merged.push(card)
+      } catch (e) {
+        if (isMainDirty(e)) {
+          stopped = card
+          break
+        }
+        failed.push(cards.length === 1 ? errorMessage(e) : `${card.code} (${errorMessage(e)})`)
+      }
+    }
+    setApproving(false)
+    setMerging(null)
+    const gone = new Set(merged.map((c) => c.id))
+    if (gone.size) setSelected((s) => new Set([...s].filter((id) => !gone.has(id))))
+    if (stopped) setBlocked({ card: stopped, action: 'approve' })
+    if (cards.length === 1) {
+      if (merged.length) toast.success(`${merged[0].code} approved and merged.`)
+      else if (failed.length) toast.error(`Couldn’t merge: ${failed[0]}`)
+      return
+    }
+    if (merged.length === cards.length) return void toast.success(`${merged.length} cards approved and merged.`)
+    const parts = [`${merged.length} of ${cards.length} merged.`]
+    if (failed.length) parts.push(`Couldn’t merge ${failed.join(', ')}.`)
+    if (stopped) parts.push(`Stopped at ${stopped.code}.`)
+    if (failed.length) toast.error(parts.join(' '))
+    else toast.show(parts.join(' '))
   }
 
   /** "Start them too": the card first, then each dependency in start order. The scheduler gates the rest. */
@@ -297,12 +356,12 @@ export function BoardPage() {
           {
             label: 'Start now',
             icon: Play,
-            onSelect: () => beforeStart(card, async () => (await startCard(card)) !== null),
+            onSelect: () => beforeStart([card], () => startCards([card])),
           },
         ]
       case 'review':
         // The same confirm as a drop on Done.
-        return [{ label: 'Approve & merge', icon: CheckCheck, onSelect: () => setMerging(card) }]
+        return [{ label: 'Approve & merge', icon: CheckCheck, onSelect: () => setMerging([card]) }]
       case 'running':
         return [{ label: 'Stop run', icon: Square, onSelect: () => stopRun(card) }]
       default:
@@ -329,7 +388,7 @@ export function BoardPage() {
         () => true,
         (e) => (moveFailed(status)(e), false),
       )
-    if (status === 'queued') beforeStart(card, go)
+    if (status === 'queued') beforeStart([card], go)
     else void go()
   }
 
@@ -389,21 +448,27 @@ export function BoardPage() {
           (from === 'review' && to === 'done') || (to === 'running' && (from === 'backlog' || from === 'queued'))
         }
         onChange={(cols, m) => {
-          // Approving merges; until it's confirmed the card stays in Review.
+          // A dragged selection moves as one; once it has, the selection is done with.
+          const ids = m.itemIds ?? [m.itemId]
+          const dropped = ids.map((id) => all.find((c) => c.id === id)).filter((c): c is Card => !!c)
+          if (dropped.length === 0) return false
+          const settled = (ok: boolean) => {
+            if (ok && m.itemIds) setSelected(new Set())
+            return ok
+          }
+          // Approving merges; until it's confirmed the cards stay in Review.
           if (m.fromColumnId === 'review' && m.toColumnId === 'done') {
-            setMerging(all.find((c) => c.id === m.itemId) ?? null)
+            setMerging(dropped)
             return false
           }
           // Starting can't promise Running (at the agent limit it queues), so
-          // the card stays where it is until the backend has placed it.
+          // the cards stay where they are until the backend has placed them.
           if (m.toColumnId === 'running' && m.fromColumnId !== 'running') {
-            const card = all.find((c) => c.id === m.itemId)
-            if (card) beforeStart(card, async () => (await startCard(card)) !== null)
+            beforeStart(dropped, async () => settled(await startCards(dropped)))
             return false
           }
-          // Queueing asks about its dependencies first; the card stays put until answered.
-          const dropped = m.toColumnId === 'queued' && m.fromColumnId !== 'queued' ? all.find((c) => c.id === m.itemId) : undefined
-          const waits = dropped ? startableDeps(dropped) : []
+          // Queueing asks about their dependencies first; the cards stay put until answered.
+          const waits = m.toColumnId === 'queued' && m.fromColumnId !== 'queued' ? startableDeps(dropped) : []
           // The board's view of the filtered columns; fold it back into the full list.
           const placed = new Map<string, { status: CardStatus; position: number }>()
           for (const col of cols) col.items.forEach((c, i) => placed.set(c.id, { status: col.id as CardStatus, position: i }))
@@ -416,27 +481,25 @@ export function BoardPage() {
             .sort((a, b) => a.position - b.position)
           const index = after ? fullColumn.findIndex((c) => c.id === after.id) + 1 : 0
           const status = m.toColumnId as CardStatus
+          // Several land together after the same card, keeping their order.
+          const moved =
+            ids.length > 1
+              ? () => moveGroup.mutateAsync({ ids, status, after: after?.id ?? null, optimistic })
+              : () => move.mutateAsync({ id: m.itemId, status, index, optimistic })
           const go = () =>
-            move.mutateAsync({ id: m.itemId, status, index, optimistic }).then(
-              () => true,
+            moved().then(
+              () => settled(true),
               (e) => (moveFailed(status)(e), false),
             )
-          if (dropped && waits.length) {
-            setAsking({ card: dropped, deps: waits, go })
+          if (waits.length) {
+            setAsking({ cards: dropped, deps: waits, go })
             return false
           }
           void go()
         }}
         onOpenCard={(c) => setEditing({ kind: 'edit', id: c.id })}
         selectedIds={selected}
-        onToggleSelect={(c) =>
-          setSelected((s) => {
-            const next = new Set(s)
-            if (next.has(c.id)) next.delete(c.id)
-            else next.add(c.id)
-            return next
-          })
-        }
+        onSelectionChange={setSelected}
         cardMenu={cardMenu}
         onAddCard={() => setEditing({ kind: 'new' })}
         addActions={[{ label: 'Generate', icon: Sparkles, onSelect: () => setMaking('') }]}
@@ -556,47 +619,60 @@ export function BoardPage() {
 
       <Dialog
         open={merging !== null}
-        onClose={() => setMerging(null)}
-        title={`Merge ${merging?.code ?? 'card'}?`}
-        description={`Its branch merges into ${project.data!.baseBranch} and the card moves to Done.`}
+        onClose={() => !approving && setMerging(null)}
+        title={merging && merging.length > 1 ? `Merge ${merging.length} cards?` : `Merge ${merging?.[0].code ?? 'card'}?`}
+        description={
+          merging && merging.length > 1
+            ? `Their branches merge into ${project.data!.baseBranch} one at a time and the cards move to Done.`
+            : `Its branch merges into ${project.data!.baseBranch} and the card moves to Done.`
+        }
         footer={
           <>
-            <Button variant="ghost" onClick={() => setMerging(null)}>
+            <Button variant="ghost" disabled={approving} onClick={() => setMerging(null)}>
               Not yet
             </Button>
-            <Button
-              onClick={() => {
-                if (merging) setEditing({ kind: 'edit', id: merging.id })
-                setMerging(null)
-              }}
-            >
-              Review first
-            </Button>
+            {merging?.length === 1 && (
+              <Button
+                onClick={() => {
+                  setEditing({ kind: 'edit', id: merging[0].id })
+                  setMerging(null)
+                }}
+              >
+                Review first
+              </Button>
+            )}
             <Button
               variant="primary"
               icon={CheckCheck}
-              loading={approve.isPending}
-              onClick={() => {
-                if (!merging) return
-                const card = merging
-                approve.mutate(card.id, {
-                  onSuccess: () => toast.success(`${card.code} approved and merged.`),
-                  onError: (e) => (isMainDirty(e) ? setBlocked({ card, action: 'approve' }) : toast.error(`Couldn’t merge: ${errorMessage(e)}`)),
-                  onSettled: () => setMerging(null),
-                })
-              }}
+              loading={approving}
+              onClick={() => merging && void approveAll(merging)}
             >
               Approve & merge
             </Button>
           </>
         }
-      />
+      >
+        {merging && merging.length > 1 && (
+          <ul aria-label="Cards to merge" className="flex flex-col divide-y divide-line border border-line bg-canvas/60 text-sm">
+            {merging.map((c) => (
+              <li key={c.id} className="flex items-baseline gap-2 px-3 py-2">
+                <span className="font-mono text-xs text-fg-muted">{c.code}</span>
+                <span className="min-w-0 flex-1 truncate">{c.title}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Dialog>
 
       <Dialog
         open={asking !== null}
         onClose={() => setAsking(null)}
         title="Start what it depends on?"
-        description={`${asking?.card.code ?? 'This card'} waits on these cards.`}
+        description={
+          asking && asking.cards.length > 1
+            ? `${asking.cards.map((c) => c.code).join(', ')} wait on these cards.`
+            : `${asking?.cards[0].code ?? 'This card'} waits on these cards.`
+        }
         footer={
           <>
             <Button variant="ghost" onClick={() => setAsking(null)}>

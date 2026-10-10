@@ -58,8 +58,14 @@ export interface KanbanMove {
   itemId: string
   fromColumnId: string
   toColumnId: string
-  /** Index within the destination column, after the move. */
+  /** Index within the destination column, after the move (of the first, for a selection). */
   toIndex: number
+  /**
+   * Set when the held card was selected: the drag carried the whole selection
+   * (its cards in that column), and these are all of them, in board order,
+   * `itemId` among them. They sit together from `toIndex`.
+   */
+  itemIds?: string[]
 }
 
 export interface KanbanBoardProps<T extends { id: string }> {
@@ -78,11 +84,14 @@ export interface KanbanBoardProps<T extends { id: string }> {
    */
   onOpenCard?: (item: T) => void
   /**
-   * Multi-select: Ctrl/⌘-click (or Ctrl/⌘+Space) toggles a card instead of
-   * opening it. The board only reports; the selection lives with the caller.
+   * Multi-select: Ctrl/⌘/Shift-click (or Ctrl/⌘+Space) toggles a card instead
+   * of opening it. A selection stays in one column: picking a card in another
+   * column starts over there. The board works out the new set and reports it;
+   * the selection lives with the caller. Dragging a selected card carries the
+   * whole selection.
    */
   selectedIds?: ReadonlySet<string>
-  onToggleSelect?: (item: T) => void
+  onSelectionChange?: (ids: Set<string>) => void
   /** Shows an "Add" row at the foot of each column. */
   onAddCard?: (columnId: string) => void
   /** More buttons in the Add row, beside "Add". Only shown with `onAddCard`. */
@@ -90,7 +99,8 @@ export interface KanbanBoardProps<T extends { id: string }> {
   /**
    * May `item` go from the column it started in to `toColumnId`? Disallowed
    * columns dim while dragging and won't take the card. Reordering within the
-   * card's own column is always allowed.
+   * card's own column is always allowed. A carried selection needs every card
+   * allowed.
    */
   canMove?: (item: T, fromColumnId: string, toColumnId: string) => boolean
   /**
@@ -98,7 +108,7 @@ export interface KanbanBoardProps<T extends { id: string }> {
    * than a placement (starting it, say)? Then the whole target column lights
    * up as a drop zone instead of opening a gap, the card waits in its own
    * column until dropped, and the move reports it at the target's foot.
-   * Never asked for the card's own column.
+   * Never asked for the card's own column. A carried selection needs it of every card.
    */
   isZoneDrop?: (item: T, fromColumnId: string, toColumnId: string) => boolean
   /**
@@ -133,7 +143,7 @@ export function KanbanBoard<T extends { id: string }>({
   renderCard,
   onOpenCard,
   selectedIds,
-  onToggleSelect,
+  onSelectionChange,
   onAddCard,
   addActions,
   canMove,
@@ -148,6 +158,11 @@ export function KanbanBoard<T extends { id: string }>({
   const draftRef = useRef<KanbanColumnData<T>[] | null>(null)
   const fromColumnRef = useRef<string | null>(null)
   const startRef = useRef<KanbanColumnData<T>[] | null>(null)
+  // Everything the drag carries: the held card alone, or the selection it's part of, in board order.
+  const [held, setHeld] = useState<T[]>([])
+  const heldRef = useRef<T[]>([])
+  // Whether the held card was selected, so the move reports `itemIds`.
+  const groupRef = useRef(false)
   // Columns the current drag may not enter (from `canMove`). They're hidden from
   // collision detection and keyboard targeting rather than disabled: toggling a
   // droppable's `disabled` mid-drag leaves dnd-kit's measurements stale, and
@@ -172,13 +187,16 @@ export function KanbanBoard<T extends { id: string }>({
     const current = draftRef.current
     const id = activeId
     if (!id || !current || !startRef.current || startRef.current === columns) return
-    const item = findItem(columns, id)
-    if (!item || columnOf(columns, id) !== fromColumnRef.current) {
+    // The rest of a carried selection waits in its own column, so it must still be there too.
+    const items = heldRef.current.map((i) => findItem(columns, i.id))
+    const moved = (i: T | null) => !i || (i.id !== id && columnOf(columns, i.id) !== fromColumnRef.current)
+    if (items.some(moved) || columnOf(columns, id) !== fromColumnRef.current) {
       cancelDrag()
       return
     }
     startRef.current = columns
-    blockedRef.current = new Set(columns.filter((c) => !allowed(item, c.id)).map((c) => c.id))
+    hold(items as T[])
+    blockedRef.current = new Set(columns.filter((c) => !allowed(c.id)).map((c) => c.id))
     commitDraft(carry(columns, current, id))
   }, [columns])
 
@@ -258,6 +276,21 @@ export function KanbanBoard<T extends { id: string }>({
     commitDraft(null)
   }
 
+  function hold(items: T[]) {
+    heldRef.current = items
+    setHeld(items)
+  }
+
+  // A selection stays in one column: the cards picked elsewhere drop out.
+  function toggleSelect(item: T) {
+    if (!onSelectionChange) return
+    const column = columnOf(board, item.id)
+    const next = new Set([...(selectedIds ?? [])].filter((id) => columnOf(board, id) === column))
+    if (next.has(item.id)) next.delete(item.id)
+    else next.add(item.id)
+    onSelectionChange(next)
+  }
+
   function onDragStart({ active }: DragStartEvent) {
     const id = String(active.id)
     // Picked up again before the last drop landed: start from what's on screen.
@@ -268,7 +301,11 @@ export function KanbanBoard<T extends { id: string }>({
     startRef.current = start
     fromColumnRef.current = columnOf(start, id)
     const item = findItem(start, id)
-    blockedRef.current = new Set(item ? start.filter((c) => !allowed(item, c.id)).map((c) => c.id) : [])
+    // A selected card carries the rest of the selection in its column along.
+    const home = start.find((c) => c.id === fromColumnRef.current)
+    groupRef.current = !!selectedIds?.has(id)
+    hold(item ? (groupRef.current && home ? home.items.filter((i) => selectedIds!.has(i.id)) : [item]) : [])
+    blockedRef.current = new Set(item ? start.filter((c) => !allowed(c.id)).map((c) => c.id) : [])
     commitDraft(start)
   }
 
@@ -281,7 +318,7 @@ export function KanbanBoard<T extends { id: string }>({
     const id = String(active.id)
     const item = current ? findItem(current, id) : null
     const to = current && over ? columnOf(current, over.id) : null
-    const zoned = item && to && zoneOf(item, to) ? to : null
+    const zoned = item && to && zoneOf(to) ? to : null
     markZone(zoned)
     if (!over || !current || !item || !to) return
     const from = columnOf(current, active.id)
@@ -293,7 +330,7 @@ export function KanbanBoard<T extends { id: string }>({
 
     const target = current.find((c) => c.id === to)
     // Judged against where the drag began, not where the card is passing through.
-    if (!target || !allowed(item, to)) return
+    if (!target || !allowed(to)) return
 
     let index = target.items.length
     const overIndex = target.items.findIndex((i) => i.id === over.id)
@@ -321,6 +358,8 @@ export function KanbanBoard<T extends { id: string }>({
     const fromColumnId = fromColumnRef.current
     const start = startRef.current ?? columns
     const zoned = zoneRef.current
+    const carried = heldRef.current.map((i) => i.id)
+    const group = groupRef.current
     reset()
     if (!next || !over || !fromColumnId) return
     const id = String(active.id)
@@ -328,13 +367,13 @@ export function KanbanBoard<T extends { id: string }>({
     let move: KanbanMove
     if (zoned && columnOf(next, over.id) === zoned) {
       // Where it lands in a zone doesn't matter: it goes to the foot.
-      const item = findItem(next, id)
+      const items = carried.map((i) => findItem(next!, i))
       const target = next.find((c) => c.id === zoned)
-      if (!item || !target) return
+      if (items.some((i) => !i) || !target) return
       move = { itemId: id, fromColumnId, toColumnId: zoned, toIndex: target.items.length }
       next = next.map((c) => {
-        const items = c.items.filter((i) => i.id !== id)
-        return { ...c, items: c.id === zoned ? [...items, item] : items }
+        const rest = c.items.filter((i) => !carried.includes(i.id))
+        return { ...c, items: c.id === zoned ? [...rest, ...(items as T[])] : rest }
       })
     } else {
       const to = columnOf(next, active.id)
@@ -349,12 +388,25 @@ export function KanbanBoard<T extends { id: string }>({
           c.id === to ? { ...c, items: arrayMove(c.items, oldIndex, overIndex) } : c,
         )
       }
+      if (carried.length > 1) {
+        // The rest of the selection joins the held card where it landed, in their order.
+        const items = carried.map((i) => findItem(next!, i))
+        if (items.some((i) => !i)) return
+        next = next.map((c) => {
+          const rest = c.items.filter((i) => i.id === id || !carried.includes(i.id))
+          if (c.id !== to) return rest.length === c.items.length ? c : { ...c, items: rest }
+          const at = rest.findIndex((i) => i.id === id)
+          toIndex = at
+          return { ...c, items: [...rest.slice(0, at), ...(items as T[]), ...rest.slice(at + 1)] }
+        })
+      }
 
       // A drop back where it started isn't a change.
-      const original = start.find((c) => c.id === fromColumnId)
-      if (to === fromColumnId && original?.items[toIndex]?.id === active.id) return
+      const order = (cols: KanbanColumnData<T>[]) => cols.find((c) => c.id === fromColumnId)?.items.map((i) => i.id).join()
+      if (to === fromColumnId && order(start) === order(next)) return
       move = { itemId: id, fromColumnId, toColumnId: to, toIndex }
     }
+    if (group) move.itemIds = carried
 
     if (onChange(next, move) === false) return
     // Keep the dropped arrangement on screen (in this same render, which is
@@ -363,15 +415,22 @@ export function KanbanBoard<T extends { id: string }>({
     setLanding(move)
   }
 
-  function allowed(item: T, to: string) {
+  /** May everything held go to `to`? */
+  function allowed(to: string) {
     const origin = fromColumnRef.current
-    return !canMove || !origin || to === origin || canMove(item, origin, to)
+    return !canMove || !origin || to === origin || heldRef.current.every((item) => canMove(item, origin, to))
   }
 
-  /** Is dropping `item` on `to` a zone drop? Only ever into another column it may enter. */
-  function zoneOf(item: T, to: string) {
+  /** Is dropping what's held on `to` a zone drop? Only ever into another column it may enter. */
+  function zoneOf(to: string) {
     const origin = fromColumnRef.current
-    return !!isZoneDrop && !!origin && to !== origin && allowed(item, to) && isZoneDrop(item, origin, to)
+    return (
+      !!isZoneDrop &&
+      !!origin &&
+      to !== origin &&
+      allowed(to) &&
+      heldRef.current.every((item) => isZoneDrop(item, origin, to))
+    )
   }
 
   function reset() {
@@ -379,12 +438,17 @@ export function KanbanBoard<T extends { id: string }>({
     setLanding(null)
     fromColumnRef.current = null
     startRef.current = null
+    groupRef.current = false
+    hold([])
     blockedRef.current = new Set()
     markZone(null)
     commitDraft(null)
   }
 
   const activeItem = activeId ? findItem(board, activeId) : null
+  // The rest of a carried selection: placeholders in their column, ghosts under the held card.
+  const companions = activeItem ? held.filter((i) => i.id !== activeItem.id) : []
+  const carriedIds = new Set(companions.map((i) => i.id))
   // Gone (deleted, filtered out) while its menu was open: the menu goes too.
   const menuItem = menu ? findItem(board, menu.id) : null
 
@@ -405,23 +469,27 @@ export function KanbanBoard<T extends { id: string }>({
             renderCard={renderCard}
             onOpenCard={onOpenCard}
             selectedIds={selectedIds}
-            onToggleSelect={onToggleSelect}
+            onToggleSelect={onSelectionChange ? toggleSelect : undefined}
+            carriedIds={carriedIds}
             onAddCard={column.addable === false ? undefined : onAddCard}
             addActions={addActions}
             onCardMenu={cardMenu ? (item, at) => setMenu({ id: item.id, at }) : undefined}
             emptyLabel={emptyLabel}
-            blocked={activeItem !== null && !allowed(activeItem, column.id)}
+            blocked={activeItem !== null && !allowed(column.id)}
             zone={zone === column.id}
           />
         ))}
       </div>
 
       <DragOverlay dropAnimation={{ duration: 180, easing: 'ease-out' }}>
-        {activeItem && (
-          <div className="rotate-1 cursor-grabbing shadow-lg shadow-black/40">
-            {renderCard(activeItem)}
-          </div>
-        )}
+        {activeItem &&
+          (companions.length > 0 ? (
+            <GroupGhost held={activeItem} rest={companions} renderCard={renderCard} />
+          ) : (
+            <div className="rotate-1 cursor-grabbing shadow-lg shadow-black/40">
+              {renderCard(activeItem)}
+            </div>
+          ))}
       </DragOverlay>
 
       {cardMenu && (
@@ -442,6 +510,7 @@ function Column<T extends { id: string }>({
   onOpenCard,
   selectedIds,
   onToggleSelect,
+  carriedIds,
   onAddCard,
   addActions = [],
   onCardMenu,
@@ -454,6 +523,8 @@ function Column<T extends { id: string }>({
   onOpenCard?: (item: T) => void
   selectedIds?: ReadonlySet<string>
   onToggleSelect?: (item: T) => void
+  /** Selected cards riding along with the held one: shown as placeholders. */
+  carriedIds: ReadonlySet<string>
   onAddCard?: (columnId: string) => void
   addActions?: KanbanAddAction[]
   onCardMenu?: (item: T, at: ContextMenuPoint) => void
@@ -517,6 +588,7 @@ function Column<T extends { id: string }>({
               id={item.id}
               onOpen={onOpenCard ? () => onOpenCard(item) : undefined}
               selected={selectedIds?.has(item.id) ?? false}
+              carried={carriedIds.has(item.id)}
               onToggleSelect={onToggleSelect ? () => onToggleSelect(item) : undefined}
               onMenu={onCardMenu ? (at) => onCardMenu(item, at) : undefined}
             >
@@ -579,6 +651,7 @@ function SortableItem({
   id,
   onOpen,
   selected,
+  carried,
   onToggleSelect,
   onMenu,
   children,
@@ -586,6 +659,8 @@ function SortableItem({
   id: UniqueIdentifier
   onOpen?: () => void
   selected: boolean
+  /** Part of a carried selection, but not the card held: a placeholder like the held one. */
+  carried: boolean
   onToggleSelect?: () => void
   onMenu?: (at: ContextMenuPoint) => void
   children: ReactNode
@@ -599,11 +674,15 @@ function SortableItem({
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cx(
-        'cursor-grab touch-none outline-none focus-visible:ring-1 focus-visible:ring-accent-line',
+        'relative cursor-grab touch-none focus-visible:ring-1 focus-visible:ring-accent-line',
         // The card stays in the list as a placeholder while the overlay is carried.
-        isDragging && 'opacity-30',
-        // Outline outside the card, so its own border and fill stay as they are.
-        selected && 'outline-2 outline-offset-1 outline-accent',
+        (isDragging || carried) && 'opacity-30',
+        // An outline outside the card and an accent wash over it, so its own
+        // border and fill stay as they are. Never with `outline-none`: in
+        // Tailwind 4 that sets the outline style to none and hides the outline.
+        selected
+          ? 'outline-2 outline-offset-2 outline-accent after:pointer-events-none after:absolute after:inset-0 after:bg-accent-fill'
+          : 'outline-none',
       )}
       {...attributes}
       aria-selected={onToggleSelect ? selected : undefined}
@@ -642,15 +721,64 @@ function SortableItem({
   )
 }
 
+/** The most cards drawn in a carried selection's ghost; its count says how many in all. */
+const MAX_GHOSTS = 4
+
+/** How far each card behind is offset in a selection's ghost, in px. */
+const GHOST_STEP = 6
+
+/**
+ * A carried selection under the pointer: the held card on top, the others
+ * stacked behind it a step down and right each, and the count in a corner.
+ */
+function GroupGhost<T extends { id: string }>({
+  held,
+  rest,
+  renderCard,
+}: {
+  held: T
+  rest: T[]
+  renderCard: (item: T) => ReactNode
+}) {
+  const behind = rest.slice(0, MAX_GHOSTS - 1)
+  return (
+    <div data-group-ghost className="relative rotate-1 cursor-grabbing">
+      {/* Deepest first, so each paints over the one behind it. */}
+      {behind
+        .map((item, i) => (
+          <div
+            key={item.id}
+            data-ghost
+            aria-hidden="true"
+            className="absolute inset-0 overflow-hidden shadow-lg shadow-black/40"
+            style={{ transform: `translate(${(i + 1) * GHOST_STEP}px, ${(i + 1) * GHOST_STEP}px)` }}
+          >
+            {renderCard(item)}
+          </div>
+        ))
+        .reverse()}
+      <div data-ghost className="relative shadow-lg shadow-black/40">
+        {renderCard(held)}
+      </div>
+      <span
+        aria-label={`${rest.length + 1} cards`}
+        className="absolute -top-2 -right-2 bg-accent px-1.5 py-0.5 font-mono text-[11px] leading-none text-canvas"
+      >
+        {rest.length + 1}
+      </span>
+    </div>
+  )
+}
+
 /** How long a dropped draft waits for `columns` to catch up before giving way. */
 const LANDING_TIMEOUT_MS = 500
 
-/** Do `columns` show `move` done? Another column only needs the card there; a reorder needs the index too. */
+/** Do `columns` show `move` done? Another column only needs the cards there; a reorder needs the index too. */
 function placed<T extends { id: string }>(columns: KanbanColumnData<T>[], move: KanbanMove): boolean {
   const items = columns.find((c) => c.id === move.toColumnId)?.items ?? []
-  const index = items.findIndex((i) => i.id === move.itemId)
-  if (index < 0) return false
-  return move.fromColumnId !== move.toColumnId || index === move.toIndex
+  const ids = move.itemIds ?? [move.itemId]
+  if (!ids.every((id) => items.some((i) => i.id === id))) return false
+  return move.fromColumnId !== move.toColumnId || items.findIndex((i) => i.id === ids[0]) === move.toIndex
 }
 
 /** The column holding `id`, or `id` itself, when it's a column (an empty-column drop). */

@@ -22,7 +22,13 @@ Drag cards between columns. By hand you can move cards between Backlog and Queue
 
 When you queue or start a card whose dependencies have not started, Factory asks whether to start them too.
 
-Ctrl-click selects several cards. Then Queue or Back to backlog moves them all. Escape clears the selection. The board header also has a checkpoint filter and a Compact or Detailed card size.
+Ctrl-click (or Ctrl+Space) selects several cards, outlined in green. A selection holds cards from one column only: selecting a card in another column starts a new selection there. Queue or Back to backlog moves them all. Escape clears the selection.
+
+Drag a selected card to carry the whole selection: a ghost shows for each card, and a column only takes the drop if every card may go there. The cards land together at the drop point, in their order, by the same rules as one card (Queued asks about dependencies, Running starts or queues each). Dragging a card that isn't selected moves just that card.
+
+Drop several Review cards on **Done** to approve them all. One confirm names how many and the branch they merge into; then each is approved and merged in turn, and a toast sums up what merged and what failed. If uncommitted changes in the project folder block one, it stops there and opens the resolver for that card.
+
+The board header also has a checkpoint filter and a Compact or Detailed card size.
 
 ## Right click menu
 

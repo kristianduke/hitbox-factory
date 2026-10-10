@@ -931,23 +931,155 @@ export const MultiSelect: Story = {
   },
 }
 
-function SelectBoard() {
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+/** Ctrl-click in another column: the old column's cards drop out, and the count is only the new column's. */
+export const MultiSelectOneColumn: Story = {
+  render: () => <SelectBoard />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const cardEl = (title: string) => canvas.getByText(title).closest('[role="button"]') as HTMLElement
+    const user = userEvent.setup()
+    await user.keyboard('{Control>}')
+    await user.click(cardEl('Import sprite sheet'))
+    await user.click(cardEl('Export to JSON'))
+    await user.click(cardEl('Hurtbox editor'))
+    await user.keyboard('{/Control}')
+    await expect(cardEl('Import sprite sheet')).toHaveAttribute('aria-selected', 'false')
+    await expect(cardEl('Export to JSON')).toHaveAttribute('aria-selected', 'false')
+    await expect(cardEl('Hurtbox editor')).toHaveAttribute('aria-selected', 'true')
+    await expect(canvas.getByText('1 selected')).toBeInTheDocument()
+
+    // The keyboard follows the same rule.
+    cardEl('Undo / redo stack').focus()
+    await user.keyboard('{Control>} {/Control}')
+    await expect(cardEl('Hurtbox editor')).toHaveAttribute('aria-selected', 'false')
+    await expect(cardEl('Undo / redo stack')).toHaveAttribute('aria-selected', 'true')
+    await expect(canvas.getByText('1 selected')).toBeInTheDocument()
+  },
+}
+
+/** A selected card is outlined in accent with an accent wash over it, so a selection reads at a glance. */
+export const SelectedHighlight: Story = {
+  render: () => <SelectBoard initialSelected={['HB-102', 'HB-103']} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const cardEl = (title: string) => canvas.getByText(title).closest('[role="button"]') as HTMLElement
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--color-accent').trim()
+    const selected = getComputedStyle(cardEl('Frame data table'))
+    await expect(selected.outlineStyle).toBe('solid')
+    await expect(selected.outlineWidth).toBe('2px')
+    await expect(selected.outlineColor).toBe(rgb(accent))
+    await expect(getComputedStyle(cardEl('Frame data table'), '::after').backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
+    const plain = getComputedStyle(cardEl('Import sprite sheet'))
+    await expect(plain.outlineStyle).toBe('none')
+  },
+}
+
+/** `#34d399` as the `rgb(…)` computed styles report. */
+function rgb(hex: string) {
+  const n = parseInt(hex.slice(1), 16)
+  return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`
+}
+
+/**
+ * Dragging a selected card carries the selection: a ghost for each card under
+ * the pointer, the others faded where they wait, and one move for them all.
+ */
+export const GroupDrag: Story = {
+  args: { onMove: fn() },
+  render: (args) => <SelectBoard {...args} initialSelected={['HB-101', 'HB-103']} />,
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    const backlog = canvas.getByRole('region', { name: 'Backlog' })
+    const review = canvas.getByRole('region', { name: 'Review' })
+    const hand = pickUp(cardEl(backlog, 'Import sprite sheet'))
+    const rv = review.getBoundingClientRect()
+    await hand.moveTo(rv.left + rv.width / 2, rv.bottom - 20)
+
+    const ghost = document.querySelector<HTMLElement>('[data-group-ghost]')!
+    await expect(ghost).toBeInTheDocument()
+    await expect(ghost.querySelectorAll('[data-ghost]')).toHaveLength(2)
+    await expect(within(ghost).getByText('Import sprite sheet')).toBeInTheDocument()
+    await expect(within(ghost).getByText('Export to JSON')).toBeInTheDocument()
+    await expect(within(ghost).getByLabelText('2 cards')).toBeInTheDocument()
+    // The one riding along waits in its column as a placeholder.
+    await expect(getComputedStyle(cardEl(backlog, 'Export to JSON')).opacity).toBe('0.3')
+    await hand.drop()
+
+    await expect(args.onMove).toHaveBeenCalledWith(
+      expect.objectContaining({ itemId: 'HB-101', fromColumnId: 'backlog', toColumnId: 'review', toIndex: 1, itemIds: ['HB-101', 'HB-103'] }),
+    )
+    const order = [...review.querySelectorAll('[role="button"]')].map((el) => el.textContent ?? '')
+    await expect(order).toHaveLength(3)
+    await expect(order[1]).toContain('Import sprite sheet')
+    await expect(order[2]).toContain('Export to JSON')
+    await expect(within(backlog).queryByText('Export to JSON')).toBeNull()
+  },
+}
+
+/** An unselected card drags alone, even while others are selected. */
+export const UnselectedDragsAlone: Story = {
+  args: { onMove: fn() },
+  render: (args) => <SelectBoard {...args} initialSelected={['HB-101', 'HB-103']} />,
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    const backlog = canvas.getByRole('region', { name: 'Backlog' })
+    const review = canvas.getByRole('region', { name: 'Review' })
+    const hand = pickUp(cardEl(backlog, 'Frame data table'))
+    const rv = review.getBoundingClientRect()
+    await hand.moveTo(rv.left + rv.width / 2, rv.bottom - 20)
+    await expect(document.querySelector('[data-group-ghost]')).toBeNull()
+    await hand.drop()
+
+    const move = (args.onMove as ReturnType<typeof fn>).mock.calls[0][0] as KanbanMove
+    await expect(move).toEqual(expect.objectContaining({ itemId: 'HB-102', toColumnId: 'review' }))
+    await expect(move.itemIds).toBeUndefined()
+    await expect(within(backlog).getByText('Import sprite sheet')).toBeInTheDocument()
+    await expect(within(backlog).getByText('Export to JSON')).toBeInTheDocument()
+  },
+}
+
+/** A column one card of the selection can't enter is closed to the whole selection. */
+export const GroupBlockedColumn: Story = {
+  render: () => (
+    <SelectBoard
+      initialSelected={['HB-101', 'HB-102']}
+      canMove={(t, _from, to) => to !== 'done' || t.id !== 'HB-102'}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const backlog = canvas.getByRole('region', { name: 'Backlog' })
+    const hand = pickUp(cardEl(backlog, 'Import sprite sheet'))
+    await hand.moveTo(window.innerWidth / 2, 200)
+    await expect(canvas.getByRole('region', { name: 'Done' })).toHaveAttribute('aria-disabled', 'true')
+    await expect(canvas.getByRole('region', { name: 'Review' })).not.toHaveAttribute('aria-disabled')
+    await hand.drop()
+  },
+}
+
+function SelectBoard({
+  onMove,
+  initialSelected = [],
+  canMove,
+}: {
+  onMove?: (move: KanbanMove) => void
+  initialSelected?: string[]
+  canMove?: (item: Task, from: string, to: string) => boolean
+}) {
+  const [columns, setColumns] = useState(initial)
+  const [selected, setSelected] = useState<Set<string>>(new Set(initialSelected))
   return (
     <>
       <p className="mb-2 text-xs text-fg-muted">{selected.size} selected</p>
       <KanbanBoard
-        columns={initial}
-        onChange={() => {}}
+        columns={columns}
+        onChange={(cols, move) => {
+          setColumns(cols)
+          onMove?.(move)
+        }}
+        canMove={canMove}
         selectedIds={selected}
-        onToggleSelect={(t) =>
-          setSelected((s) => {
-            const next = new Set(s)
-            if (next.has(t.id)) next.delete(t.id)
-            else next.add(t.id)
-            return next
-          })
-        }
+        onSelectionChange={setSelected}
         renderCard={(t) => <KanbanCard code={t.id} title={t.title} />}
         className="h-[28rem]"
       />
