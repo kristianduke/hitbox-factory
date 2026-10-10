@@ -22,7 +22,7 @@ Free text added to every agent's prompt. Use it for the stack, where code lives 
 - **Use worktrees** (on by default): each card gets its own git worktree in the app's data folder. Turn it off to have agents work in the repository folder itself, on the card's branch. Then:
   - only one agent runs in the project at a time, whatever **Concurrent agents** says;
   - the card whose branch is checked out in the folder keeps it until it is approved, moved to Done or deleted, and other cards wait in Queued;
-  - a card won't start while the folder has uncommitted changes (tracked or untracked) that aren't its own. Commit or stash them first.
+  - a card won't start while the folder has uncommitted changes (tracked or untracked) that aren't its own. Starting it opens the Uncommitted changes dialog instead: commit, stash or discard them, or **Resolve with AI**, then Start in the dialog starts the card. See [Agent runs](../agents/agent-runs.md#without-worktrees).
 
   Changing it only affects cards that haven't started: a card keeps the worktree, or the folder, it started in. See [Agent runs](../agents/agent-runs.md).
 - **Permissions**, how much agents may do without asking:

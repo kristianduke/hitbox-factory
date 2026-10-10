@@ -338,7 +338,7 @@ fn reverting_waits_for_a_clean_project_folder() {
     assert_eq!(f.card().status, CardStatus::Done);
 
     // Cleared, it goes through.
-    git::commit_main(&f.repo, "main", "hp").unwrap();
+    git::commit_main(&f.repo, "main", CleanFor::Merge, "hp").unwrap();
     revert_merged(&f.db, &f.card.id).unwrap();
     assert!(!f.repo.join("Dash.cs").exists());
 }

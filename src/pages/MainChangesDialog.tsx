@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Archive, CheckCheck, GitCommitHorizontal, LoaderCircle, Sparkles, Undo2, X } from 'lucide-react'
+import { Archive, CheckCheck, GitCommitHorizontal, LoaderCircle, Play, Sparkles, Undo2, X } from 'lucide-react'
 import { errorMessage } from '../api/client'
 import { useProject } from '../api/queries'
 import {
@@ -11,7 +11,7 @@ import {
   useResolveMain,
   useRunActions,
 } from '../api/runs'
-import type { Card, CardDiff, MainResolution } from '../bindings'
+import type { Card, CardDiff, MainResolution, StartOutcome } from '../bindings'
 import { DiffView } from '../components/agent/DiffView'
 import { Button } from '../components/ui/Button'
 import { Dialog } from '../components/ui/Dialog'
@@ -20,11 +20,12 @@ import { Markdown } from '../components/ui/Markdown'
 import { Overlay } from '../components/ui/Overlay'
 import { TextField } from '../components/ui/TextField'
 import { useToast } from '../components/ui/Toast'
+import { queuedMessage } from '../domain'
 
 type Action = 'commit' | 'stash' | 'discard'
 
 /** What was blocked, to finish once the folder is clean. */
-export type BlockedAction = 'approve' | 'revert'
+export type BlockedAction = 'approve' | 'revert' | 'start'
 
 /**
  * Approving merges into the project folder, and it has uncommitted changes:
@@ -32,8 +33,10 @@ export type BlockedAction = 'approve' | 'revert'
  * approve that was blocked. Discarding asks first; nothing is thrown away
  * without a yes. Or hand them to an agent (Resolve with AI), which commits or
  * stashes them and says what it did; once the folder is clean, Approve &
- * merge finishes the approve. A blocked revert goes the same way, finished
- * by Revert.
+ * Merge finishes the approve. A blocked revert goes the same way, finished
+ * by Revert. So does a blocked start (a project without worktrees runs the
+ * agent in the folder itself), finished by Start: there new files count too,
+ * and the changes are cleared on whichever branch is checked out.
  */
 export function MainChangesDialog({
   projectId,
@@ -42,7 +45,7 @@ export function MainChangesDialog({
   onClose,
 }: {
   projectId: string
-  /** The card whose approve (or revert) was blocked; null: closed. */
+  /** The card whose approve (or revert, or start) was blocked; null: closed. */
   card: Card | null
   action?: BlockedAction
   onClose: () => void
@@ -54,6 +57,7 @@ export function MainChangesDialog({
 const FINISH = {
   approve: { verb: 'Merging', button: 'Approve & merge', icon: CheckCheck, done: 'approved and merged', failed: 'Couldn’t merge', ready: 'merge' },
   revert: { verb: 'Reverting', button: 'Revert', icon: Undo2, done: 'reverted', failed: 'Couldn’t revert', ready: 'revert' },
+  start: { verb: 'Starting', button: 'Start', icon: Play, done: 'handed to an agent', failed: 'Couldn’t start', ready: 'start' },
 }
 
 function Resolver({
@@ -68,8 +72,10 @@ function Resolver({
   onClose: () => void
 }) {
   const project = useProject(projectId)
-  const changes = useMainChanges(projectId)
-  const clear = useClearMain(projectId)
+  // A start needs new files cleared too, on whatever branch is checked out.
+  const purpose = action === 'start' ? 'start' : 'merge'
+  const changes = useMainChanges(projectId, purpose)
+  const clear = useClearMain(projectId, purpose)
   const actions = useRunActions(projectId)
   const finish = actions[action]
   const copy = FINISH[action]
@@ -79,13 +85,15 @@ function Resolver({
   const [discarding, setDiscarding] = useState(false)
   // What was done last, so its button keeps spinning through the approve after it.
   const [last, setLast] = useState<Action | null>(null)
-  const resolve = useResolveMain(projectId)
+  const resolve = useResolveMain(projectId, purpose)
   const cancelAi = useCancelMainResolution()
   const [aiId, setAiId] = useState<string | null>(null)
   const [aiCancelled, setAiCancelled] = useState(false)
   const steps = useMainResolutionSteps(aiId)
 
   const base = project.data?.baseBranch ?? 'main'
+  // Where the changes are: the base branch for a merge; for a start, whatever is checked out.
+  const branch = changes.data?.branch ?? base
   const files = changes.data?.files ?? []
   const clean = changes.isSuccess && files.length === 0
   const busy =
@@ -110,11 +118,12 @@ function Resolver({
     onClose()
   }
 
-  /** The approve (or revert) that was blocked. Still dirty: show what's left. */
+  /** The approve (or revert, or start) that was blocked. Still dirty: show what's left. */
   function retry() {
     finish.mutate(card.id, {
-      onSuccess: () => {
-        toast.success(`${card.code} ${copy.done}.`)
+      onSuccess: (r: StartOutcome | null) => {
+        if (r?.kind === 'queued') toast.show(queuedMessage(card.code, r.waitingOn))
+        else toast.success(`${card.code} ${copy.done}.`)
         onClose()
       },
       onError: (e) => {
@@ -151,7 +160,7 @@ function Resolver({
         onClose={close}
         eyebrow={card.code}
         title="Uncommitted changes"
-        description={`${copy.verb} needs a clean ${base}. Commit, stash or discard these first.`}
+        description={`${copy.verb} needs a clean ${action === 'start' ? 'project folder' : base}. Commit, stash or discard these first.`}
         size="xl"
         footer={
           clean ? (
@@ -222,7 +231,7 @@ function Resolver({
         open={committing}
         onClose={() => setCommitting(false)}
         title="Commit changes"
-        description={`${files.length} file${files.length === 1 ? '' : 's'}, committed to ${base}.`}
+        description={`${files.length} file${files.length === 1 ? '' : 's'}, committed to ${branch}.`}
         footer={
           <>
             <Button variant="ghost" onClick={() => setCommitting(false)}>
@@ -247,7 +256,7 @@ function Resolver({
         open={discarding}
         onClose={() => setDiscarding(false)}
         title="Discard changes?"
-        description={`${files.length} file${files.length === 1 ? '' : 's'} go back to the last commit on ${base}. This can’t be undone.`}
+        description={`${files.length} file${files.length === 1 ? '' : 's'} go back to the last commit on ${branch}${action === 'start' ? ', and new files are deleted' : ''}. This can’t be undone.`}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDiscarding(false)}>
@@ -288,7 +297,7 @@ function AiResolution({
   result: MainResolution | undefined
   error: unknown
   left: number | null
-  /** What a clean folder is ready to do: merge, revert. */
+  /** What a clean folder is ready to do: merge, revert, start. */
   ready: string
 }) {
   return (

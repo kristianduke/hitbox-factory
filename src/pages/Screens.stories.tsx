@@ -6,6 +6,7 @@ import completeJson from '../fixtures/transcripts/complete.json'
 import { CARD_DENSITY_KEY } from '../lib/cardDensity'
 import { AppStory } from '../mocks/AppStory'
 import {
+  dirtyFolder,
   dirtyMain,
   makeCard,
   seedAskConversations,
@@ -1769,6 +1770,110 @@ export const CardApproveBlockedAiError: Story = {
     const confirm = await page().findByRole('dialog', { name: 'Discard changes?' })
     await userEvent.click(within(confirm).getByRole('button', { name: 'Discard' }))
     await approvedAfter('discard')
+  },
+}
+
+/** Worktrees off and the folder dirty on another branch, so starting opens the resolver. */
+const blockedStart = (path: string, setup?: (b: MockBackend) => void) => ({
+  path,
+  seed: (b: MockBackend) => {
+    seedDemo(b)
+    dirtyFolder(b)
+    setup?.(b)
+  },
+  onBackend: (b: MockBackend) => {
+    backend = b
+  },
+})
+
+/** The resolver for a start: the folder's changes, the new file included, on the branch it's on. */
+async function startResolver() {
+  const dialog = await page().findByRole('dialog', { name: /Uncommitted changes/ })
+  await expect(within(dialog).getByText(/Starting needs a clean project folder/)).toBeInTheDocument()
+  await expect(await within(dialog).findByRole('button', { name: /SpeedOverlay\.cs/ })).toBeInTheDocument()
+  await expect(within(dialog).getByText('experiment')).toBeInTheDocument()
+  await expect(page().queryByText(/Couldn’t start/)).toBeNull()
+  await expect(backend!.cards.find((c) => c.id === 'c7')!.status).toBe('backlog')
+  return dialog
+}
+
+async function startedFromResolver(...actions: string[]) {
+  await expect(await page().findByText('FGT-7 handed to an agent.')).toBeInTheDocument()
+  await waitFor(() => expect(page().queryByRole('dialog', { name: /Uncommitted changes/ })).toBeNull())
+  await expect(backend!.mainActions).toEqual(actions)
+  await expect(backend!.cards.find((c) => c.id === 'c7')!.status).toBe('running')
+}
+
+/** Dropped on Running with a dirty folder: the resolver opens, Stash clears it, and Start goes through. */
+export const BoardStartBlockedStash: Story = {
+  args: blockedStart('/projects/fighter'),
+  play: async () => {
+    await dropOnRunning('Main menu')
+    const dialog = await startResolver()
+    // dnd-kit swallows clicks for a moment after a drag ends.
+    await new Promise((r) => setTimeout(r, 100))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stash' }))
+    await startedFromResolver('stash')
+    await waitFor(() => expect(within(column('Running')).getByText('Main menu')).toBeInTheDocument())
+  },
+}
+
+/** Start now from the card menu: Commit goes to the checked out branch, then it starts. */
+export const BoardStartBlockedCommit: Story = {
+  args: blockedStart('/projects/fighter'),
+  play: async () => {
+    const { menu } = await cardMenu('Main menu')
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Start now' }))
+    const dialog = await startResolver()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Commit' }))
+    const commit = await page().findByRole('dialog', { name: 'Commit changes' })
+    await expect(within(commit).getByText(/committed to experiment/)).toBeInTheDocument()
+    await userEvent.type(within(commit).getByLabelText('Commit message'), 'Speed overlay{Enter}')
+    await startedFromResolver('commit: Speed overlay')
+  },
+}
+
+/** With worktrees on, the folder's changes don't matter: the card starts in its own worktree. */
+export const BoardStartDirtyFolderWithWorktrees: Story = {
+  args: blockedStart('/projects/fighter', (b) => {
+    b.projects.find((p) => p.id === 'fighter')!.useWorktrees = true
+  }),
+  play: async () => {
+    const { menu } = await cardMenu('Main menu')
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Start now' }))
+    await startedFromResolver()
+  },
+}
+
+/** Start now in the card, then Resolve with AI: once it's clean, Start starts the card. */
+export const CardStartBlockedAiClean: Story = {
+  args: blockedStart('/projects/fighter?card=c7'),
+  play: async () => {
+    const editor = await page().findByRole('dialog', { name: /Main menu/ })
+    await userEvent.click(within(editor).getByRole('button', { name: 'Start now' }))
+    const dialog = await startResolver()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Resolve with AI' }))
+    const ai = await within(dialog).findByRole('region', { name: 'AI resolution' })
+    await expect(await within(ai).findByText('Clean. Ready to start.')).toBeInTheDocument()
+    // Nothing starts until you've seen what it did.
+    await expect(backend!.cards.find((c) => c.id === 'c7')!.status).toBe('backlog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Start' }))
+    await startedFromResolver('ai: commit')
+  },
+}
+
+/** Discard for a start says new files go too; a yes clears the folder and the card starts. */
+export const CardStartBlockedDiscard: Story = {
+  args: blockedStart('/projects/fighter?card=c7'),
+  play: async () => {
+    const editor = await page().findByRole('dialog', { name: /Main menu/ })
+    await userEvent.click(within(editor).getByRole('button', { name: 'Start now' }))
+    const dialog = await startResolver()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Discard' }))
+    const confirm = await page().findByRole('dialog', { name: 'Discard changes?' })
+    await expect(within(confirm).getByText(/on experiment, and new files are deleted/)).toBeInTheDocument()
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Discard' }))
+    await startedFromResolver('discard')
   },
 }
 

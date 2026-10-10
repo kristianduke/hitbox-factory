@@ -95,7 +95,7 @@ export function BoardPage() {
   const [merging, setMerging] = useState<Card[] | null>(null)
   // The confirmed merges are going through, one at a time.
   const [approving, setApproving] = useState(false)
-  // A card whose approve (or revert) was blocked by uncommitted changes in the project folder.
+  // A card whose approve (or revert, or start) was blocked by uncommitted changes in the project folder.
   const [blocked, setBlocked] = useState<{ card: Card; action: BlockedAction } | null>(null)
   const blockedOn = (action: BlockedAction) => (card: Card) => setBlocked({ card, action })
   // A Done card picked for Revert, waiting on the confirm.
@@ -139,8 +139,12 @@ export function BoardPage() {
     )
   }
 
-  /** Start now, from the card menu or a drop on Running: starts it, or queues it at the agent limit. Null if it failed. */
-  function startCard(card: Card, quiet = false): Promise<StartOutcome | null> {
+  /**
+   * Start now, from the card menu or a drop on Running: starts it, or queues
+   * it at the agent limit. Null if it failed; 'blocked' if the project folder
+   * has uncommitted changes, which opens the resolver.
+   */
+  function startCard(card: Card, quiet = false): Promise<StartOutcome | 'blocked' | null> {
     return start
       .mutateAsync(card.id)
       .then((r) => {
@@ -151,18 +155,26 @@ export function BoardPage() {
         return r
       })
       .catch((e) => {
+        if (isMainDirty(e)) {
+          setBlocked({ card, action: 'start' })
+          return 'blocked' as const
+        }
         toast.error(`Couldn’t start ${card.code}: ${errorMessage(e)}`)
         return null
       })
   }
 
-  /** Start several, in order, with one toast for the lot. False if none started. */
+  /** Start several, in order, with one toast for the lot. False if none started. A dirty project folder stops it there. */
   async function startCards(cards: Card[]) {
-    if (cards.length === 1) return (await startCard(cards[0])) !== null
+    if (cards.length === 1) {
+      const r = await startCard(cards[0])
+      return r !== null && r !== 'blocked'
+    }
     const started: string[] = []
     const queued: string[] = []
     for (const card of cards) {
       const r = await startCard(card, true)
+      if (r === 'blocked') break
       if (r) (r.kind === 'queued' ? queued : started).push(card.code)
     }
     if (started.length && queued.length) toast.show(`${started.join(', ')} started; ${queued.join(', ')} queued.`)
@@ -231,7 +243,9 @@ export function BoardPage() {
     if (!(await go())) return
     const started: string[] = []
     for (const d of deps.filter((d) => d.status === 'backlog')) {
-      if (await startCard(d, true)) started.push(d.code)
+      const r = await startCard(d, true)
+      if (r === 'blocked') break
+      if (r) started.push(d.code)
     }
     if (started.length) toast.show(`${started.join(', ')} started or queued.`)
   }
@@ -581,6 +595,7 @@ export function BoardPage() {
         }}
         onApproveBlocked={blockedOn('approve')}
         onRevertBlocked={blockedOn('revert')}
+        onStartBlocked={blockedOn('start')}
       />
 
       <MainChangesDialog

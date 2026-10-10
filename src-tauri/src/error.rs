@@ -14,8 +14,8 @@ pub enum AppError {
     /// The folder exists but isn't in a git repository (the UI offers `git init`).
     #[error("{0}")]
     NotARepo(String),
-    /// The main checkout has uncommitted changes, so a merge into it must wait
-    /// (the UI opens the resolver for them).
+    /// The main checkout has uncommitted changes, so a merge into it, or a
+    /// card starting in it, must wait (the UI opens the resolver for them).
     #[error("{0}")]
     MainDirty(String),
     #[error("database error: {0}")]

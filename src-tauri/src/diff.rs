@@ -191,16 +191,22 @@ pub fn merged_diff(repo: &Path, base: &str, merge_commit: &str) -> AppResult<Car
     }))
 }
 
-/// The project folder's uncommitted changes to tracked files, staged or not:
-/// what stands in the way of a merge. Untracked files aren't included; the
-/// merge leaves them be.
-pub fn main_diff(repo: &Path, base: &str) -> AppResult<CardDiff> {
-    let files = parse_unified(&out(repo, &["diff", "--no-color", "--find-renames", "HEAD"])?);
+/// The project folder's uncommitted changes, staged or not, that stand in
+/// the way of `purpose`: tracked files for a merge (it leaves untracked ones
+/// be), new files too for a start. `branch` is what's checked out.
+pub fn main_diff(repo: &Path, base: &str, purpose: CleanFor) -> AppResult<CardDiff> {
+    let mut files = parse_unified(&out(repo, &["diff", "--no-color", "--find-renames", "HEAD"])?);
+    if purpose == CleanFor::Start {
+        for path in out(repo, &["ls-files", "--others", "--exclude-standard", "-z"])?.split('\0').filter(|p| !p.is_empty()) {
+            files.push(untracked(repo, path));
+        }
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+    }
     let uncommitted = !files.is_empty();
     Ok(totals(CardDiff {
         source: DiffSource::Main,
         base: base.to_string(),
-        branch: None,
+        branch: crate::git::current_branch(repo),
         commits: vec![],
         files,
         additions: 0,

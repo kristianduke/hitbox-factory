@@ -101,22 +101,22 @@ export const commands = {
 	 */
 	cardDiff: (cardId: string) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("card_diff", { cardId })),
 	/**
-	 *  The project folder's uncommitted changes to tracked files: what blocks
-	 *  merging approved work.
+	 *  The project folder's uncommitted changes that are in the way of
+	 *  `purpose`: what blocks merging approved work, or starting a card.
 	 */
-	mainChanges: (projectId: string) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("main_changes", { projectId })),
+	mainChanges: (projectId: string, purpose: CleanFor) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("main_changes", { projectId, purpose })),
 	/**  Commit the project folder's changes. Returns what's left (nothing). */
-	commitMainChanges: (projectId: string, message: string) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("commit_main_changes", { projectId, message })),
+	commitMainChanges: (projectId: string, purpose: CleanFor, message: string) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("commit_main_changes", { projectId, purpose, message })),
 	/**  Stash the project folder's changes. Returns what's left (nothing). */
-	stashMainChanges: (projectId: string) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("stash_main_changes", { projectId })),
+	stashMainChanges: (projectId: string, purpose: CleanFor) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("stash_main_changes", { projectId, purpose })),
 	/**  Throw away the project folder's changes. The UI asks first. */
-	discardMainChanges: (projectId: string) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("discard_main_changes", { projectId })),
+	discardMainChanges: (projectId: string, purpose: CleanFor) => typedError<CardDiff, ErrorPayload>(__TAURI_INVOKE("discard_main_changes", { projectId, purpose })),
 	/**
 	 *  AI resolution: an agent reviews the project folder's changes and commits
 	 *  or stashes them, never discarding. Blocks until it's done; `request_id` is
 	 *  the UI's own, for `cancel_main_resolution`.
 	 */
-	resolveMainChanges: (projectId: string, requestId: string) => typedError<MainResolution, ErrorPayload>(__TAURI_INVOKE("resolve_main_changes", { projectId, requestId })),
+	resolveMainChanges: (projectId: string, purpose: CleanFor, requestId: string) => typedError<MainResolution, ErrorPayload>(__TAURI_INVOKE("resolve_main_changes", { projectId, purpose, requestId })),
 	cancelMainResolution: (requestId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_main_resolution", { requestId })),
 	/**
 	 *  An independent agent reviews a card in Review and reports problems. Blocks
@@ -519,6 +519,22 @@ export type CheckpointPatch_Serialize = {
 	completedOverride: boolean | null,
 };
 
+/**
+ *  What the project folder is being cleared for, which decides what counts
+ *  as in the way.
+ */
+export type CleanFor = 
+/**
+ *  Approving or reverting: on the base branch, tracked changes only
+ *  (untracked files don't trouble a merge).
+ */
+"merge" | 
+/**
+ *  Starting a card without worktrees: on whatever branch is checked out,
+ *  untracked files included (the agent must never start on them).
+ */
+"start";
+
 export type DiffCommit = {
 	sha: string,
 	subject: string,
@@ -547,7 +563,7 @@ export type DiffSource =
 "worktree" | 
 /**  Approved: the merge commit it became. */
 "merged" | 
-/**  Uncommitted changes to tracked files in the project folder (the main checkout). */
+/**  Uncommitted changes in the project folder (the main checkout). */
 "main" | 
 /**  Nothing to show: never started, or merged before diffs were recorded. */
 "none";
@@ -656,7 +672,7 @@ export type GithubStatus = {
 export type MainResolution = {
 	/**  The agent's own account, in a sentence or two. */
 	summary: string,
-	/**  Commits it made on the base branch, newest first. */
+	/**  Commits it made on the checked out branch, newest first. */
 	commits: DiffCommit[],
 	/**  It set changes aside on the stash. */
 	stashed: boolean,

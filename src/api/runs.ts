@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { commands, events } from '../bindings'
-import type { CardDiff, RateLimit, RunEventRecord, SettingsPatch } from '../bindings'
+import type { CardDiff, CleanFor, RateLimit, RunEventRecord, SettingsPatch } from '../bindings'
 import { ApiError, unwrap } from './client'
 import { keys } from './queries'
 
@@ -17,7 +17,7 @@ export const runKeys = {
   attention: ['attention'] as const,
   diff: (cardId: string) => ['card', cardId, 'diff'] as const,
   review: (cardId: string) => ['card', cardId, 'review'] as const,
-  mainChanges: (projectId: string) => ['project', projectId, 'main-changes'] as const,
+  mainChanges: (projectId: string, purpose: CleanFor) => ['project', projectId, 'main-changes', purpose] as const,
   usage: (since: number) => ['usage', since] as const,
   spend: (projectId: string) => ['usage', 'spend', projectId] as const,
   apiKey: ['settings', 'api-key'] as const,
@@ -134,29 +134,29 @@ export function useRunActions(projectId: string) {
   }
 }
 
-/** Approving or reverting failed because the project folder has uncommitted changes: open the resolver. */
+/** Approving, reverting or starting failed because the project folder has uncommitted changes: open the resolver. */
 export const isMainDirty = (e: unknown) => e instanceof ApiError && e.kind === 'main_dirty'
 
-/** The project folder's uncommitted changes to tracked files: what blocks a merge. */
-export function useMainChanges(projectId: string, enabled = true) {
+/** The project folder's uncommitted changes in the way of `purpose`: tracked files for a merge, new ones too for a start. */
+export function useMainChanges(projectId: string, purpose: CleanFor, enabled = true) {
   return useQuery({
-    queryKey: runKeys.mainChanges(projectId),
-    queryFn: () => unwrap(commands.mainChanges(projectId)),
+    queryKey: runKeys.mainChanges(projectId, purpose),
+    queryFn: () => unwrap(commands.mainChanges(projectId, purpose)),
     enabled,
   })
 }
 
 /** Commit, stash or discard the project folder's changes. Each answers with what's left. */
-export function useClearMain(projectId: string) {
+export function useClearMain(projectId: string, purpose: CleanFor) {
   const qc = useQueryClient()
-  const onSuccess = (left: CardDiff) => qc.setQueryData(runKeys.mainChanges(projectId), left)
+  const onSuccess = (left: CardDiff) => qc.setQueryData(runKeys.mainChanges(projectId, purpose), left)
   return {
     commit: useMutation({
-      mutationFn: (message: string) => unwrap(commands.commitMainChanges(projectId, message)),
+      mutationFn: (message: string) => unwrap(commands.commitMainChanges(projectId, purpose, message)),
       onSuccess,
     }),
-    stash: useMutation({ mutationFn: () => unwrap(commands.stashMainChanges(projectId)), onSuccess }),
-    discard: useMutation({ mutationFn: () => unwrap(commands.discardMainChanges(projectId)), onSuccess }),
+    stash: useMutation({ mutationFn: () => unwrap(commands.stashMainChanges(projectId, purpose)), onSuccess }),
+    discard: useMutation({ mutationFn: () => unwrap(commands.discardMainChanges(projectId, purpose)), onSuccess }),
   }
 }
 
@@ -165,12 +165,12 @@ export function useClearMain(projectId: string) {
  * (never discards them). Answers with what it did and what's left. Cancelled
  * or failed part way, it may still have done some: the changes refetch.
  */
-export function useResolveMain(projectId: string) {
+export function useResolveMain(projectId: string, purpose: CleanFor) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (requestId: string) => unwrap(commands.resolveMainChanges(projectId, requestId)),
-    onSuccess: (r) => qc.setQueryData(runKeys.mainChanges(projectId), r.left),
-    onError: () => qc.invalidateQueries({ queryKey: runKeys.mainChanges(projectId) }),
+    mutationFn: (requestId: string) => unwrap(commands.resolveMainChanges(projectId, purpose, requestId)),
+    onSuccess: (r) => qc.setQueryData(runKeys.mainChanges(projectId, purpose), r.left),
+    onError: () => qc.invalidateQueries({ queryKey: runKeys.mainChanges(projectId, purpose) }),
   })
 }
 
