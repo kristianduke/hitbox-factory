@@ -24,10 +24,21 @@ With **Use worktrees** off in [Project settings](../projects/settings.md), the a
 
 - only one agent runs in the project at a time;
 - the card stays on the folder until it is approved, moved to Done or deleted. Other cards wait in Queued; Start now on one queues it;
-- a start is refused while the folder has uncommitted changes that aren't the card's own;
+- a start is refused while the folder has uncommitted changes that aren't the card's own (see below);
 - deleting the card commits anything left on its branch, then switches the folder back to the base branch. The branch stays unless it is merged.
 
 A card keeps the place it started in, so turning the option on or off leaves started cards where they are.
+
+#### Uncommitted changes in the folder
+
+Starting a card from the board (Start now, or a drop on Running) or from the card editor on a dirty folder opens the Uncommitted changes dialog, the same one approving uses (see [Review and merge](review-and-merge.md#uncommitted-changes-on-main)). For a start, new untracked files count too, and the folder can be on any branch, not just the base branch:
+
+- **Commit** commits everything, new files included, on the branch that is checked out.
+- **Stash** stashes everything, new files included.
+- **Discard** throws away the changes and deletes new files. Ignored files stay. It asks first.
+- **Resolve with AI** commits or stashes them, new files included, on the branch that is checked out. It never discards anything.
+
+Once the folder is clean, Start in the dialog starts the card. Cards started automatically from Queued are not covered: they still stop with "Couldn't start automatically" and wait in Needs input.
 
 ## What the agent is told
 

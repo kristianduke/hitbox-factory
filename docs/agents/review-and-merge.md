@@ -54,6 +54,8 @@ A merge changes your project folder, so it must be on the base branch with no un
 
 Once the folder is clean, Approve & merge in the dialog finishes the approval.
 
+Starting a card in a project without worktrees uses the same dialog, with new files included. See [Agent runs](agent-runs.md#uncommitted-changes-in-the-folder).
+
 ## Reverting
 
 A Done card whose merge Factory remembers offers **Revert** in the card editor and its right click menu. Cards with nothing merged do not. Factory asks to confirm, then in your project folder:

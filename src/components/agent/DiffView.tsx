@@ -106,7 +106,7 @@ function Summary({ diff }: { diff: CardDiff }) {
           </>
         ) : diff.source === 'main' ? (
           <>
-            Uncommitted on <code className="font-mono">{diff.base}</code>
+            Uncommitted on <code className="font-mono">{diff.branch ?? diff.base}</code>
           </>
         ) : (
           <>

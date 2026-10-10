@@ -23,6 +23,7 @@ import type {
   CardStatus,
   Checkpoint,
   ErrorPayload,
+  FileDiff,
   GithubRepo,
   MainResolution,
   GithubStatus,
@@ -500,6 +501,10 @@ export class MockBackend {
         this.setStatus(c, 'queued')
         return { kind: 'queued', waitingOn: [] }
       }
+      // Without worktrees the agent works in the folder itself: it must be clean.
+      const project = this.projects.find((p) => p.id === c.projectId)!
+      if (!project.useWorktrees && this.mainChanges.get(c.projectId)?.files.length)
+        this.fail('The project folder has uncommitted changes. Commit or stash them, then start the card.', 'main_dirty')
       return { kind: 'started', run: this.startRun(c, c.sessionId ? 'answer' : 'initial') }
     },
     answer_card: ({ cardId, answers }: Args) => {
@@ -1325,6 +1330,40 @@ export function dirtyMain(b: MockBackend, projectId = 'fighter') {
     deletions: files.reduce((n, f) => n + f.deletions, 0),
     uncommitted: true,
   })
+}
+
+/**
+ * The demo with worktrees off and the folder dirty on another branch: an
+ * edit and a new file, so starting a card opens the resolver. The live run
+ * is over (its card in Review), so the folder's one agent slot is free.
+ */
+export function dirtyFolder(b: MockBackend, projectId = 'fighter') {
+  b.projects.find((p) => p.id === projectId)!.useWorktrees = false
+  for (const run of b.runs.filter((r) => r.projectId === projectId && r.status === 'running')) {
+    run.status = 'complete'
+    b.cards.find((c) => c.id === run.cardId)!.status = 'review'
+  }
+  dirtyMain(b, projectId)
+  const diff = b.mainChanges.get(projectId)!
+  const added: FileDiff = {
+    path: 'Assets/Scripts/Debug/SpeedOverlay.cs',
+    oldPath: null,
+    change: 'added',
+    additions: 2,
+    deletions: 0,
+    binary: false,
+    truncated: false,
+    hunks: [
+      {
+        header: '@@ -0,0 +1,2 @@ (new, not yet committed)',
+        lines: [
+          { kind: 'added', oldLine: null, newLine: 1, text: '// Shows the player speed while testing.' },
+          { kind: 'added', oldLine: null, newLine: 2, text: 'public class SpeedOverlay {}' },
+        ],
+      },
+    ],
+  }
+  b.mainChanges.set(projectId, { ...diff, branch: 'experiment', files: [...diff.files, added], additions: diff.additions + 2 })
 }
 
 /**

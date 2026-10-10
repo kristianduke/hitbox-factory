@@ -78,6 +78,7 @@ export function CardEditor({
   onGenerate,
   onApproveBlocked,
   onRevertBlocked,
+  onStartBlocked,
 }: {
   projectId: string
   open: boolean
@@ -91,6 +92,8 @@ export function CardEditor({
   onApproveBlocked?: (card: Card) => void
   /** Reverting was blocked the same way. */
   onRevertBlocked?: (card: Card) => void
+  /** So was starting (a project without worktrees). */
+  onStartBlocked?: (card: Card) => void
 }) {
   const project = useProject(projectId)
   const checkpoints = useCheckpoints(projectId)
@@ -305,7 +308,8 @@ export function CardEditor({
                     r.kind === 'queued'
                       ? toast.show(queuedMessage(card.code, r.waitingOn))
                       : toast.success(`${card.code} handed to an agent.`),
-                  onError: fail('Couldn’t start'),
+                  onError: (e) =>
+                    isMainDirty(e) && onStartBlocked ? onStartBlocked(card) : fail('Couldn’t start')(e),
                 }),
               )
             }
