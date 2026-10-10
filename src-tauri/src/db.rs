@@ -279,6 +279,31 @@ pub fn migrations() -> Migrations<'static> {
     ),
     // Worktrees off: agents work in the project folder itself, one at a time.
     M::up("ALTER TABLE projects ADD COLUMN use_worktrees INTEGER NOT NULL DEFAULT 1;"),
+    // AI reviews of cards in Review: every one kept, so their cost counts
+    // toward spend; the card shows its latest. Plus the person's extra checks.
+    M::up(
+        r#"
+        CREATE TABLE card_reviews (
+            id         TEXT PRIMARY KEY,
+            card_id    TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            -- 'running' | 'done' | 'failed' | 'cancelled'
+            status     TEXT NOT NULL,
+            summary    TEXT NOT NULL DEFAULT '',
+            -- JSON: [{ file, line, issue }]
+            findings   TEXT NOT NULL DEFAULT '[]',
+            model      TEXT NOT NULL,
+            -- JSON RunUsage, once known.
+            usage      TEXT,
+            error      TEXT,
+            started_at REAL NOT NULL,
+            ended_at   REAL
+        );
+        CREATE INDEX card_reviews_card ON card_reviews(card_id, started_at);
+
+        ALTER TABLE projects ADD COLUMN review_instructions TEXT NOT NULL DEFAULT '';
+        "#,
+    ),
     ])
 }
 

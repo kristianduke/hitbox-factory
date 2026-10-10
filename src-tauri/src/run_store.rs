@@ -300,11 +300,131 @@ pub fn merged_commit(db: &Connection, card_id: &str) -> AppResult<Option<String>
     Ok(db.query_row("SELECT merged_commit FROM cards WHERE id = ?1", [card_id], |r| r.get(0)).optional()?.flatten())
 }
 
+// ------------------------------------------------------------- AI reviews
+
+const REVIEW_COLS: &str = "id, card_id, status, summary, findings, model, usage, error, started_at, ended_at";
+
+fn review_row(r: &Row) -> rusqlite::Result<CardReview> {
+    let findings: String = r.get(4)?;
+    Ok(CardReview {
+        id: r.get(0)?,
+        card_id: r.get(1)?,
+        status: dec(r.get(2)?)?,
+        summary: r.get(3)?,
+        findings: serde_json::from_str(&findings)
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e)))?,
+        model: r.get(5)?,
+        usage: dec_json_opt(r.get(6)?)?,
+        error: r.get(7)?,
+        started_at: r.get(8)?,
+        ended_at: r.get(9)?,
+    })
+}
+
+/// A new review, running.
+pub fn insert_review(db: &Connection, card_id: &str, model: &str) -> AppResult<CardReview> {
+    let card = get_card(db, card_id)?;
+    let id = new_id();
+    db.execute(
+        "INSERT INTO card_reviews (id, card_id, project_id, status, model, started_at) VALUES (?1, ?2, ?3, 'running', ?4, ?5)",
+        params![id, card_id, card.project_id, model, now()],
+    )?;
+    get_review(db, &id)
+}
+
+pub fn get_review(db: &Connection, id: &str) -> AppResult<CardReview> {
+    db.query_row(&format!("SELECT {REVIEW_COLS} FROM card_reviews WHERE id = ?1"), [id], review_row)
+        .optional()?
+        .ok_or_else(|| AppError::NotFound("That review no longer exists.".into()))
+}
+
+/// The card's most recent review, if it has had one.
+pub fn latest_review(db: &Connection, card_id: &str) -> AppResult<Option<CardReview>> {
+    Ok(db
+        .query_row(
+            &format!("SELECT {REVIEW_COLS} FROM card_reviews WHERE card_id = ?1 ORDER BY started_at DESC, rowid DESC LIMIT 1"),
+            [card_id],
+            review_row,
+        )
+        .optional()?)
+}
+
+/// How a review ended. `summary` and `findings` only for a finished one.
+pub struct ReviewOutcome<'a> {
+    pub status: ReviewStatus,
+    pub summary: &'a str,
+    pub findings: &'a [ReviewFinding],
+    pub usage: Option<&'a RunUsage>,
+    pub error: Option<&'a str>,
+}
+
+pub fn finish_review(db: &Connection, id: &str, o: ReviewOutcome) -> AppResult<CardReview> {
+    db.execute(
+        "UPDATE card_reviews SET status = ?1, summary = ?2, findings = ?3, usage = COALESCE(?4, usage), error = ?5,
+         ended_at = ?6 WHERE id = ?7",
+        params![
+            enc(&o.status),
+            o.summary,
+            serde_json::to_string(o.findings)?,
+            o.usage.map(serde_json::to_string).transpose()?,
+            o.error,
+            now(),
+            id
+        ],
+    )?;
+    get_review(db, id)
+}
+
+/// Reviews left running by a previous app session: their processes went with it.
+pub fn sweep_orphaned_reviews(db: &Connection) -> AppResult<()> {
+    db.execute(
+        "UPDATE card_reviews SET status = 'failed', error = 'The app closed while this review was running.', ended_at = ?1
+         WHERE status = 'running'",
+        [now()],
+    )?;
+    Ok(())
+}
+
+/// Every review that reported usage, as usage records: reviews count toward
+/// spend like runs do.
+fn review_usage(db: &Connection, project_id: Option<&str>, since: f64) -> AppResult<Vec<UsageRecord>> {
+    let mut stmt = db.prepare(
+        "SELECT v.id, v.project_id, v.card_id, p.key || '-' || c.number, c.title, v.model, v.status, v.started_at, v.usage
+         FROM card_reviews v JOIN cards c ON c.id = v.card_id JOIN projects p ON p.id = v.project_id
+         WHERE v.usage IS NOT NULL AND v.started_at >= ?1 AND (?2 IS NULL OR v.project_id = ?2)",
+    )?;
+    let rows = stmt.query_map(params![since, project_id], |r| {
+        let status: ReviewStatus = dec(r.get(6)?)?;
+        let usage: Option<RunUsage> = dec_json_opt(r.get(8)?)?;
+        let u = usage.unwrap_or_default();
+        Ok(UsageRecord {
+            run_id: r.get(0)?,
+            project_id: r.get(1)?,
+            card_id: r.get(2)?,
+            card_code: r.get(3)?,
+            card_title: r.get(4)?,
+            model: r.get(5)?,
+            status: match status {
+                ReviewStatus::Running => RunStatus::Running,
+                ReviewStatus::Done => RunStatus::Complete,
+                ReviewStatus::Failed => RunStatus::Failed,
+                ReviewStatus::Cancelled => RunStatus::Stopped,
+            },
+            started_at: r.get(7)?,
+            cost_usd: u.cost_usd,
+            input_tokens: u.input_tokens.saturating_add(u.cache_read_tokens).saturating_add(u.cache_write_tokens),
+            output_tokens: u.output_tokens,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 // ------------------------------------------------------------------ usage
 
-/// Usage of every run that reported it, started at or after `since` (ms).
+/// Usage of every run and AI review that reported it, started at or after
+/// `since` (ms).
 pub fn usage_records(db: &Connection, since: f64) -> AppResult<Vec<UsageRecord>> {
-    Ok(list_runs(db, None, i32::MAX)?
+    let mut records: Vec<UsageRecord> = list_runs(db, None, i32::MAX)?
         .into_iter()
         .filter(|r| r.started_at >= since)
         .filter_map(|r| {
@@ -323,10 +443,16 @@ pub fn usage_records(db: &Connection, since: f64) -> AppResult<Vec<UsageRecord>>
                 output_tokens: u.output_tokens,
             })
         })
-        .collect())
+        .collect();
+    records.extend(review_usage(db, None, since)?);
+    records.sort_by(|a, b| b.started_at.total_cmp(&a.started_at));
+    Ok(records)
 }
 
-/// What a project's runs have cost, all time.
+/// What a project's runs and AI reviews have cost, all time.
 pub fn project_spend(db: &Connection, project_id: &str) -> AppResult<f64> {
-    Ok(list_runs(db, Some(project_id), i32::MAX)?.iter().filter_map(|r| r.usage.as_ref()).map(|u| u.cost_usd).sum())
+    let runs: f64 =
+        list_runs(db, Some(project_id), i32::MAX)?.iter().filter_map(|r| r.usage.as_ref()).map(|u| u.cost_usd).sum();
+    let reviews: f64 = review_usage(db, Some(project_id), f64::MIN)?.iter().map(|r| r.cost_usd).sum();
+    Ok(runs + reviews)
 }

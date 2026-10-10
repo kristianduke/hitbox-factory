@@ -24,6 +24,7 @@ fn project(id: &str, max: i32) -> Project {
         active: true,
         push_after_merge: false,
         use_worktrees: true,
+        review_instructions: String::new(),
         created_at: 0.0,
         updated_at: 0.0,
     }

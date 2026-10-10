@@ -427,6 +427,11 @@ pub fn rev_parse(repo: &Path, rev: &str) -> AppResult<String> {
     run(repo, &["rev-parse", rev])
 }
 
+/// The commit `branch` forked from `base` at.
+pub fn merge_base(repo: &Path, base: &str, branch: &str) -> AppResult<String> {
+    run(repo, &["merge-base", base, branch])
+}
+
 /// Whether `path` is one of `repo`'s registered worktrees.
 pub fn is_worktree(repo: &Path, path: &Path) -> bool {
     let Ok(target) = std::fs::canonicalize(path) else { return false };

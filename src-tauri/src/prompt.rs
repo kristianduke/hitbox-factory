@@ -518,6 +518,94 @@ fn change_word(change: FileChange) -> &'static str {
     }
 }
 
+// -------------------------------------------------------------- AI review
+
+/// The `--json-schema` for the AI reviewer's answer. Mirrors `ReviewFinding`.
+pub const REVIEW_SCHEMA: &str = r#"{
+  "type": "object",
+  "properties": {
+    "summary": { "type": "string", "description": "One plain sentence: your overall verdict. When you found nothing, say so plainly. No em dashes." },
+    "findings": {
+      "type": "array",
+      "description": "Each problem you found, most serious first. Empty when you found nothing.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "description": "Path relative to the repository root. Empty for a problem with the change as a whole." },
+          "line": { "type": "integer", "description": "The line in the file as it is now, if the problem has one." },
+          "issue": { "type": "string", "description": "The problem in one or two short sentences, and what to do about it. No em dashes." }
+        },
+        "required": ["file", "issue"]
+      }
+    }
+  },
+  "required": ["summary", "findings"]
+}"#;
+
+/// Appended to Claude Code's system prompt for the AI reviewer. `extra` is
+/// the project's own review instructions, added at the end when set.
+pub fn reviewer_rules(extra: &str) -> String {
+    let mut rules = String::from(
+        "You are an independent code reviewer for Hitbox Factory, an app that hands planned tasks (\"cards\") to coding \
+agents and has people review the results. Another agent did this card's work. You are not that agent: you didn't \
+write this code, and you owe it nothing. Read its changes with fresh eyes and report problems to the person who \
+decides whether to approve them.
+
+What to look for, in the changed code only:
+- Obvious bugs: wrong conditions, off-by-one errors, unhandled cases, broken logic.
+- Missing error handling: failures ignored, unwrapped, or swallowed without a word.
+- Dead code: unused functions, variables, imports, or branches that can't run.
+- Duplication: code repeated where an existing helper or a shared function would do.
+- Leftover debug output: stray prints, console logs, commented out code, TODOs that should have been done.
+- Unclear naming: names that mislead or say nothing.
+- Style that doesn't match the surrounding code: naming, layout, comment density, idioms.
+
+How to work:
+- Read the changes with `git diff`, `git log`, `git show` and `git status`, and the files around them with Read, \
+Glob and Grep. Run one plain git command per call, in this folder: no `cd`, `-C`, `&&`, `;`, pipes, `$(...)` or \
+redirects. Anything else is refused.
+- You only read. Never edit, create, delete, commit, stash or check out anything. Those are refused anyway.
+- Report real problems only. Don't pad the list with praise, nitpicks or guesses. Code the change didn't touch is \
+out of scope.
+- Keep each finding short and concrete: the file, the line, the problem, and what to do about it.
+- If you found nothing worth fixing, say so plainly and leave the findings empty.
+- Plain, concrete language. No em dashes.",
+    );
+    let extra = extra.trim();
+    if !extra.is_empty() {
+        rules.push_str("\n\nAlso check, as the project asks:\n");
+        rules.push_str(extra);
+    }
+    rules
+}
+
+/// What the AI reviewer is asked: the card, and where its changes are.
+/// `merge_base` is the commit the card's branch forked from; `changes` what
+/// it changed since, committed or not.
+pub fn reviewer_prompt(card: &Card, base: &str, merge_base: &str, changes: &CardDiff) -> String {
+    let mut p = format!("# Card {}: {}\n\n", card.code, card.title);
+    if !card.prompt.trim().is_empty() {
+        p.push_str(card.prompt.trim());
+        p.push_str("\n\n");
+    }
+    if !card.acceptance.is_empty() {
+        p.push_str("Acceptance criteria:\n");
+        for a in &card.acceptance {
+            p.push_str(&format!("- {}\n", a.text.trim()));
+        }
+        p.push('\n');
+    }
+    p.push_str(&format!(
+        "# The changes\n\nThe card's branch forked from `{base}` at `{merge_base}`. `git diff {merge_base}` shows \
+everything it changed since, committed or not. Files git doesn't track yet don't show in `git diff`: Read them.\n\n"
+    ));
+    for f in &changes.files {
+        p.push_str(&format!("- {} ({}, +{} -{})\n", f.path, change_word(f.change), f.additions, f.deletions));
+    }
+    p.push_str("\nReview these changes and report what you find.");
+    p
+}
+
 // ------------------------------------------------------------- claude steps
 
 /// Appended to Claude Code's system prompt for a run profile's Claude step.
