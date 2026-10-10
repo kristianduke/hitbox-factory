@@ -67,6 +67,7 @@ function Form({ project }: { project: Project }) {
         budgetUsd: budget && budget > 0 ? budget : null,
         active: d.active,
         pushAfterMerge: d.pushAfterMerge,
+        useWorktrees: d.useWorktrees,
       },
       {
         onSuccess: () => toast.success('Project settings saved.'),
@@ -159,12 +160,19 @@ function Form({ project }: { project: Project }) {
               <SelectField label="Default effort" value={d.defaultEffort} onChange={(v) => set('defaultEffort', v)} options={EFFORTS} />
               <TextField
                 label="Concurrent agents"
-                value={d.concurrent}
+                value={d.useWorktrees ? d.concurrent : '1'}
                 onChange={(v) => set('concurrent', v.replace(/\D/g, '').slice(0, 2))}
                 inputMode="numeric"
-                hint="1–16 at once in this project."
+                disabled={!d.useWorktrees}
+                hint={d.useWorktrees ? '1–16 at once in this project.' : 'One at a time without worktrees.'}
               />
             </div>
+            <SettingRow
+              label="Use worktrees"
+              hint="Each card gets its own copy of the repository. Off: agents work in the repository folder itself."
+            >
+              <Toggle checked={d.useWorktrees} onChange={(v) => set('useWorktrees', v)} label="Use worktrees" />
+            </SettingRow>
             <SelectField
               label="Permissions"
               value={d.permissionMode}

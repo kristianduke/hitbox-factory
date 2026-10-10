@@ -991,7 +991,8 @@ export class MockBackend {
     const project = this.projects.find((p) => p.id === projectId)!
     return (
       running.length < this.settings.maxConcurrent &&
-      running.filter((r) => r.projectId === projectId).length < project.maxConcurrent
+      // Without worktrees agents share the repository folder: one at a time.
+      running.filter((r) => r.projectId === projectId).length < (project.useWorktrees ? project.maxConcurrent : 1)
     )
   }
 
@@ -1349,6 +1350,7 @@ export function seedDemo(b: MockBackend) {
     budgetUsd: null,
     active: true,
     pushAfterMerge: false,
+    useWorktrees: true,
     createdAt: now - 7 * 86_400_000,
     updatedAt: now - 86_400_000,
   }

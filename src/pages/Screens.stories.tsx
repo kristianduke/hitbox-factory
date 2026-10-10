@@ -2216,6 +2216,31 @@ export const ProjectSettingsRemote: Story = {
   },
 }
 
+/** Worktrees off: the concurrent limit is fixed at 1, and the setting saves and reloads. */
+export const ProjectSettingsWithoutWorktrees: Story = {
+  args: { path: '/projects/fighter/settings' },
+  play: async () => {
+    const concurrent = await page().findByLabelText('Concurrent agents')
+    await expect(concurrent).toHaveValue('2')
+    await expect(concurrent).toBeEnabled()
+    const toggle = page().getByRole('switch', { name: 'Use worktrees' })
+    await expect(toggle).toBeChecked()
+
+    await userEvent.click(toggle)
+    await expect(concurrent).toHaveValue('1')
+    await expect(concurrent).toBeDisabled()
+    await expect(page().getByText('One at a time without worktrees.')).toBeInTheDocument()
+    await userEvent.click(page().getByRole('button', { name: 'Save changes' }))
+    await expect(await page().findByText('Project settings saved.')).toBeInTheDocument()
+
+    // Reloaded from the saved project: still off, and the limit underneath kept.
+    await waitFor(() => expect(page().getByRole('switch', { name: 'Use worktrees' })).not.toBeChecked())
+    await expect(page().getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    await userEvent.click(page().getByRole('switch', { name: 'Use worktrees' }))
+    await expect(page().getByLabelText('Concurrent agents')).toHaveValue('2')
+  },
+}
+
 /** A local-only project: publish it as a new private GitHub repository. */
 export const ProjectSettingsPublish: Story = {
   args: { path: '/projects/tools/settings' },
