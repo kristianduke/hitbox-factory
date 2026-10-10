@@ -17,6 +17,8 @@ Approving:
 4. deletes the worktree and branch, and moves the card to Done,
 5. pushes the base branch if **Push after approving** is on.
 
+For a card that ran without a worktree (see [Agent runs](agent-runs.md)), step 2 commits on the card's branch in the project folder and then switches the folder back to the base branch for the merge. Step 4 deletes only the branch: the project folder stays. The next queued card can then start.
+
 The merge commit is remembered, so Changes still works on a Done card. Done can also complete a checkpoint, which opens the gate for cards after it.
 
 ## Requesting changes
