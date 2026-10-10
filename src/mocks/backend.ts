@@ -94,6 +94,8 @@ export class MockBackend {
   initialised = new Set<string>()
   /** How long Generate, Profile Maker and Ask take to answer, in ms. */
   draftDelay = 600
+  /** How long Start now takes to answer, in ms. */
+  startDelay = 0
   /** When set, the Profile Maker fails with this. */
   profileDraftError: string | null = null
   /** Profile drafts cancelled, by request id. */
@@ -459,7 +461,8 @@ export class MockBackend {
     get_settings: () => this.settings,
     update_settings: ({ patch }: Args) => Object.assign(this.settings, stripUndefined(patch as object)),
     locate_claude: () => this.settings.claudePath || 'C:\\Users\\dev\\.local\\bin\\claude.exe',
-    start_card: ({ cardId }: Args): StartOutcome => {
+    start_card: async ({ cardId }: Args): Promise<StartOutcome> => {
+      if (this.startDelay) await new Promise((r) => setTimeout(r, this.startDelay))
       const c = this.card(cardId)
       if (!['backlog', 'queued', 'needs_input'].includes(c.status))
         this.fail('Only cards in Backlog, Queued or Needs input can be started.')
