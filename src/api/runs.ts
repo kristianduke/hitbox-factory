@@ -16,6 +16,7 @@ export const runKeys = {
   settings: ['settings'] as const,
   attention: ['attention'] as const,
   diff: (cardId: string) => ['card', cardId, 'diff'] as const,
+  review: (cardId: string) => ['card', cardId, 'review'] as const,
   mainChanges: (projectId: string) => ['project', projectId, 'main-changes'] as const,
   usage: (since: number) => ['usage', since] as const,
   spend: (projectId: string) => ['usage', 'spend', projectId] as const,
@@ -85,6 +86,7 @@ function refreshCard(qc: QueryClient, projectId: string, cardId: string) {
   qc.invalidateQueries({ queryKey: runKeys.cardRuns(cardId) })
   qc.invalidateQueries({ queryKey: runKeys.thread(cardId) })
   qc.invalidateQueries({ queryKey: runKeys.diff(cardId) })
+  qc.invalidateQueries({ queryKey: runKeys.review(cardId) })
   qc.invalidateQueries({ queryKey: ['runs', 'list'] })
   qc.invalidateQueries({ queryKey: runKeys.attention })
   // A finished run has a cost now.
@@ -191,6 +193,37 @@ export function useMainResolutionSteps(requestId: string | null) {
     }
   }, [requestId])
   return heard && heard.id === requestId ? heard.steps : []
+}
+
+/** The card's latest AI review, or null if it hasn't had one. */
+export function useCardReview(cardId: string | undefined) {
+  return useQuery({
+    queryKey: runKeys.review(cardId ?? ''),
+    queryFn: () => unwrap(commands.cardReview(cardId!)),
+    enabled: !!cardId,
+  })
+}
+
+/**
+ * Run the AI reviewer on a card in Review. Answers once it's done (or
+ * cancelled, or failed) with the saved review; meanwhile the saved review
+ * reads as running.
+ */
+export function useReviewCard() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (cardId: string) => unwrap(commands.reviewCard(cardId)),
+    onSuccess: (review, cardId) => qc.setQueryData(runKeys.review(cardId), review),
+    onSettled: (_r, _e, cardId) => {
+      qc.invalidateQueries({ queryKey: runKeys.review(cardId) })
+      // A finished review has a cost now.
+      qc.invalidateQueries({ queryKey: ['usage'] })
+    },
+  })
+}
+
+export function useCancelCardReview() {
+  return useMutation({ mutationFn: (cardId: string) => unwrap(commands.cancelCardReview(cardId)) })
 }
 
 export function useStopRun() {

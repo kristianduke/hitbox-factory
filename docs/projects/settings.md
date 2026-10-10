@@ -11,6 +11,10 @@ The Settings tab inside a project. Changes are saved with the form's Save button
 
 Free text added to every agent's prompt. Use it for the stack, where code lives and house rules.
 
+## AI review
+
+**Extra checks**: free text added to the [AI reviewer's](../agents/review-and-merge.md#ai-review) prompt, for checks beyond the usual ones. For example "Check for SQL injection" or "Flag any new dependency". Leave it empty for the usual checks only.
+
 ## Agents
 
 - **Default model** and **Default effort**: used by cards that don't set their own. Models are Fable, Opus, Sonnet and Haiku.
@@ -31,7 +35,7 @@ Free text added to every agent's prompt. Use it for the stack, where code lives 
 
 - **Claude subscription**: uses the CLI's own login. Costs shown are equivalents.
 - **API key**: uses the key set in [App settings](../app/settings-and-updates.md). Costs are real spend.
-- **Project budget (USD)**: a ceiling across all runs. Nothing new starts once it is reached, and a running agent is capped at what is left.
+- **Project budget (USD)**: a ceiling across all runs and AI reviews. Nothing new starts once it is reached, and a running agent is capped at what is left.
 
 ## Remote
 

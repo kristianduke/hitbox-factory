@@ -112,6 +112,8 @@ pub struct Project {
     /// Each card gets its own worktree. Off: agents work in `repo_path`
     /// itself, on the card's branch, one at a time.
     pub use_worktrees: bool,
+    /// Extra checks for the AI reviewer, appended to its prompt. Empty: none.
+    pub review_instructions: String,
     #[specta(type = specta_typescript::Number)]
     pub created_at: f64,
     #[specta(type = specta_typescript::Number)]
@@ -167,6 +169,8 @@ pub struct ProjectPatch {
     pub push_after_merge: Option<bool>,
     #[serde(default)]
     pub use_worktrees: Option<bool>,
+    #[serde(default)]
+    pub review_instructions: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Type, Clone, Debug)]
@@ -851,6 +855,46 @@ pub struct MainResolution {
     pub stashed: bool,
     /// What's still uncommitted afterwards; no files: clean.
     pub left: CardDiff,
+}
+
+#[derive(Serialize, Deserialize, Type, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewStatus {
+    Running,
+    Done,
+    /// The reviewer errored, or the app closed while it ran.
+    Failed,
+    Cancelled,
+}
+
+/// One problem the AI reviewer found in a card's changes.
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewFinding {
+    /// Relative to the repository root. Empty for a finding about the whole change.
+    pub file: String,
+    pub line: Option<i32>,
+    pub issue: String,
+}
+
+/// An AI review of a card's changes: advice for the person reviewing, never a
+/// gate on approving.
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CardReview {
+    pub id: String,
+    pub card_id: String,
+    pub status: ReviewStatus,
+    /// The reviewer's one-line verdict.
+    pub summary: String,
+    /// Empty when done: nothing found.
+    pub findings: Vec<ReviewFinding>,
+    pub model: String,
+    pub usage: Option<RunUsage>,
+    pub error: Option<String>,
+    #[specta(type = specta_typescript::Number)]
+    pub started_at: f64,
+    pub ended_at: Option<f64>,
 }
 
 /// A step the AI resolution is taking (`Bash: git commit -m …`), as it goes.

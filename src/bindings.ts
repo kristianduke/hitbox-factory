@@ -113,6 +113,27 @@ export const commands = {
 	 */
 	resolveMainChanges: (projectId: string, requestId: string) => typedError<MainResolution, ErrorPayload>(__TAURI_INVOKE("resolve_main_changes", { projectId, requestId })),
 	cancelMainResolution: (requestId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_main_resolution", { requestId })),
+	/**
+	 *  An independent agent reviews a card in Review and reports problems. Blocks
+	 *  until it's done; answers with the saved review, cancelled or failed too.
+	 */
+	reviewCard: (cardId: string) => typedError<CardReview, ErrorPayload>(__TAURI_INVOKE("review_card", { cardId })),
+	cancelCardReview: (cardId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_card_review", { cardId })),
+	/**  The card's latest AI review, if it has had one. */
+	cardReview: (cardId: string) => typedError<{
+	id: string,
+	cardId: string,
+	status: ReviewStatus,
+	/**  The reviewer's one-line verdict. */
+	summary: string,
+	/**  Empty when done: nothing found. */
+	findings: ReviewFinding[],
+	model: string,
+	usage: RunUsage | null,
+	error: string | null,
+	startedAt: number,
+	endedAt: number | null,
+} | null, ErrorPayload>(__TAURI_INVOKE("card_review", { cardId })),
 	usageRecords: (since: number | null) => typedError<UsageRecord[], ErrorPayload>(__TAURI_INVOKE("usage_records", { since })),
 	/**  All-time spend per project, for budgets. */
 	projectSpend: (projectId: string) => typedError<number | null, ErrorPayload>(__TAURI_INVOKE("project_spend", { projectId })),
@@ -424,6 +445,25 @@ export type CardPatch_Serialize = {
 
 /**  How soon a card should run, relative to the others it waits with. */
 export type CardPriority = "low" | "normal" | "high" | "urgent";
+
+/**
+ *  An AI review of a card's changes: advice for the person reviewing, never a
+ *  gate on approving.
+ */
+export type CardReview = {
+	id: string,
+	cardId: string,
+	status: ReviewStatus,
+	/**  The reviewer's one-line verdict. */
+	summary: string,
+	/**  Empty when done: nothing found. */
+	findings: ReviewFinding[],
+	model: string,
+	usage: RunUsage | null,
+	error: string | null,
+	startedAt: number,
+	endedAt: number | null,
+};
 
 /**  Where a card is in its life. Also its board column. */
 export type CardStatus = "backlog" | 
@@ -798,6 +838,8 @@ export type Project = {
 	 *  itself, on the card's branch, one at a time.
 	 */
 	useWorktrees: boolean,
+	/**  Extra checks for the AI reviewer, appended to its prompt. Empty: none. */
+	reviewInstructions: string,
 	createdAt: number,
 	updatedAt: number,
 };
@@ -824,6 +866,7 @@ export type ProjectPatch_Deserialize = {
 	active?: boolean | null,
 	pushAfterMerge?: boolean | null,
 	useWorktrees?: boolean | null,
+	reviewInstructions?: string | null,
 };
 
 /**  A partial update: only the fields present change. */
@@ -845,6 +888,7 @@ export type ProjectPatch_Serialize = {
 	active: boolean | null,
 	pushAfterMerge: boolean | null,
 	useWorktrees: boolean | null,
+	reviewInstructions: string | null,
 };
 
 export type ProjectSummary = {
@@ -884,6 +928,18 @@ export type RepoInfo = {
 };
 
 export type ReportStatus = "complete" | "needs_input";
+
+/**  One problem the AI reviewer found in a card's changes. */
+export type ReviewFinding = {
+	/**  Relative to the repository root. Empty for a finding about the whole change. */
+	file: string,
+	line: number | null,
+	issue: string,
+};
+
+export type ReviewStatus = "running" | "done" | 
+/**  The reviewer errored, or the app closed while it ran. */
+"failed" | "cancelled";
 
 export type Run = {
 	id: string,

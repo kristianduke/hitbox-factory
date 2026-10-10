@@ -68,6 +68,7 @@ function Form({ project }: { project: Project }) {
         active: d.active,
         pushAfterMerge: d.pushAfterMerge,
         useWorktrees: d.useWorktrees,
+        reviewInstructions: d.reviewInstructions,
       },
       {
         onSuccess: () => toast.success('Project settings saved.'),
@@ -150,6 +151,16 @@ function Form({ project }: { project: Project }) {
             onChange={(v) => set('brief', v)}
             rows={8}
             placeholder={'A 2D fighting game in Unity 6.\nGameplay code lives in Assets/Scripts/Gameplay.\nUse the new Input System. Prefer ScriptableObjects for data.'}
+          />
+        </Card>
+
+        <Card title="AI review" description="Added to the reviewer's prompt for cards in Review.">
+          <TextAreaField
+            label="Extra checks"
+            value={d.reviewInstructions}
+            onChange={(v) => set('reviewInstructions', v)}
+            rows={3}
+            placeholder={'Check for SQL injection.\nFlag any new dependency.'}
           />
         </Card>
 

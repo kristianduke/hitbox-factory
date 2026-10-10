@@ -809,6 +809,29 @@ pub fn cancel_main_resolution(request_id: String) -> AppResult<()> {
     crate::main_resolver::cancel(&request_id)
 }
 
+// --------------------------------------------------------------- AI review
+
+/// An independent agent reviews a card in Review and reports problems. Blocks
+/// until it's done; answers with the saved review, cancelled or failed too.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn review_card(app: AppHandle, card_id: String) -> AppResult<CardReview> {
+    crate::reviewer::review(&app, &card_id)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn cancel_card_review(card_id: String) -> AppResult<()> {
+    crate::reviewer::cancel(&card_id)
+}
+
+/// The card's latest AI review, if it has had one.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn card_review(state: State<AppState>, card_id: String) -> AppResult<Option<CardReview>> {
+    run_store::latest_review(&*state.db()?, &card_id)
+}
+
 // ------------------------------------------------------------------- usage
 
 #[tauri::command(async)]

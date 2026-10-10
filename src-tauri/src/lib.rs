@@ -16,6 +16,7 @@ pub mod profile_maker;
 pub mod profile_runner;
 pub mod profile_store;
 pub mod prompt;
+pub mod reviewer;
 pub mod run_store;
 pub mod runner;
 pub mod scheduler;
@@ -87,6 +88,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::discard_main_changes,
         commands::resolve_main_changes,
         commands::cancel_main_resolution,
+        commands::review_card,
+        commands::cancel_card_review,
+        commands::card_review,
         commands::usage_records,
         commands::project_spend,
         commands::api_key_status,
@@ -213,6 +217,7 @@ pub fn run() {
                 // Runs from a previous session can't be reattached; settle them,
                 // and clear away any profile run's results files left by a crash.
                 run_store::sweep_orphaned_runs(&conn)?;
+                run_store::sweep_orphaned_reviews(&conn)?;
                 let _ = std::fs::remove_dir_all(profile_runner::results_root(&data_dir));
             } else {
                 eprintln!("[hitbox-factory] another copy of the app is using {}: leaving its runs alone", data_dir.display());
