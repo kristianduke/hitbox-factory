@@ -1,0 +1,3 @@
+# Generated files are written with LF by the tests.
+src/bindings.ts text eol=lf
+src/fixtures/** text eol=lf
