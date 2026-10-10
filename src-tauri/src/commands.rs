@@ -442,19 +442,19 @@ pub fn start_card(app: AppHandle, state: State<AppState>, card_id: String) -> Ap
     if !waiting_on.is_empty() && card.status != CardStatus::NeedsInput {
         run_store::set_card_status(&*state.db()?, &card_id, CardStatus::Queued)?;
         runner::card_changed(&app, &card.project_id, &card_id);
-        return Ok(StartOutcome::Queued { waiting_on });
+        return Ok(StartOutcome::Queued { waiting_on, holder: None });
     }
     if !has_slot || holder.is_some() {
         if card.status == CardStatus::NeedsInput {
             return Err(AppError::Invalid(match holder {
-                Some(code) => format!("{code} is using the project folder. Approve it or move it to Done first."),
+                Some(code) => crate::scheduler::folder_held(&code),
                 None => "Agent limit reached. Try again when an agent finishes.".into(),
             }));
         }
         run_store::set_card_status(&*state.db()?, &card_id, CardStatus::Queued)?;
         runner::card_changed(&app, &card.project_id, &card_id);
         crate::scheduler::kick();
-        return Ok(StartOutcome::Queued { waiting_on: vec![] });
+        return Ok(StartOutcome::Queued { waiting_on: vec![], holder });
     }
     let resumable = card.session_id.is_some() && card.worktree_path.as_deref().is_some_and(|p| Path::new(p).exists());
     let instruction = if resumable {
@@ -492,6 +492,14 @@ pub fn answer_card(app: AppHandle, state: State<AppState>, card_id: String, answ
         &card_id,
         Instruction::Resume { kind: RunKind::Answer, message: prompt::answer_prompt(&questions, &answers) },
     )
+}
+
+/// Throw away a started card's work (its changes and branch) and send it
+/// back to Backlog, to start fresh from its prompt.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn discard_card(app: AppHandle, card_id: String) -> AppResult<()> {
+    runner::discard(&app, &card_id)
 }
 
 /// Send work back from Review with the issues found in testing.

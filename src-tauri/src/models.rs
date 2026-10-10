@@ -576,8 +576,8 @@ pub struct Run {
 }
 
 /// What Start now did: started an agent, or queued the card because the
-/// project or the app was at its agent limit, or because cards it depends on
-/// aren't Done yet.
+/// project or the app was at its agent limit, another card holds the project
+/// folder, or cards it depends on aren't Done yet.
 #[derive(Serialize, Type, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StartOutcome {
@@ -588,6 +588,8 @@ pub enum StartOutcome {
         /// Codes of the unfinished cards it waits on; empty when it's the agent limit.
         #[serde(rename = "waitingOn")]
         waiting_on: Vec<String>,
+        /// Code of the card holding the project folder (no worktrees), when that's why.
+        holder: Option<String>,
     },
 }
 

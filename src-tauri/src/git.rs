@@ -247,6 +247,27 @@ pub fn delete_merged_branch(repo: &Path, branch: &str) -> AppResult<()> {
     run(repo, &["branch", "-d", branch]).map(|_| ())
 }
 
+/// Throw a card's work away in the main checkout: if its branch is checked
+/// out, drop its uncommitted changes (untracked files too, ignored ones stay)
+/// and go back to `base`. Then force delete the branch, commits and all.
+/// Only ever after the user has said yes.
+pub fn discard_card_branch(repo: &Path, branch: &str, base: &str) -> AppResult<()> {
+    if current_branch(repo).as_deref() == Some(branch) {
+        run(repo, &["reset", "--hard", "--quiet", "HEAD"])?;
+        run(repo, &["clean", "-fd", "--quiet"])?;
+        run(repo, &["checkout", "--quiet", base])?;
+    }
+    force_delete_branch(repo, branch)
+}
+
+/// Delete a branch whether or not it's merged. Nothing to do if it's gone.
+pub fn force_delete_branch(repo: &Path, branch: &str) -> AppResult<()> {
+    if run(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_err() {
+        return Ok(());
+    }
+    run(repo, &["branch", "-D", branch]).map(|_| ())
+}
+
 /// Commit anything the agent left uncommitted, so approving never loses work.
 /// Returns whether there was anything to commit.
 pub fn commit_leftovers(worktree: &Path, message: &str) -> AppResult<bool> {

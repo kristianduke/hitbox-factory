@@ -160,7 +160,7 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
     let in_main = worktree == Path::new(&project.repo_path);
     if in_main {
         if let Some(code) = holder {
-            return Err(AppError::Invalid(format!("{code} is using the project folder. Approve it or move it to Done first.")));
+            return Err(AppError::Invalid(crate::scheduler::folder_held(&code)));
         }
         git::ensure_main_on_branch(&worktree, &branch, &project.base_branch)?;
     } else {
@@ -540,6 +540,89 @@ pub fn revert_merged(db: &Mutex<rusqlite::Connection>, card_id: &str) -> AppResu
         None,
         ThreadKind::System,
         &format!("Reverted on `{}` in {}. Back to Backlog.", project.base_branch, &commit[..commit.len().min(7)]),
+        None,
+    )?;
+    Ok(project)
+}
+
+/// Discard a started card's work: stop its agent if one is still going, throw
+/// away its changes and branch, and send it back to Backlog to start fresh.
+pub fn discard(app: &AppHandle, card_id: &str) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    stop_card(app, card_id);
+    crate::profile_runner::stop_card(app, card_id);
+    wait_for_runs_to_end(&state, card_id);
+    let project = discard_work(&state.db, card_id)?;
+    card_changed(app, &project.id, card_id);
+    // The project folder (or an agent slot) may be free now.
+    crate::scheduler::kick();
+    Ok(())
+}
+
+/// A stopped run is finalised on its reader thread, which moves the card to
+/// Needs input. Wait for that, so it can't land after the card is discarded.
+fn wait_for_runs_to_end(state: &AppState, card_id: &str) {
+    for _ in 0..50 {
+        let running = state.runner.running_for_card(card_id).is_some()
+            || state
+                .db()
+                .ok()
+                .and_then(|db| run_store::list_card_runs(&db, card_id).ok())
+                .is_some_and(|runs| runs.iter().any(|r| r.status == RunStatus::Running));
+        if !running {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// The discard itself, once nothing runs on the card. Without worktrees the
+/// project folder goes back to the base branch with the card's changes gone;
+/// with them, the card's worktree goes. Either way its branch is force
+/// deleted and the card returns to the end of Backlog with no branch,
+/// worktree or session, so the next start is fresh from its prompt. Its
+/// prompt, attachments and run history stay. Returns the card's project.
+pub fn discard_work(db: &Mutex<rusqlite::Connection>, card_id: &str) -> AppResult<Project> {
+    let (card, project) = {
+        let db = db.lock().map_err(poisoned)?;
+        let card = store::get_card(&db, card_id)?;
+        let project = store::get_project(&db, &card.project_id)?;
+        (card, project)
+    };
+    // A card shelved to Backlog or Queued keeps its work, so it can go too.
+    let started = card.worktree_path.is_some() || card.branch.is_some();
+    match card.status {
+        CardStatus::NeedsInput | CardStatus::Review => {}
+        CardStatus::Backlog | CardStatus::Queued if started => {}
+        CardStatus::Running => {
+            return Err(AppError::Invalid(format!("{}'s agent hasn't stopped yet. Try again in a moment.", card.code)))
+        }
+        CardStatus::Done => return Err(AppError::Invalid("Done cards can't be discarded. Use Revert instead.".into())),
+        _ => return Err(AppError::Invalid(format!("{} hasn't started, so there's nothing to discard.", card.code))),
+    }
+    let repo = Path::new(&project.repo_path);
+    let branch = card.branch.clone().unwrap_or_else(|| git::card_branch(&card.code, &card.id));
+    match card.worktree_path.as_deref().map(Path::new) {
+        Some(wt) if wt == repo => git::discard_card_branch(repo, &branch, &project.base_branch)?,
+        Some(wt) => {
+            // If the folder can't go, stop here: a later start would reuse it.
+            remove_worktree_retrying(repo, wt, &branch)?;
+            git::force_delete_branch(repo, &branch)?;
+        }
+        // Never got a place to work (it failed before starting): only a stray branch, if any.
+        None => git::force_delete_branch(repo, &branch)?,
+    }
+
+    let db = db.lock().map_err(poisoned)?;
+    crate::profile_store::forget_setups(&db, card_id)?;
+    run_store::set_card_work(&db, card_id, None, None, None)?;
+    store::move_card(&db, card_id, CardStatus::Backlog, i32::MAX)?;
+    run_store::add_thread(
+        &db,
+        card_id,
+        None,
+        ThreadKind::System,
+        &format!("Discarded its changes and deleted `{branch}`. Back to Backlog."),
         None,
     )?;
     Ok(project)
