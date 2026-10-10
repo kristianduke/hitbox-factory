@@ -18,6 +18,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react'
 import { useParams, useSearchParams } from 'react-router'
@@ -61,6 +62,8 @@ import type { BatchFormFor } from './BatchForm'
 import { CardEditor } from './CardEditor'
 import { GenerateDialog } from './GenerateDialog'
 import { MainChangesDialog } from './MainChangesDialog'
+import type { BlockedAction } from './MainChangesDialog'
+import { RevertDialog, canRevert } from './RevertDialog'
 
 type Editing = { kind: 'edit'; id: string } | { kind: 'new' } | null
 
@@ -89,8 +92,11 @@ export function BoardPage() {
   const [making, setMaking] = useState<string | null>(null)
   // A card dropped from Review onto Done: Done means merged, so ask first.
   const [merging, setMerging] = useState<Card | null>(null)
-  // A card whose approve was blocked by uncommitted changes in the project folder.
-  const [blocked, setBlocked] = useState<Card | null>(null)
+  // A card whose approve (or revert) was blocked by uncommitted changes in the project folder.
+  const [blocked, setBlocked] = useState<{ card: Card; action: BlockedAction } | null>(null)
+  const blockedOn = (action: BlockedAction) => (card: Card) => setBlocked({ card, action })
+  // A Done card picked for Revert, waiting on the confirm.
+  const [reverting, setReverting] = useState<Card | null>(null)
   // A card picked for Delete from its menu, waiting on the confirm.
   const [deleting, setDeleting] = useState<Card | null>(null)
   // Done cards on their way into a batch.
@@ -273,6 +279,7 @@ export function BoardPage() {
             },
           ]
         : []),
+      ...(canRevert(card) ? [{ label: 'Revert…', icon: Undo2, onSelect: () => setReverting(card) }] : []),
       'separator',
       ...targets.map((s) => ({ label: `Move to ${s.title}`, icon: ArrowRight, onSelect: () => moveToEnd(card, s.id) })),
       { label: 'Copy code', icon: Copy, hint: card.code, onSelect: () => copyCode(card) },
@@ -509,10 +516,23 @@ export function BoardPage() {
           setEditing(null)
           setMaking(request)
         }}
-        onApproveBlocked={setBlocked}
+        onApproveBlocked={blockedOn('approve')}
+        onRevertBlocked={blockedOn('revert')}
       />
 
-      <MainChangesDialog projectId={projectId} card={blocked} onClose={() => setBlocked(null)} />
+      <MainChangesDialog
+        projectId={projectId}
+        card={blocked?.card ?? null}
+        action={blocked?.action}
+        onClose={() => setBlocked(null)}
+      />
+
+      <RevertDialog
+        projectId={projectId}
+        card={reverting}
+        onClose={() => setReverting(null)}
+        onBlocked={blockedOn('revert')}
+      />
 
       <BatchForm projectId={projectId} of={batching} onClose={() => setBatching(null)} />
 
@@ -561,7 +581,7 @@ export function BoardPage() {
                 const card = merging
                 approve.mutate(card.id, {
                   onSuccess: () => toast.success(`${card.code} approved and merged.`),
-                  onError: (e) => (isMainDirty(e) ? setBlocked(card) : toast.error(`Couldn’t merge: ${errorMessage(e)}`)),
+                  onError: (e) => (isMainDirty(e) ? setBlocked({ card, action: 'approve' }) : toast.error(`Couldn’t merge: ${errorMessage(e)}`)),
                   onSettled: () => setMerging(null),
                 })
               }}

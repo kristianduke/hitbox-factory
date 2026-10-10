@@ -80,6 +80,8 @@ export class MockBackend {
   mainChanges = new Map<string, CardDiff>()
   /** What was done to clear a project folder, in order: `commit: <message>`, `stash`, `discard`, `ai: <outcome>`. */
   mainActions: string[] = []
+  /** Cards whose revert conflicts, and in which files. */
+  revertConflicts = new Map<string, string[]>()
   /**
    * How the AI resolution goes: commits everything, stashes everything,
    * commits one file and leaves the rest, or fails.
@@ -513,8 +515,22 @@ export class MockBackend {
       if (this.mainChanges.get(c.projectId)?.files.length)
         this.fail('The project folder has uncommitted changes on “main”. Commit or stash them, then approve again.', 'main_dirty')
       this.setStatus(c, 'done')
-      Object.assign(c, { branch: null, worktreePath: null, sessionId: null })
+      Object.assign(c, { branch: null, worktreePath: null, sessionId: null, mergedCommit: `m${c.number}0f3a9c2e` })
       this.addThread(c.id, 'system', 'Approved and merged into `main`.')
+      return null
+    },
+    revert_card: ({ cardId }: Args) => {
+      const c = this.card(cardId)
+      if (c.status !== 'done') this.fail('Only Done cards can be reverted.')
+      if (!c.mergedCommit) this.fail(`${c.code} has no merge to revert.`)
+      if (this.mainChanges.get(c.projectId)?.files.length)
+        this.fail('The project folder has uncommitted changes on “main”. Commit or stash them, then revert again.', 'main_dirty')
+      const conflicts = this.revertConflicts.get(c.id)
+      if (conflicts)
+        this.fail(`Reverting conflicted in ${conflicts.map((f) => `“${f}”`).join(', ')}, so nothing was changed. Undo those edits by hand.`)
+      this.setStatus(c, 'backlog')
+      c.mergedCommit = null
+      this.addThread(c.id, 'system', 'Reverted on `main` in 7d1e0b4. Back to Backlog.')
       return null
     },
     stop_run: ({ runId }: Args) => {
@@ -1221,6 +1237,7 @@ export function makeCard(c: Partial<Card> & Pick<Card, 'id' | 'projectId' | 'num
     branch: null,
     worktreePath: null,
     sessionId: null,
+    mergedCommit: null,
     attachments: [],
     createdAt: Date.now() - 3 * 86_400_000,
     updatedAt: Date.now() - 60 * MIN,
@@ -1545,7 +1562,7 @@ export function seedDemo(b: MockBackend) {
     return c
   }
 
-  const walked = card(1, 'Walk and run', 'done', { checkpointId: 'movement', prompt: 'CharacterController-based walk and run.', tags: [{ label: 'Player' }] })
+  const walked = card(1, 'Walk and run', 'done', { checkpointId: 'movement', prompt: 'CharacterController-based walk and run.', tags: [{ label: 'Player' }], mergedCommit: 'a41c9e07d2' })
   card(2, 'Jump with coyote time', 'queued', { checkpointId: 'movement', priority: 'urgent', prompt: 'Jump on Space with 0.1s coyote time.', tags: [{ label: 'Player' }, { label: 'Input', tone: 'accent' }] })
   card(3, 'Dash ability', 'queued', {
     checkpointId: 'combat',
