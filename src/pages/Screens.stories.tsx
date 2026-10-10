@@ -1964,7 +1964,7 @@ export const BoardMenuApprove: Story = {
   args: { path: '/projects/fighter' },
   play: async () => {
     const { menu, items } = await cardMenu('Hello file')
-    await expect(items).toEqual(['Open', 'Approve & merge', 'Move to Backlog', 'Copy codeFGT-6', 'Delete'])
+    await expect(items).toEqual(['Open', 'Approve & merge', 'Discard changes…', 'Move to Backlog', 'Copy codeFGT-6', 'Delete'])
     await userEvent.click(within(menu).getByRole('menuitem', { name: 'Approve & merge' }))
     const dialog = await page().findByRole('dialog', { name: 'Merge FGT-6?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Approve & merge' }))
@@ -3394,5 +3394,91 @@ export const BoardRevertConflict: Story = {
     await expect(await page().findByText(/Couldn’t revert: Reverting conflicted in “Assets\/Scripts\/Player\.cs”/)).toBeInTheDocument()
     await expect(walk().status).toBe('done')
     await expect(within(column('Done')).getByText('Walk and run')).toBeInTheDocument()
+  },
+}
+
+// ------------------------------------------------------------- discarding
+
+/**
+ * The demo without worktrees: Save system (FGT-5, Needs input) stopped with
+ * its branch still checked out in the project folder, so it holds it.
+ */
+const heldFolderArgs = (path: string) =>
+  revertArgs(path, (b) => {
+    const project = b.projects.find((p) => p.id === 'fighter')!
+    project.useWorktrees = false
+    b.cards.find((c) => c.id === 'c5')!.worktreePath = project.repoPath
+  })
+
+const saveSystem = () => backend!.cards.find((c) => c.id === 'c5')!
+
+/** The holding card says it's using the folder; Start now on another names it, not the agent limit. */
+export const BoardHeldFolder: Story = {
+  args: heldFolderArgs('/projects/fighter'),
+  play: async () => {
+    const needsInput = await page().findByRole('region', { name: 'Needs input' })
+    await expect(await within(needsInput).findByText('using project folder')).toBeInTheDocument()
+    // Only the holder says so.
+    await expect(within(needsInput).getAllByText('using project folder')).toHaveLength(1)
+
+    const { menu } = await cardMenu('Main menu')
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Start now' }))
+    await expect(
+      await page().findByText('FGT-7 queued. FGT-5 is using the project folder: approve it, move it to Done or discard its changes.'),
+    ).toBeInTheDocument()
+    await expect(page().queryByText(/Agent limit reached/)).toBeNull()
+  },
+}
+
+/** Discard from the menu: it asks first, then the card is back in Backlog and the folder is free. */
+export const BoardMenuDiscard: Story = {
+  args: heldFolderArgs('/projects/fighter'),
+  play: async () => {
+    const { menu, items } = await cardMenu('Save system')
+    await expect(items).toContain('Discard changes…')
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Discard changes…' }))
+    const confirm = await page().findByRole('dialog', { name: 'Discard FGT-5’s changes?' })
+    await expect(within(confirm).getByText(/deleted and can’t be recovered/)).toBeInTheDocument()
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Discard changes' }))
+    await expect(await page().findByText('FGT-5 discarded. Back in Backlog.')).toBeInTheDocument()
+    await waitFor(() => expect(within(column('Backlog')).getByText('Save system')).toBeInTheDocument())
+    await expect(page().queryByText('using project folder')).toBeNull()
+    await expect(saveSystem()).toMatchObject({ status: 'backlog', branch: null, worktreePath: null, sessionId: null })
+  },
+}
+
+/** Discard from the card: the editor shows the held folder; Cancel touches nothing; confirming discards. */
+export const CardDiscard: Story = {
+  args: heldFolderArgs('/projects/fighter?card=c5'),
+  play: async () => {
+    const editor = await page().findByRole('dialog', { name: /Save system/ })
+    await expect(await within(editor).findByText('Using the project folder')).toBeInTheDocument()
+    await userEvent.click(within(editor).getByRole('button', { name: 'Discard changes' }))
+    let confirm = await page().findByRole('dialog', { name: 'Discard FGT-5’s changes?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(page().queryByRole('dialog', { name: 'Discard FGT-5’s changes?' })).toBeNull())
+    await expect(saveSystem()).toMatchObject({ status: 'needs_input', worktreePath: 'C:\\Projects\\Fighter', sessionId: 's5' })
+
+    await userEvent.click(within(editor).getByRole('button', { name: 'Discard changes' }))
+    confirm = await page().findByRole('dialog', { name: 'Discard FGT-5’s changes?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Discard changes' }))
+    await expect(await page().findByText('FGT-5 discarded. Back in Backlog.')).toBeInTheDocument()
+    await waitFor(() => expect(within(editor).getByText(/Discarded its changes/)).toBeInTheDocument())
+    await expect(within(editor).queryByText('Using the project folder')).toBeNull()
+    // Back in Backlog it starts fresh, so there's nothing left to discard.
+    await expect(within(editor).queryByRole('button', { name: 'Discard changes' })).toBeNull()
+    await expect(within(editor).getByRole('button', { name: 'Start now' })).toBeInTheDocument()
+  },
+}
+
+/** Cards that never started, and Done cards, have no Discard. */
+export const CardNoDiscardBeforeStart: Story = {
+  args: revertArgs('/projects/fighter?card=c7'),
+  play: async () => {
+    const editor = await page().findByRole('dialog', { name: /Main menu/ })
+    await expect(within(editor).queryByRole('button', { name: 'Discard changes' })).toBeNull()
+    await userEvent.keyboard('{Escape}')
+    const { items } = await cardMenu('Walk and run')
+    await expect(items).not.toContain('Discard changes…')
   },
 }

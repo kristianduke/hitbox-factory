@@ -184,9 +184,34 @@ export function unfinishedChain<C extends { id: string; number: number; status: 
   return order
 }
 
-/** Why Start now queued a card: the cards it waits on, or the agent limit. */
-export const queuedMessage = (code: string, waitingOn: string[]) =>
-  waitingOn.length ? `${code} queued. Waits on ${waitingOn.join(', ')}.` : `${code} queued. Agent limit reached.`
+/** Why Start now queued a card: the cards it waits on, the card holding the project folder, or the agent limit. */
+export const queuedMessage = (code: string, waitingOn: string[], holder: string | null = null) =>
+  waitingOn.length
+    ? `${code} queued. Waits on ${waitingOn.join(', ')}.`
+    : holder
+      ? `${code} queued. ${holder} is using the project folder: approve it, move it to Done or discard its changes.`
+      : `${code} queued. Agent limit reached.`
+
+/**
+ * The card whose branch is checked out in the project folder (it ran there,
+ * without a worktree) and isn't Done. No other card starts until it lets go.
+ * Mirrors the scheduler's `folder_holder`.
+ */
+export function folderHolder<C extends { status: CardStatus; worktreePath: string | null }>(
+  project: { repoPath: string },
+  cards: C[],
+): C | undefined {
+  return cards.find((c) => c.status !== 'done' && c.worktreePath === project.repoPath)
+}
+
+/**
+ * Whether a card's work can be discarded: it has started and isn't merged.
+ * Needs input and Review, or a started card shelved back to Backlog or Queued.
+ */
+export const canDiscard = (card: { status: CardStatus; branch: string | null; worktreePath: string | null }) =>
+  card.status === 'needs_input' ||
+  card.status === 'review' ||
+  ((card.status === 'backlog' || card.status === 'queued') && !!(card.branch || card.worktreePath))
 
 /**
  * Ids of every card that waits on `cardId`, directly or further down. Making

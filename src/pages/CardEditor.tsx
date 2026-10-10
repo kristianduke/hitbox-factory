@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { CheckCheck, Eye, FileDiff, Play, Sparkles, Square, Undo2 } from 'lucide-react'
+import { CheckCheck, Eraser, Eye, FileDiff, FolderLock, Play, Sparkles, Square, Undo2 } from 'lucide-react'
 import { errorMessage } from '../api/client'
 import { useCards, useCheckpoints, useCreateCard, useDeleteCard, useProject, useUpdateCard } from '../api/queries'
 import { useCardProfileSetups, useProfileRuns, useRunProfiles, useStartProfileRun } from '../api/profiles'
@@ -27,7 +27,9 @@ import {
   KINDS,
   MODELS,
   PRIORITIES,
+  canDiscard,
   effortLabel,
+  folderHolder,
   modelLabel,
   statusTitle,
   tagsInUse,
@@ -38,6 +40,7 @@ import {
 } from '../domain'
 import { AiReviewSection } from './AiReviewSection'
 import { AttachmentsSection } from './AttachmentsSection'
+import { DiscardDialog } from './DiscardDialog'
 import { ProfileRunPanel } from './ProfileRunPanel'
 import { RevertDialog, canRevert } from './RevertDialog'
 
@@ -110,6 +113,7 @@ export function CardEditor({
   const diff = useCardDiff(hasWork ? card?.id : undefined, card?.status === 'running')
   const [showDiff, setShowDiff] = useState(false)
   const [reverting, setReverting] = useState(false)
+  const [discarding, setDiscarding] = useState(false)
   const profiles = useRunProfiles(projectId)
   const profileRuns = useProfileRuns(card?.id)
   const setups = useCardProfileSetups(card?.worktreePath ? card.id : undefined)
@@ -123,6 +127,9 @@ export function CardEditor({
   const tracks = tracksOf(cps)
   const tagSuggestions = tagsInUse(cards.data ?? [])
   const defaults = project.data
+  // Without worktrees: this card's branch is checked out in the project folder, so no other card can start.
+  const holdsFolder =
+    !!card && !!defaults && !defaults.useWorktrees && folderHolder(defaults, cards.data ?? [])?.id === card.id
 
   const draft: CardDraft | null = isNew
     ? {
@@ -306,7 +313,7 @@ export function CardEditor({
                 actions.start.mutate(card.id, {
                   onSuccess: (r) =>
                     r.kind === 'queued'
-                      ? toast.show(queuedMessage(card.code, r.waitingOn))
+                      ? toast.show(queuedMessage(card.code, r.waitingOn, r.holder))
                       : toast.success(`${card.code} handed to an agent.`),
                   onError: (e) =>
                     isMainDirty(e) && onStartBlocked ? onStartBlocked(card) : fail('Couldn’t start')(e),
@@ -399,6 +406,11 @@ export function CardEditor({
           card ? (
             <>
               {runOptions}
+              {canDiscard(card) && (
+                <Button variant="ghost" icon={Eraser} onClick={() => setDiscarding(true)}>
+                  Discard changes
+                </Button>
+              )}
               {statusActions(ctx)}
             </>
           ) : (
@@ -417,6 +429,12 @@ export function CardEditor({
                 <Badge tone={card.status === 'done' ? 'accent' : card.status === 'needs_input' ? 'warn' : 'neutral'}>
                   {statusTitle(card.status)}
                 </Badge>
+                {holdsFolder && (
+                  <p className="mt-1.5 flex items-center gap-1 text-xs text-warn">
+                    <FolderLock size={12} strokeWidth={1.75} aria-hidden="true" />
+                    Using the project folder
+                  </p>
+                )}
               </OverlayField>
             )}
             <SelectField
@@ -569,6 +587,7 @@ export function CardEditor({
           <DiffView diff={diff.data} className="h-[70vh]" />
         </Overlay>
       )}
+      <DiscardDialog projectId={projectId} card={discarding ? card : null} onClose={() => setDiscarding(false)} />
       <RevertDialog
         projectId={projectId}
         card={reverting ? card : null}

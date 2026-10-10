@@ -131,6 +131,11 @@ export function useRunActions(projectId: string) {
       mutationFn: (cardId: string) => unwrap(commands.revertCard(cardId)),
       onSettled: (_r, _e, cardId) => after(cardId)(),
     }),
+    /** Throw away a started card's changes and branch; back to Backlog to start fresh. */
+    discard: useMutation({
+      mutationFn: (cardId: string) => unwrap(commands.discardCard(cardId)),
+      onSettled: (_r, _e, cardId) => after(cardId)(),
+    }),
   }
 }
 

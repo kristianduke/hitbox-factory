@@ -7,6 +7,8 @@ import {
   CheckCheck,
   CircleAlert,
   Copy,
+  Eraser,
+  FolderLock,
   HelpCircle,
   ListPlus,
   LoaderCircle,
@@ -42,7 +44,9 @@ import { useToast } from '../components/ui/Toast'
 import {
   BATCH,
   STATUSES,
+  canDiscard,
   canMoveManually,
+  folderHolder,
   gateFor,
   kindOf,
   modelLabel,
@@ -60,6 +64,7 @@ import { cx } from '../lib/cx'
 import { BatchForm } from './BatchForm'
 import type { BatchFormFor } from './BatchForm'
 import { CardEditor } from './CardEditor'
+import { DiscardDialog } from './DiscardDialog'
 import { GenerateDialog } from './GenerateDialog'
 import { MainChangesDialog } from './MainChangesDialog'
 import type { BlockedAction } from './MainChangesDialog'
@@ -100,6 +105,8 @@ export function BoardPage() {
   const blockedOn = (action: BlockedAction) => (card: Card) => setBlocked({ card, action })
   // A Done card picked for Revert, waiting on the confirm.
   const [reverting, setReverting] = useState<Card | null>(null)
+  // A started card picked for Discard changes, waiting on the confirm.
+  const [discarding, setDiscarding] = useState<Card | null>(null)
   // A card picked for Delete from its menu, waiting on the confirm.
   const [deleting, setDeleting] = useState<Card | null>(null)
   // Done cards on their way into a batch.
@@ -150,7 +157,7 @@ export function BoardPage() {
       .then((r) => {
         if (!quiet)
           r.kind === 'queued'
-            ? toast.show(queuedMessage(card.code, r.waitingOn))
+            ? toast.show(queuedMessage(card.code, r.waitingOn, r.holder))
             : toast.success(`${card.code} handed to an agent.`)
         return r
       })
@@ -263,6 +270,8 @@ export function BoardPage() {
   const all = useMemo(() => cards.data ?? [], [cards.data])
   const tracks = useMemo(() => tracksOf(cps), [cps])
   const checkpointById = useMemo(() => new Map(cps.map((c) => [c.id, c])), [cps])
+  // Without worktrees: the card holding the project folder, which no other card can start in until it lets go.
+  const holder = project.data && !project.data.useWorktrees ? folderHolder(project.data, all) : undefined
 
   // What each card's latest finished run left for later, by card id.
   const runs = useRuns(projectId)
@@ -353,6 +362,7 @@ export function BoardPage() {
           ]
         : []),
       ...(canRevert(card) ? [{ label: 'Revert…', icon: Undo2, onSelect: () => setReverting(card) }] : []),
+      ...(canDiscard(card) ? [{ label: 'Discard changes…', icon: Eraser, destructive: true, onSelect: () => setDiscarding(card) }] : []),
       'separator',
       ...targets.map((s) => ({ label: `Move to ${s.title}`, icon: ArrowRight, onSelect: () => moveToEnd(card, s.id) })),
       { label: 'Copy code', icon: Copy, hint: card.code, onSelect: () => copyCode(card) },
@@ -568,6 +578,13 @@ export function BoardPage() {
                       after {gate.waitingOn.name}
                     </Badge>
                   )}
+                  {holder?.id === card.id && card.status !== 'running' && (
+                    <span title="Its branch is checked out in the project folder. No other card starts until it's approved, moved to Done or discarded.">
+                      <Badge tone="warn" icon={FolderLock} className="normal-case tracking-normal">
+                        using project folder
+                      </Badge>
+                    </span>
+                  )}
                   {waits.length > 0 && (
                     <span title={`Waits on ${waits.map((w) => `${w.code} ${w.title}`).join(', ')}`}>
                       <Badge tone="warn" icon={Lock} className="normal-case tracking-normal">
@@ -611,6 +628,8 @@ export function BoardPage() {
         onClose={() => setReverting(null)}
         onBlocked={blockedOn('revert')}
       />
+
+      <DiscardDialog projectId={projectId} card={discarding} onClose={() => setDiscarding(null)} />
 
       <BatchForm projectId={projectId} of={batching} onClose={() => setBatching(null)} />
 
