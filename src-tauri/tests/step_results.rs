@@ -1,5 +1,5 @@
 //! Run profile steps' results: `{{name}}` and `{{name.file}}`, edits at an
-//! approve step, Claude steps (with a stand-in for Claude Code), and the
+//! approve step, picks at a choice step, Claude steps (with a stand-in for Claude Code), and the
 //! results files going when a run ends.
 
 use std::path::Path;
@@ -155,6 +155,32 @@ fn claude_steps_are_checked_when_saved() {
     assert_eq!(message(save("Notes", "sonnet", Some(0.0))), "Step 1's budget must be more than $0.");
 }
 
+#[test]
+fn choice_steps_are_checked_when_saved() {
+    let db = open_in_memory().unwrap();
+    let project = create_project(
+        &db,
+        NewProject { name: "Web".into(), key: "WEB".into(), repo_path: "C:/web".into(), base_branch: "main".into() },
+        false,
+    )
+    .unwrap();
+    let save = |options: &[&str]| {
+        let step = ProfileStep::Choice { name: " bump ".into(), options: options.iter().map(|o| o.to_string()).collect() };
+        create_run_profile(&db, &project.id, RunProfileInput { name: "Release".into(), steps: vec![step], ..Default::default() })
+    };
+
+    let saved = save(&[" patch", "minor ", "", "major"]).unwrap();
+    assert_eq!(
+        saved.steps,
+        [ProfileStep::Choice { name: "bump".into(), options: vec!["patch".into(), "minor".into(), "major".into()] }]
+    );
+
+    let message = |r: Result<RunProfile, hitbox_factory_lib::error::AppError>| r.unwrap_err().to_string();
+    assert_eq!(message(save(&[])), "Step 1 needs at least two options.");
+    assert_eq!(message(save(&["stable", "  "])), "Step 1 needs at least two options.");
+    assert_eq!(message(save(&["stable", "beta", "stable "])), "Step 1 has “stable” twice.");
+}
+
 /// The queue itself, with real processes: cmd.exe's commands, and PowerShell
 /// standing in for Claude Code. Windows only.
 #[cfg(windows)]
@@ -166,7 +192,8 @@ mod runs {
 
     use hitbox_factory_lib::error::AppResult;
     use hitbox_factory_lib::models::*;
-    use hitbox_factory_lib::profile_runner::{answer, launch, stop, Host, Place, ProfileRunner};
+    use hitbox_factory_lib::error::AppError;
+    use hitbox_factory_lib::profile_runner::{answer, choose, launch, stop, Host, Place, ProfileRunner};
 
     /// How the stand-in for Claude Code behaves.
     #[derive(Clone, Copy)]
@@ -388,6 +415,63 @@ mod runs {
         answer(&app, &run.id, true, None).unwrap();
         ended(&app, &run.id);
         assert_eq!(read(dir.join("plain.txt")), "as is");
+    }
+
+    fn choice(name: &str, options: &[&str]) -> ProfileStep {
+        ProfileStep::Choice { name: name.into(), options: options.iter().map(|o| o.to_string()).collect() }
+    }
+
+    #[test]
+    fn a_choice_step_waits_and_its_pick_is_the_result() {
+        let (app, dir) = (App::new("choice", Fake::Echo), folder("choice"));
+        let steps = vec![
+            cmd("build", "echo built"),
+            choice("bump", &["patch", "minor", "major"]),
+            cmd("release", "echo version {{bump}}> bumped.txt& type {{bump.file}} > copy.txt"),
+        ];
+        let run = start(&app, &dir, steps, vec![]);
+        let run = wait(&app, &run.id, |r| r.status == ProfileRunStatus::AwaitingApproval);
+        assert_eq!(statuses(&run), [StepStatus::Done, StepStatus::AwaitingApproval, StepStatus::Waiting]);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!dir.join("bumped.txt").exists(), "ran on without a pick");
+
+        // Only one of its options, and Continue isn't one.
+        assert!(matches!(choose(&app, &run.id, "huge"), Err(AppError::Invalid(_))));
+        assert!(matches!(answer(&app, &run.id, true, None), Err(AppError::Invalid(_))));
+        choose(&app, &run.id, "minor").unwrap();
+        let run = ended(&app, &run.id);
+        assert_eq!(run.status, ProfileRunStatus::Exited, "{run:#?}");
+        assert_eq!(statuses(&run), [StepStatus::Done; 3]);
+        assert_eq!(run.steps[1].result.as_deref(), Some("minor"));
+        assert_eq!(read(dir.join("bumped.txt")), "version minor");
+        assert_eq!(read(dir.join("copy.txt")), "minor");
+        let said: Vec<String> = app.runner.step_output(&run.id, 1).unwrap().into_iter().map(|l| l.text).collect();
+        assert!(said.contains(&"bump: waiting for patch, minor, major or Cancel.".to_string()), "{said:?}");
+        assert!(said.contains(&"bump: picked minor.".to_string()), "{said:?}");
+        // Nothing waiting any more.
+        assert!(matches!(choose(&app, &run.id, "minor"), Err(AppError::Invalid(_))));
+    }
+
+    #[test]
+    fn cancel_or_stop_at_a_choice_step() {
+        let (app, dir) = (App::new("choice-cancel", Fake::Echo), folder("choice-cancel"));
+        let steps = || vec![choice("channel", &["stable", "beta"]), cmd("release", "echo {{channel}}> released.txt")];
+
+        let run = start(&app, &dir, steps(), vec![]);
+        wait(&app, &run.id, |r| r.status == ProfileRunStatus::AwaitingApproval);
+        answer(&app, &run.id, false, None).unwrap();
+        let run = ended(&app, &run.id);
+        assert_eq!(run.status, ProfileRunStatus::Cancelled);
+        assert_eq!(statuses(&run), [StepStatus::Cancelled, StepStatus::Skipped]);
+        assert_eq!(run.steps[0].result, None);
+
+        let run = start(&app, &dir, steps(), vec![]);
+        wait(&app, &run.id, |r| r.status == ProfileRunStatus::AwaitingApproval);
+        stop(&app, &run.id).unwrap();
+        let run = ended(&app, &run.id);
+        assert_eq!(run.status, ProfileRunStatus::Stopped);
+        assert_eq!(statuses(&run), [StepStatus::Stopped, StepStatus::Skipped]);
+        assert!(!dir.join("released.txt").exists());
     }
 
     #[test]

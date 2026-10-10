@@ -112,6 +112,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::start_project_profile_run,
         commands::stop_profile_run,
         commands::answer_profile_step,
+        commands::choose_profile_step,
         commands::list_profile_runs,
         commands::list_project_profile_runs,
         commands::profile_run_output,
