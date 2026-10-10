@@ -170,7 +170,18 @@ pub fn run() {
     #[cfg(debug_assertions)]
     export_bindings_from(&builder);
 
-    tauri::Builder::default()
+    let app_builder = tauri::Builder::default();
+
+    // Only one copy runs; launching again brings the running one to the front.
+    // It must be the first plugin. Release builds only: the plugin keys on the
+    // app identifier, so in a dev build it would block `tauri dev` (an agent
+    // testing a card) while the installed app runs, and the other way round.
+    #[cfg(not(debug_assertions))]
+    let app_builder = app_builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        tray::show(app);
+    }));
+
+    app_builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())

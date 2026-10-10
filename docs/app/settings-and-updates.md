@@ -15,6 +15,8 @@ Settings is the gear in the top bar. These apply across all projects. Each proje
 
 Factory always shows a tray icon. With **Keep in tray when closed** on, closing the window hides it and agents keep running. Click the icon, or choose Open, to bring it back. Choose Quit from the tray menu to exit. With it off, closing the window quits.
 
+Only one copy of Factory runs at a time. Launching it again brings the running copy to the front, even from the tray.
+
 ## Updates
 
 Release builds check for a newer version a few seconds after launch and every six hours, then ask before installing. The prompt shows the release notes and warns if agents are working, because installing restarts the app. Later puts it off for that version.

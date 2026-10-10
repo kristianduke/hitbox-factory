@@ -53,3 +53,4 @@ strip = true
 
 [target."cfg(windows)".dependencies]
 win32job = "2.0.3"
+tauri-plugin-single-instance = "2"
