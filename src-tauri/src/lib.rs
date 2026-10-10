@@ -21,6 +21,7 @@ pub mod run_store;
 pub mod runner;
 pub mod scheduler;
 pub mod secrets;
+pub mod sound;
 pub mod store;
 pub mod stream;
 mod tray;
@@ -132,6 +133,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::delete_ask_conversation,
             commands::list_docs,
             commands::read_doc,
+            commands::play_sound,
         ])
         .events(collect_events![
             models::RunEvent,

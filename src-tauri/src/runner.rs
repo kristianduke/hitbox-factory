@@ -752,10 +752,24 @@ fn finalize(app: &AppHandle, run: &Run, finished: Option<TranscriptItem>, exit: 
     // A person stopping it doesn't need telling.
     if !stop_requested {
         notify_attention(app, run, status, report.as_ref(), &project_name);
+        sound_attention(app, status);
     }
     // A slot just freed up, and a card reaching Review can complete nothing,
     // but approval (which can) kicks too.
     crate::scheduler::kick();
+}
+
+/// The sound for a card reaching Review or Needs input, if it's switched on.
+fn sound_attention(app: &AppHandle, status: RunStatus) {
+    let kind = match status {
+        RunStatus::Complete => SoundKind::Review,
+        RunStatus::NeedsInput | RunStatus::Failed => SoundKind::Input,
+        _ => return,
+    };
+    let on = app.state::<AppState>().db().and_then(|db| run_store::get_settings(&db)).map(|s| crate::sound::enabled(&s, kind));
+    if on.unwrap_or(false) {
+        crate::sound::play(kind);
+    }
 }
 
 /// An OS notification when a card needs a person. Agents run unattended; this

@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { CheckCircle2, Download, FolderOpen, KeyRound, RefreshCw, Trash2, XCircle } from 'lucide-react'
+import { CheckCircle2, Download, FolderOpen, KeyRound, Play, RefreshCw, Trash2, XCircle } from 'lucide-react'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { errorMessage } from '../api/client'
 import { useApiKeyStatus, useClaudePath, useClearApiKey, useSetApiKey, useSettings, useUpdateSettings } from '../api/runs'
-import type { Settings } from '../bindings'
+import { commands, type Settings, type SoundKind } from '../bindings'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { TextField } from '../components/ui/TextField'
@@ -27,10 +27,14 @@ function Form({ initial }: { initial: Settings }) {
   const [path, setPath] = useState(initial.claudePath)
   const [concurrent, setConcurrent] = useState(String(initial.maxConcurrent))
   const [closeToTray, setCloseToTray] = useState(initial.closeToTray)
+  const [soundOnReview, setSoundOnReview] = useState(initial.soundOnReview)
+  const [soundOnInput, setSoundOnInput] = useState(initial.soundOnInput)
   const dirty =
     path !== initial.claudePath ||
     concurrent !== String(initial.maxConcurrent) ||
-    closeToTray !== initial.closeToTray
+    closeToTray !== initial.closeToTray ||
+    soundOnReview !== initial.soundOnReview ||
+    soundOnInput !== initial.soundOnInput
 
   return (
     <Page className="max-w-3xl!">
@@ -43,7 +47,7 @@ function Form({ initial }: { initial: Settings }) {
             loading={update.isPending}
             onClick={() =>
               update.mutate(
-                { claudePath: path, maxConcurrent: Number(concurrent) || 1, closeToTray },
+                { claudePath: path, maxConcurrent: Number(concurrent) || 1, closeToTray, soundOnReview, soundOnInput },
                 { onSuccess: () => toast.success('Settings saved.'), onError: (e) => toast.error(errorMessage(e)) },
               )
             }
@@ -107,9 +111,29 @@ function Form({ initial }: { initial: Settings }) {
             <Toggle checked={closeToTray} onChange={setCloseToTray} label="Keep in tray when closed" />
           </SettingRow>
         </Card>
+        <Card title="Sounds">
+          <div className="flex flex-col gap-3">
+            <SoundRow label="Card ready for review" kind="review" checked={soundOnReview} onChange={setSoundOnReview} />
+            <SoundRow label="Card needs input" kind="input" checked={soundOnInput} onChange={setSoundOnInput} />
+          </div>
+        </Card>
         <UpdatesCard />
       </div>
     </Page>
+  )
+}
+
+/** A sound's switch, with a button to hear it. */
+function SoundRow({ label, kind, checked, onChange }: { label: string; kind: SoundKind; checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <SettingRow label={label}>
+      <div className="flex items-center gap-3">
+        <Button size="sm" variant="ghost" icon={Play} aria-label={`Play ${label.toLowerCase()} sound`} onClick={() => void commands.playSound(kind)}>
+          Play
+        </Button>
+        <Toggle checked={checked} onChange={onChange} label={label} />
+      </div>
+    </SettingRow>
   )
 }
 

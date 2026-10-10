@@ -67,7 +67,7 @@ export class MockBackend {
   events = new Map<string, RunEventRecord[]>()
   thread: ThreadEntry[] = []
   rateLimit: RateLimit | null = null
-  settings: Settings = { claudePath: '', maxConcurrent: 4, closeToTray: true }
+  settings: Settings = { claudePath: '', maxConcurrent: 4, closeToTray: true, soundOnReview: true, soundOnInput: true }
   apiKey: string | null = null
   usage: UsageRecord[] = []
   github: GithubStatus = { installed: true, login: 'hitbox-dev' }
@@ -480,6 +480,7 @@ export class MockBackend {
     list_card_thread: ({ cardId }: Args) => this.thread.filter((e) => e.cardId === cardId),
     get_rate_limit: () => this.rateLimit,
     get_settings: () => this.settings,
+    play_sound: () => null,
     update_settings: ({ patch }: Args) => Object.assign(this.settings, stripUndefined(patch as object)),
     locate_claude: () => this.settings.claudePath || 'C:\\Users\\dev\\.local\\bin\\claude.exe',
     start_card: async ({ cardId }: Args): Promise<StartOutcome> => {

@@ -982,3 +982,10 @@ pub async fn update_check(app: AppHandle) -> AppResult<Option<crate::updates::Up
 pub async fn update_install(app: AppHandle) -> AppResult<()> {
     crate::updates::install(&app).await
 }
+
+/// Play an attention sound, for the preview buttons in Settings.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn play_sound(kind: crate::models::SoundKind) {
+    crate::sound::play(kind);
+}

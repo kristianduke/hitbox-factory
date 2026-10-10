@@ -2304,6 +2304,29 @@ export const AppSettingsCloseToTray: Story = {
   },
 }
 
+/** Both sounds are on by default; switching one off joins the Save flow. */
+export const AppSettingsSounds: Story = {
+  args: {
+    path: '/settings',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    const review = await page().findByRole('switch', { name: 'Card ready for review' })
+    await expect(review).toBeChecked()
+    await expect(await page().findByRole('switch', { name: 'Card needs input' })).toBeChecked()
+    const save = page().getByRole('button', { name: 'Save changes' })
+    await expect(save).toBeDisabled()
+    await userEvent.click(review)
+    await expect(save).toBeEnabled()
+    await userEvent.click(save)
+    await expect(await page().findByText('Settings saved.')).toBeInTheDocument()
+    await expect(backend!.settings.soundOnReview).toBe(false)
+    await expect(backend!.settings.soundOnInput).toBe(true)
+  },
+}
+
 /** API key: a bad key is refused; a good one is stored and only its last four characters come back. */
 export const AppSettingsApiKey: Story = {
   args: { path: '/settings' },

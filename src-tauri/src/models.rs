@@ -722,6 +722,10 @@ pub struct Settings {
     pub max_concurrent: i32,
     /// Closing the window hides it to the tray; agents keep running.
     pub close_to_tray: bool,
+    /// Play a sound when a card reaches Review.
+    pub sound_on_review: bool,
+    /// Play a sound when a card needs input.
+    pub sound_on_input: bool,
 }
 
 #[derive(Deserialize, Type, Debug, Default)]
@@ -733,6 +737,18 @@ pub struct SettingsPatch {
     pub max_concurrent: Option<i32>,
     #[serde(default)]
     pub close_to_tray: Option<bool>,
+    #[serde(default)]
+    pub sound_on_review: Option<bool>,
+    #[serde(default)]
+    pub sound_on_input: Option<bool>,
+}
+
+/// Which attention sound.
+#[derive(Serialize, Deserialize, Type, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SoundKind {
+    Review,
+    Input,
 }
 
 // ----------------------------------------------------------------- events
