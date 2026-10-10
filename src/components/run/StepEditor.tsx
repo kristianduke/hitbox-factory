@@ -24,16 +24,19 @@ export interface StepDraft {
   model: string
   budget: string
   allowEdits: boolean
+  /** A choice step's, as typed: blanks are dropped on save. */
+  options: string[]
 }
 
 let nextKey = 0
 const newKey = () => `step-${++nextKey}`
 
-const blank = { command: '', prompt: '', model: 'sonnet', budget: '', allowEdits: false }
+const blank = { command: '', prompt: '', model: 'sonnet', budget: '', allowEdits: false, options: ['', ''] }
 
 export function stepDraft(s: ProfileStep): StepDraft {
   const d: StepDraft = { ...blank, key: newKey(), kind: s.kind, name: s.name }
   if (s.kind === 'command') d.command = s.command
+  if (s.kind === 'choice') d.options = [...s.options]
   if (s.kind === 'claude') {
     Object.assign(d, { prompt: s.prompt, model: s.model, budget: s.budgetUsd === null ? '' : String(s.budgetUsd), allowEdits: s.allowEdits })
   }
@@ -47,6 +50,8 @@ export function stepOf(d: StepDraft): ProfileStep {
       return { kind: 'command', name, command: d.command }
     case 'approve':
       return { kind: 'approve', name }
+    case 'choice':
+      return { kind: 'choice', name, options: d.options.map((o) => o.trim()).filter(Boolean) }
     case 'claude':
       return {
         kind: 'claude',
@@ -71,6 +76,7 @@ const kinds = [
   { value: 'command', label: 'Command', description: 'Runs a command. Must succeed for the next step to start.' },
   { value: 'claude', label: 'Claude', description: 'Asks Claude Code. Its answer is the step’s result.' },
   { value: 'approve', label: 'Approve', description: 'Pauses on the step before it, for you to check, edit and continue.' },
+  { value: 'choice', label: 'Choice', description: 'Pauses for you to pick an option. The pick is the step’s result.' },
 ]
 
 const COMMAND_HINT = "Runs in the card's worktree. $PORT is a free port, different for every run."
@@ -173,6 +179,8 @@ export function StepEditor({ steps, onChange }: { steps: StepDraft[]; onChange: 
                   />
                 ) : s.kind === 'claude' ? (
                   <ClaudeStep n={n} step={s} problem={problem} onChange={(change) => set(i, change)} />
+                ) : s.kind === 'choice' ? (
+                  <ChoiceStep n={n} step={s} problem={problem} onChange={(change) => set(i, change)} />
                 ) : (
                   <p className="text-xs text-fg-muted">
                     {i === 0
@@ -243,6 +251,72 @@ function ClaudeStep({
       <p className="text-[11px] text-fg-faint">
         {step.allowEdits ? 'May edit files in the run’s folder.' : 'Reads the code and git history only.'} No other commands.
         The project’s budget still applies.
+      </p>
+    </div>
+  )
+}
+
+/** A choice step's options: typed, added, removed and reordered. */
+function ChoiceStep({
+  n,
+  step,
+  problem,
+  onChange,
+}: {
+  n: number
+  step: StepDraft
+  problem: { options?: string }
+  onChange: (change: Partial<StepDraft>) => void
+}) {
+  const options = step.options
+  const set = (j: number, value: string) => onChange({ options: options.map((o, k) => (k === j ? value : o)) })
+  const move = (j: number, by: number) => {
+    const next = [...options]
+    ;[next[j], next[j + by]] = [next[j + by], next[j]]
+    onChange({ options: next })
+  }
+  const name = step.name.trim() || 'name'
+  return (
+    <div className="flex flex-col gap-2">
+      <ul aria-label={`Step ${n} options`} className="flex flex-col gap-1.5">
+        {options.map((o, j) => (
+          <li key={j} className="flex items-center gap-2">
+            <input
+              aria-label={`Step ${n} option ${j + 1}`}
+              value={o}
+              onChange={(e) => set(j, e.target.value)}
+              placeholder={['patch', 'minor', 'major'][j] ?? 'option'}
+              spellCheck={false}
+              className={cx(fieldClass, 'min-w-0 flex-1 font-mono', problem.options && 'border-danger-line')}
+            />
+            <div className="flex shrink-0">
+              <IconButton label={`Move option ${j + 1} up`} icon={ArrowUp} variant="bare" size="sm" disabled={j === 0} onClick={() => move(j, -1)} />
+              <IconButton
+                label={`Move option ${j + 1} down`}
+                icon={ArrowDown}
+                variant="bare"
+                size="sm"
+                disabled={j === options.length - 1}
+                onClick={() => move(j, 1)}
+              />
+              <IconButton
+                label={`Remove option ${j + 1}`}
+                icon={Trash2}
+                variant="bare"
+                size="sm"
+                disabled={options.length === 1}
+                onClick={() => onChange({ options: options.filter((_, k) => k !== j) })}
+              />
+            </div>
+          </li>
+        ))}
+      </ul>
+      {problem.options && <p className="text-xs text-danger">{problem.options}</p>}
+      <Button size="sm" variant="ghost" icon={Plus} onClick={() => onChange({ options: [...options, ''] })} className="self-start">
+        Add option
+      </Button>
+      <p className="text-[11px] text-fg-faint">
+        Pauses for you to pick one. Later steps get it as <code className="font-mono text-fg-muted">{`{{${name}}}`}</code>.
       </p>
     </div>
   )

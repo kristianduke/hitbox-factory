@@ -151,6 +151,13 @@ export function useAnswerProfileStep() {
   })
 }
 
+/** Answer a run waiting at a choice step with one of its options. Cancel is `useAnswerProfileStep`. */
+export function useChooseProfileStep() {
+  return useMutation({
+    mutationFn: ({ runId, option }: { runId: string; option: string }) => unwrap(commands.chooseProfileStep(runId, option)),
+  })
+}
+
 /**
  * Put a run in its card's list, or its project's for the main folder. A new
  * run of a profile replaces that profile's ended one, as the backend does.
@@ -224,6 +231,7 @@ export interface StepProblem {
   command?: string
   prompt?: string
   budget?: string
+  options?: string
 }
 
 /** What's wrong with each step, if anything; the backend checks the same. */
@@ -241,12 +249,21 @@ export function stepProblems(steps: ProfileStep[]): StepProblem[] {
       command: s.kind === 'command' && !s.command.trim() ? 'Needs a command.' : undefined,
       prompt: s.kind === 'claude' && !s.prompt.trim() ? 'Needs a prompt.' : undefined,
       budget: s.kind === 'claude' && s.budgetUsd !== null && !(s.budgetUsd > 0) ? 'Dollars, more than 0.' : undefined,
+      options: s.kind === 'choice' ? optionProblem(s.options) : undefined,
     }
   })
 }
 
+/** A choice step's options: two or more, none twice (blanks don't count). */
+function optionProblem(options: string[]): string | undefined {
+  const given = options.map((o) => o.trim()).filter(Boolean)
+  if (given.length < 2) return 'Needs at least two options.'
+  const twice = given.find((o, i) => given.indexOf(o) !== i)
+  return twice === undefined ? undefined : `“${twice}” is there twice.`
+}
+
 /** No problems at all. */
-export const stepOk = (p: StepProblem) => !p.name && !p.command && !p.prompt && !p.budget
+export const stepOk = (p: StepProblem) => !p.name && !p.command && !p.prompt && !p.budget && !p.options
 
 /** The models a Claude step may run on. */
 export const STEP_MODELS = [

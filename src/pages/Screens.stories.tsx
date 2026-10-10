@@ -13,6 +13,7 @@ import {
   seedDemo,
   seedRelease,
   seedReleaseNotes,
+  seedVersionBump,
 } from '../mocks/backend'
 import type { MockBackend } from '../mocks/backend'
 import { dragTo, pickUp } from '../mocks/drag'
@@ -2568,6 +2569,33 @@ export const ProjectRunProfileRelease: Story = {
     await expect(within(panel).getByRole('tab', { name: /release, Done/ })).toBeInTheDocument()
     const run = releaseBackend!.profileRuns.find((r) => r.profileId === 'release-notes')!
     await expect(run.steps[1].result).toBe('Rematch button on the results screen.')
+  },
+}
+
+/**
+ * A choice step: the run pauses with a button per option; the pick is the
+ * step's result, and the command after it gets it as `{{bump}}`.
+ */
+export const ProjectRunProfileChoice: Story = {
+  args: {
+    path: '/projects/fighter',
+    seed: (b) => {
+      seedVersionBump(b)
+      localStorage.setItem(ACTIVE_PROFILE, 'bump')
+    },
+  },
+  play: async () => {
+    await userEvent.click(await page().findByRole('button', { name: 'Run Bump version' }))
+    const panel = await page().findByRole('region', { name: 'Bump version output' })
+    const choice = await within(panel).findByRole('group', { name: 'Choice' }, { timeout: 5000 })
+    await expect(within(panel).getByText('Waiting for a choice')).toBeInTheDocument()
+    await userEvent.click(within(choice).getByRole('button', { name: 'minor' }))
+    await expect(await within(panel).findByText('Exited with code 0', {}, { timeout: 5000 })).toBeInTheDocument()
+    await expect(within(panel).queryByRole('group', { name: 'Choice' })).toBeNull()
+    await expect(within(panel).getByRole('log')).toHaveTextContent('version: npm version minor')
+
+    await userEvent.click(within(panel).getByRole('tab', { name: /bump, Done/ }))
+    await expect(within(panel).getByRole('log')).toHaveTextContent('bump: picked minor.')
   },
 }
 

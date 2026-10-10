@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Ban, Check, Circle, ExternalLink, Hand, LoaderCircle, Minus, Play, RotateCcw, Square, X } from 'lucide-react'
+import { Ban, Check, Circle, ExternalLink, Hand, ListChecks, LoaderCircle, Minus, Play, RotateCcw, Square, X } from 'lucide-react'
 import type { OutputLine, ProfileRun, StepRun, StepStatus } from '../../bindings'
 import { cx } from '../../lib/cx'
 import { formatCost } from '../agent/format'
@@ -15,8 +15,10 @@ export function runState(run: ProfileRun): { label: string; tone: BadgeTone; liv
       return { label: 'Setting up', tone: 'accent', live: true }
     case 'running':
       return { label: run.url && !run.ready ? 'Starting' : 'Running', tone: 'accent', live: true }
-    case 'awaiting_approval':
-      return { label: 'Waiting for approval', tone: 'warn', live: true }
+    case 'awaiting_approval': {
+      const choosing = run.steps.some((s) => s.status === 'awaiting_approval' && s.step.kind === 'choice')
+      return { label: choosing ? 'Waiting for a choice' : 'Waiting for approval', tone: 'warn', live: true }
+    }
     case 'exited':
       return {
         label: run.exitCode === null ? 'Exited' : `Exited with code ${run.exitCode}`,
@@ -72,8 +74,9 @@ function currentPick(run: ProfileRun, hasSetup: boolean): Pick {
  * A run of several steps lists them with how far each got, and shows the
  * output of one: the step under way, or the one you pick. An approve step
  * shows the step before it, with Continue and Cancel while it waits, and
- * that step's result to edit before going on. A Claude step's output is its
- * answer, and its tab carries the cost.
+ * that step's result to edit before going on. A choice step waits with a
+ * button per option, and Cancel. A Claude step's output is its answer, and
+ * its tab carries the cost.
  */
 export function RunOutput({
   run,
@@ -83,6 +86,7 @@ export function RunOutput({
   onOpenUrl,
   onRunAgain,
   onAnswer,
+  onChoose,
   answering = false,
   className,
 }: {
@@ -97,6 +101,8 @@ export function RunOutput({
    * the previous step's result, if it was changed.
    */
   onAnswer?: (proceed: boolean, edited?: string) => void
+  /** Pick one of the options of a run waiting at a choice step. Cancel is `onAnswer(false)`. */
+  onChoose?: (option: string) => void
   answering?: boolean
   className?: string
 }) {
@@ -159,7 +165,16 @@ export function RunOutput({
         </div>
       </header>
       {run.error && <p className="border-b border-line bg-danger-fill px-3 py-2 text-xs text-danger">{run.error}</p>}
-      {waiting && (
+      {waiting?.step.kind === 'choice' ? (
+        <Choice
+          key={`${run.id}:${waitingAt}`}
+          name={waiting.step.name}
+          options={waiting.step.options}
+          onChoose={onChoose}
+          onCancel={onAnswer && (() => onAnswer(false))}
+          answering={answering}
+        />
+      ) : waiting && (
         <Approval
           // A fresh edit for each pause.
           key={`${run.id}:${waitingAt}`}
@@ -213,6 +228,59 @@ export function RunOutput({
         )}
       </div>
     </section>
+  )
+}
+
+/**
+ * The bar over a run paused at a choice step: a button per option, and
+ * Cancel. The one clicked shows as busy until the run moves on.
+ */
+function Choice({
+  name,
+  options,
+  onChoose,
+  onCancel,
+  answering,
+}: {
+  name: string
+  options: string[]
+  onChoose?: (option: string) => void
+  onCancel?: () => void
+  answering: boolean
+}) {
+  const [picked, setPicked] = useState<string | null>(null)
+  return (
+    <div role="group" aria-label="Choice" className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-warn-line bg-warn-fill px-3 py-2">
+      <p className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-warn">
+        <ListChecks size={14} strokeWidth={2} className="shrink-0" />
+        <span>
+          <span className="font-mono">{name}</span>: pick one.
+        </span>
+      </p>
+      <div className="flex shrink-0 flex-wrap gap-2">
+        {onCancel && (
+          <Button size="sm" variant="ghost" icon={Ban} disabled={answering} onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+        {onChoose &&
+          options.map((o) => (
+            <Button
+              key={o}
+              size="sm"
+              variant="primary"
+              loading={answering && picked === o}
+              disabled={answering && picked !== o}
+              onClick={() => {
+                setPicked(o)
+                onChoose(o)
+              }}
+            >
+              {o}
+            </Button>
+          ))}
+      </div>
+    </div>
   )
 }
 

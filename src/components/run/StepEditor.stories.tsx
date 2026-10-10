@@ -168,3 +168,56 @@ export const ClaudeStepSaved: Story = {
     await expect(c.getByRole('switch', { name: 'Step 2 may edit files' })).toHaveAttribute('aria-checked', 'false')
   },
 }
+
+const choice = (name: string, options: string[]): ProfileStep => ({ kind: 'choice', name, options })
+
+/**
+ * A Choice step: options typed, added, reordered and removed. Fewer than two,
+ * or one twice, shows on the step.
+ */
+export const ChoiceStep: Story = {
+  args: { initial: [cmd('check', 'npm run check')] },
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'Add step' }))
+    await userEvent.click(c.getByRole('combobox', { name: 'Step 2 type' }))
+    await userEvent.click(await within(document.body).findByRole('option', { name: /^Choice/ }))
+    await expect(c.queryByLabelText('Step 2 command')).toBeNull()
+    await expect(c.getByText('Needs at least two options.')).toBeInTheDocument()
+
+    await userEvent.clear(c.getByLabelText('Step 2 name'))
+    await userEvent.type(c.getByLabelText('Step 2 name'), 'bump')
+    await expect(c.getByText('{{bump}}')).toBeInTheDocument()
+    await userEvent.type(c.getByLabelText('Step 2 option 1'), 'minor')
+    await userEvent.type(c.getByLabelText('Step 2 option 2'), 'patch')
+    await expect(c.queryByText('Needs at least two options.')).toBeNull()
+    await userEvent.click(c.getByRole('button', { name: 'Add option' }))
+    await userEvent.type(c.getByLabelText('Step 2 option 3'), 'minor')
+    await expect(c.getByText('“minor” is there twice.')).toBeInTheDocument()
+    await userEvent.clear(c.getByLabelText('Step 2 option 3'))
+    await userEvent.type(c.getByLabelText('Step 2 option 3'), 'major')
+    await expect(c.queryByText(/twice/)).toBeNull()
+
+    // Patch first.
+    await expect(c.getByRole('button', { name: 'Move option 1 up' })).toBeDisabled()
+    await userEvent.click(c.getByRole('button', { name: 'Move option 2 up' }))
+    await expect(args.onChange).toHaveBeenLastCalledWith([cmd('check', 'npm run check'), choice('bump', ['patch', 'minor', 'major'])])
+
+    await userEvent.click(c.getByRole('button', { name: 'Remove option 3' }))
+    await expect(args.onChange).toHaveBeenLastCalledWith([cmd('check', 'npm run check'), choice('bump', ['patch', 'minor'])])
+    await userEvent.click(c.getByRole('button', { name: 'Remove option 2' }))
+    await expect(c.getByText('Needs at least two options.')).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Remove option 1' })).toBeDisabled()
+  },
+}
+
+/** A saved Choice step opens with its options, in order. */
+export const ChoiceStepSaved: Story = {
+  args: { initial: [choice('channel', ['stable', 'beta']), cmd('publish', 'npm publish --tag {{channel}}')] },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByLabelText('Step 1 option 1')).toHaveValue('stable')
+    await expect(c.getByLabelText('Step 1 option 2')).toHaveValue('beta')
+    await expect(c.queryByText('Needs at least two options.')).toBeNull()
+  },
+}

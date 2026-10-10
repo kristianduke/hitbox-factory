@@ -635,8 +635,9 @@ export class MockBackend {
     answer_profile_step: ({ runId, proceed, edited }: Args) => {
       const r = this.profileRuns.find((x) => x.id === runId) ?? this.fail('That run is gone.', 'not_found')
       const resume = this.profilePaused.get(r.id) ?? this.fail("That run isn't waiting for approval.")
-      this.profilePaused.delete(r.id)
       const i = r.steps.findIndex((s) => s.status === 'awaiting_approval')
+      if (proceed && r.steps[i].step.kind === 'choice') this.fail('Pick one of the options.')
+      this.profilePaused.delete(r.id)
       if (proceed) {
         r.steps[i].status = 'done'
         r.status = 'running'
@@ -653,6 +654,21 @@ export class MockBackend {
         this.profileLine(r, 'system', 'Cancelled.', i)
         this.endProfileRun(r, 'cancelled')
       }
+      return null
+    },
+    choose_profile_step: ({ runId, option }: Args) => {
+      const r = this.profileRuns.find((x) => x.id === runId) ?? this.fail('That run is gone.', 'not_found')
+      const i = r.steps.findIndex((s) => s.status === 'awaiting_approval')
+      const step = r.steps[i]?.step
+      const resume = this.profilePaused.get(r.id)
+      if (step?.kind !== 'choice' || !resume) this.fail("That run isn't waiting for a choice.")
+      if (!step.options.includes(option as string)) this.fail(`“${option}” isn't one of the options.`)
+      this.profilePaused.delete(r.id)
+      Object.assign(r.steps[i], { status: 'done', result: option })
+      r.status = 'running'
+      this.profileLine(r, 'system', `${step.name}: picked ${option}.`, i)
+      this.emitRun(r)
+      resume!()
       return null
     },
     list_profile_runs: ({ cardId }: Args) =>
@@ -676,6 +692,8 @@ export class MockBackend {
       if (p.command) this.fail(`Step ${n + 1} needs a command.`)
       if (p.prompt) this.fail(`Step ${n + 1} needs a prompt.`)
       if (p.budget) this.fail(`Step ${n + 1}'s budget must be more than $0.`)
+      if (p.options === 'Needs at least two options.') this.fail(`Step ${n + 1} needs at least two options.`)
+      if (p.options) this.fail(`Step ${n + 1} has ${p.options.replace(' is there twice.', ' twice.')}`)
     })
     return {
       name: i.name.trim(),
@@ -685,7 +703,9 @@ export class MockBackend {
             ? { ...s, name: s.name.trim(), command: s.command.trim() }
             : s.kind === 'claude'
               ? { ...s, name: s.name.trim(), prompt: s.prompt.trim(), model: s.model.toLowerCase() }
-              : { ...s, name: s.name.trim() },
+              : s.kind === 'choice'
+                ? { ...s, name: s.name.trim(), options: s.options.map((o) => o.trim()).filter(Boolean) }
+                : { ...s, name: s.name.trim() },
       ),
       workingDir: (i.workingDir ?? '').trim(),
       env: (i.env ?? []).filter((v) => v.key.trim()),
@@ -742,8 +762,16 @@ export class MockBackend {
 
     // Each entry runs a beat after the one before; 'pause' waits for an answer.
     const script: (() => void | 'pause')[] = []
-    const say = (text: string, stream: OutputLine['stream'] = 'stdout', step: number | null = null) =>
-      script.push(() => this.profileLine(run, stream, text, step))
+    // A function for text that uses an earlier step's result, filled in when it's said.
+    const say = (text: string | (() => string), stream: OutputLine['stream'] = 'stdout', step: number | null = null) =>
+      script.push(() => this.profileLine(run, stream, typeof text === 'string' ? text : text(), step))
+    // `{{name}}` is an earlier step's result; `{{name.file}}` stands for a file holding it.
+    const refs = (s: string) =>
+      s.replace(/\{\{\s*([A-Za-z][\w-]*)(\.file)?\s*\}\}/g, (all, name: string, file?: string) => {
+        const at = run.steps.find((r) => r.step.name.toLowerCase() === name.toLowerCase())
+        if (at?.result == null) return all
+        return file ? `results/${run.id}/${at.step.name}.txt` : at.result
+      })
     const moved = (i: number, status: StepRun['status'], exitCode: number | null = null) =>
       script.push(() => {
         Object.assign(run.steps[i], { status, exitCode })
@@ -783,6 +811,17 @@ export class MockBackend {
         if (last) script.push(() => this.endProfileRun(run, 'exited'))
         return
       }
+      if (step.kind === 'choice') {
+        script.push(() => {
+          run.steps[i].status = 'awaiting_approval'
+          run.status = 'awaiting_approval'
+          this.emitRun(run)
+          this.profileLine(run, 'system', `${step.name}: waiting for ${step.options.join(', ')} or Cancel.`, i)
+          return 'pause'
+        })
+        if (last) script.push(() => this.endProfileRun(run, 'exited'))
+        return
+      }
       if (step.kind === 'claude') {
         // Claude reads a little, then answers; the answer is the result.
         moved(i, 'running')
@@ -801,10 +840,10 @@ export class MockBackend {
         return
       }
       moved(i, 'running')
-      say(`${several ? `${step.name}: ` : ''}${fill(step.command)}  (port ${port})`, 'system', i)
+      say(() => `${several ? `${step.name}: ` : ''}${refs(fill(step.command))}  (port ${port})`, 'system', i)
       if (!last) {
         // A build: prints a little and succeeds.
-        say(`> ${fill(step.command)}`, 'stdout', i)
+        say(() => `> ${refs(fill(step.command))}`, 'stdout', i)
         say(`${step.name} finished in 1.2s`, 'stdout', i)
         moved(i, 'done', 0)
       } else if (run.url) {
@@ -818,8 +857,10 @@ export class MockBackend {
           this.emitRun(run)
         })
       } else {
-        // Anything else: does its thing and exits. A release, or tests.
-        if (/release/.test(step.command)) {
+        // Anything else: does its thing and exits. A version bump, a release, or tests.
+        if (/^npm version/.test(step.command)) {
+          say(() => `Bumped to the next ${refs(step.command).replace('npm version ', '')} version.`, 'stdout', i)
+        } else if (/release/.test(step.command)) {
           say('Bumped 0.2.0 to 0.2.1, with 3 lines of notes.', 'stdout', i)
           say('Tagged v0.2.1.', 'stdout', i)
         } else {
@@ -1189,6 +1230,23 @@ export const releaseSteps: ProfileStep[] = [
 export function seedReleaseNotes(b: MockBackend) {
   seedDemo(b)
   b.runProfiles.push(makeProfile({ id: 'release-notes', projectId: 'fighter', name: 'Release', steps: releaseSteps, sortOrder: 3 }))
+}
+
+/** The demo, with a profile that asks which version bump, then makes it. */
+export function seedVersionBump(b: MockBackend) {
+  seedDemo(b)
+  b.runProfiles.push(
+    makeProfile({
+      id: 'bump',
+      projectId: 'fighter',
+      name: 'Bump version',
+      steps: [
+        { kind: 'choice', name: 'bump', options: ['patch', 'minor', 'major'] },
+        { kind: 'command', name: 'version', command: 'npm version {{bump}}' },
+      ],
+      sortOrder: 3,
+    }),
+  )
 }
 
 export function seedRelease(b: MockBackend) {
