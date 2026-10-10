@@ -27,7 +27,7 @@ fn the_question_comes_with_the_brief() {
     let p = prompt::ask_prompt(&project(), "  how does the runner pick a worktree?\n");
     assert_eq!(p, "# Project\n\nA 2D fighter in Unity 6.\n\n# Question\n\nhow does the runner pick a worktree?");
 
-    let rules = prompt::ask_rules();
+    let rules = prompt::ask_rules(false);
     for needle in ["path:line", "Don't edit files or run commands"] {
         assert!(rules.contains(needle), "missing {needle:?} in:\n{rules}");
     }
@@ -35,9 +35,20 @@ fn the_question_comes_with_the_brief() {
 }
 
 #[test]
+fn edit_mode_has_its_own_rules() {
+    let rules = prompt::ask_rules(true);
+    for needle in ["Edit mode is on", "you don't commit", "listing the files you changed"] {
+        assert!(rules.contains(needle), "missing {needle:?} in:
+{rules}");
+    }
+    assert!(!rules.contains("Don't edit files"));
+    assert!(!rules.contains('—'));
+}
+
+#[test]
 fn the_agent_only_reads() {
     let project = project();
-    let cmd = read_only_command(Path::new("claude"), &project, None, &prompt::ask_rules(), Some(1.5));
+    let cmd = read_only_command(Path::new("claude"), &project, None, &prompt::ask_rules(false), Some(1.5));
     let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
     let after = |flag: &str| args.iter().position(|a| a == flag).map(|i| args[i + 1].as_str());
 
@@ -210,7 +221,7 @@ fn a_long_first_question_is_cut_short() {
 
 #[test]
 fn ask_knows_factory_but_not_its_source_paths() {
-    let rules = prompt::ask_rules();
+    let rules = prompt::ask_rules(false);
     assert!(rules.contains("# Run profiles"), "{rules}");
     assert!(rules.contains("# Factory"));
     assert!(!rules.contains("Where it lives"));

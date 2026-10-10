@@ -212,12 +212,12 @@ export const commands = {
 	cancelProfileDraft: (requestId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_profile_draft", { requestId })),
 	/**
 	 *  Ask: answer a question about the project by reading its repository, in
-	 *  markdown. Read-only. The question goes in `conversation_id`, made if it's
+	 *  markdown. Read-only, unless `edit` lets the agent change files (never commit). The question goes in `conversation_id`, made if it's
 	 *  new (the UI picks its id), and continues that conversation's session. The
 	 *  turn is saved, answered or not. `request_id` is the UI's own, for
 	 *  `cancel_question`, and becomes the turn's id.
 	 */
-	askProject: (projectId: string, conversationId: string, question: string, requestId: string) => typedError<AskTurn, ErrorPayload>(__TAURI_INVOKE("ask_project", { projectId, conversationId, question, requestId })),
+	askProject: (projectId: string, conversationId: string, question: string, requestId: string, edit: boolean) => typedError<AskTurn, ErrorPayload>(__TAURI_INVOKE("ask_project", { projectId, conversationId, question, requestId, edit })),
 	cancelQuestion: (requestId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_question", { requestId })),
 	/**  The project's saved Ask conversations, the one asked in last first. */
 	listAskConversations: (projectId: string) => typedError<AskConversation[], ErrorPayload>(__TAURI_INVOKE("list_ask_conversations", { projectId })),

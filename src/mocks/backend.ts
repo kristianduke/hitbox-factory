@@ -121,6 +121,8 @@ export class MockBackend {
   cancelledQuestions: string[] = []
   /** The session each Ask question resumed; null for the first of a conversation. */
   askedWithSession: (string | null)[] = []
+  /** Whether each Ask question was sent with Edit on. */
+  askedWithEdit: boolean[] = []
   /** Saved Ask conversations, any order (listed newest first), and the session each resumes. */
   askConversations: (AskConversation & { sessionId?: string })[] = []
   /** Each saved conversation's turns, oldest first. */
@@ -579,7 +581,7 @@ export class MockBackend {
     // Ask: a short answer that names the question and cites a file or two.
     // Saved like the backend saves it: the conversation made by its first
     // question, each turn once it settles.
-    ask_project: ({ projectId, conversationId, question, requestId }: Args) => {
+    ask_project: ({ projectId, conversationId, question, requestId, edit }: Args) => {
       const text = String(question ?? '').trim()
       if (!text) this.fail('Type a question first.')
       const id = conversationId as string
@@ -592,6 +594,7 @@ export class MockBackend {
         this.askConversations.push(conversation)
       }
       this.askedWithSession.push(conversation.sessionId ?? null)
+      this.askedWithEdit.push(edit === true)
       const askedAt = Date.now()
       const save = (answer: string | null, error: string | null) => {
         const c = this.askConversations.find((c) => c.id === id)

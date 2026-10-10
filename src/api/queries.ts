@@ -265,8 +265,8 @@ export function useCancelCardDraft() {
  * Plain functions, not mutations: the Ask thread outlives the page (see
  * askThreads).
  */
-export function askProject(projectId: string, conversationId: string, question: string, requestId: string) {
-  return unwrap(commands.askProject(projectId, conversationId, question, requestId))
+export function askProject(projectId: string, conversationId: string, question: string, requestId: string, edit: boolean) {
+  return unwrap(commands.askProject(projectId, conversationId, question, requestId, edit))
 }
 
 /** The project's saved Ask conversations, the one asked in last first. */
