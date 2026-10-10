@@ -147,21 +147,26 @@ impl StreamParser {
     }
 }
 
-fn finished(e: &Value) -> TranscriptItem {
+/// What a `result` event says the call cost and used.
+pub fn usage_of(e: &Value) -> RunUsage {
     let u = &e["usage"];
     let n = |v: &Value| v.as_u64().unwrap_or(0).min(i32::MAX as u64) as i32;
+    RunUsage {
+        cost_usd: e["total_cost_usd"].as_f64().unwrap_or(0.0),
+        input_tokens: n(&u["input_tokens"]),
+        output_tokens: n(&u["output_tokens"]),
+        cache_read_tokens: n(&u["cache_read_input_tokens"]),
+        cache_write_tokens: n(&u["cache_creation_input_tokens"]),
+        num_turns: n(&e["num_turns"]),
+        duration_ms: e["duration_ms"].as_f64().unwrap_or(0.0),
+    }
+}
+
+fn finished(e: &Value) -> TranscriptItem {
     TranscriptItem::Finished {
         outcome: str_of(&e["subtype"]),
         is_error: e["is_error"].as_bool().unwrap_or(false),
-        usage: RunUsage {
-            cost_usd: e["total_cost_usd"].as_f64().unwrap_or(0.0),
-            input_tokens: n(&u["input_tokens"]),
-            output_tokens: n(&u["output_tokens"]),
-            cache_read_tokens: n(&u["cache_read_input_tokens"]),
-            cache_write_tokens: n(&u["cache_creation_input_tokens"]),
-            num_turns: n(&e["num_turns"]),
-            duration_ms: e["duration_ms"].as_f64().unwrap_or(0.0),
-        },
+        usage: usage_of(e),
         report: normalise_report(&e["structured_output"]).and_then(|v| serde_json::from_value::<AgentReport>(v).ok()),
         errors: e["errors"]
             .as_array()

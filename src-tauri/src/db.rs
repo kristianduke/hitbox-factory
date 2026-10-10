@@ -304,6 +304,23 @@ pub fn migrations() -> Migrations<'static> {
         ALTER TABLE projects ADD COLUMN review_instructions TEXT NOT NULL DEFAULT '';
         "#,
     ),
+    // Claude calls that belong to a project but not to a card's run: each
+    // one's cost counts toward spend, like runs and reviews.
+    M::up(
+        r#"
+        CREATE TABLE spend_entries (
+            id         TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            -- 'card_maker' | 'ask' | 'profile_maker' | 'resolve'
+            source     TEXT NOT NULL,
+            model      TEXT NOT NULL,
+            -- JSON RunUsage.
+            usage      TEXT NOT NULL,
+            created_at REAL NOT NULL
+        );
+        CREATE INDEX spend_entries_project ON spend_entries(project_id, created_at);
+        "#,
+    ),
     ])
 }
 

@@ -214,6 +214,8 @@ export function summarise(records: UsageRecord[], since: number, days: number) {
     byProject[r.projectId] = (byProject[r.projectId] ?? 0) + r.costUsd
     const m = family(r.model)
     byModel[m] = (byModel[m] ?? 0) + r.costUsd
+    // Card Maker, Ask and the like have no card.
+    if (!r.cardId) continue
     const c = cards.get(r.cardId) ?? { cardId: r.cardId, projectId: r.projectId, code: r.cardCode, title: r.cardTitle, runs: 0, cost: 0 }
     c.runs++
     c.cost += r.costUsd

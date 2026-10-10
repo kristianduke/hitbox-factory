@@ -77,7 +77,7 @@ fn answer(
 ) -> AppResult<(String, Option<String>)> {
     let text = prompt::ask_prompt(project, question);
     let session = card_maker::Session::Keep(session_id.filter(|s| !s.is_empty()));
-    let result = card_maker::ask_in_session(app, project, None, &prompt::ask_rules(), &text, request_id, session)?;
+    let result = card_maker::ask_in_session(app, project, None, &prompt::ask_rules(), &text, request_id, session, crate::run_store::SpendSource::Ask)?;
     let answer = answer_or_why(&result).map_err(|why| AppError::Other(format!("Claude didn't answer: {why}.")))?;
     let session_id = result["session_id"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
     Ok((answer, session_id))

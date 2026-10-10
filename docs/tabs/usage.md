@@ -1,6 +1,6 @@
 # Usage
 
-The Usage tab in the top bar shows what agents have cost, AI reviews included.
+The Usage tab in the top bar shows what Claude has cost: agent runs, AI reviews, and Card Maker, Ask, Profile Maker and Resolve with AI calls. Those last four have no card, so they add to the totals but not to Most expensive cards.
 
 ## Filters
 

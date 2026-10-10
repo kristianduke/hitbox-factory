@@ -419,10 +419,90 @@ fn review_usage(db: &Connection, project_id: Option<&str>, since: f64) -> AppRes
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+// ------------------------------------------------------------ other spend
+
+/// Where a Claude call that isn't a card's run or review came from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SpendSource {
+    CardMaker,
+    Ask,
+    ProfileMaker,
+    Resolve,
+}
+
+impl SpendSource {
+    fn key(self) -> &'static str {
+        match self {
+            Self::CardMaker => "card_maker",
+            Self::Ask => "ask",
+            Self::ProfileMaker => "profile_maker",
+            Self::Resolve => "resolve",
+        }
+    }
+
+    /// How the Usage tab names it.
+    fn label(key: &str) -> &'static str {
+        match key {
+            "card_maker" => "Card Maker",
+            "ask" => "Ask",
+            "profile_maker" => "Profile Maker",
+            _ => "Resolve with AI",
+        }
+    }
+}
+
+/// Record what a Claude call cost against the project, from its `result`
+/// event. A result that says nothing about cost isn't recorded.
+pub fn record_spend(
+    db: &Connection,
+    project_id: &str,
+    source: SpendSource,
+    model: &str,
+    result: &serde_json::Value,
+) -> AppResult<()> {
+    if result["total_cost_usd"].as_f64().is_none() {
+        return Ok(());
+    }
+    let usage = crate::stream::usage_of(result);
+    db.execute(
+        "INSERT INTO spend_entries (id, project_id, source, model, usage, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![new_id(), project_id, source.key(), model, serde_json::to_string(&usage)?, now()],
+    )?;
+    Ok(())
+}
+
+/// Every recorded call as usage records, with no card: the title says where
+/// it came from.
+fn spend_usage(db: &Connection, project_id: Option<&str>, since: f64) -> AppResult<Vec<UsageRecord>> {
+    let mut stmt = db.prepare(
+        "SELECT id, project_id, source, model, usage, created_at FROM spend_entries
+         WHERE created_at >= ?1 AND (?2 IS NULL OR project_id = ?2)",
+    )?;
+    let rows = stmt.query_map(params![since, project_id], |r| {
+        let source: String = r.get(2)?;
+        let usage: Option<RunUsage> = dec_json_opt(r.get(4)?)?;
+        let u = usage.unwrap_or_default();
+        Ok(UsageRecord {
+            run_id: r.get(0)?,
+            project_id: r.get(1)?,
+            card_id: String::new(),
+            card_code: String::new(),
+            card_title: SpendSource::label(&source).to_string(),
+            model: r.get(3)?,
+            status: RunStatus::Complete,
+            started_at: r.get(5)?,
+            cost_usd: u.cost_usd,
+            input_tokens: u.input_tokens.saturating_add(u.cache_read_tokens).saturating_add(u.cache_write_tokens),
+            output_tokens: u.output_tokens,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 // ------------------------------------------------------------------ usage
 
-/// Usage of every run and AI review that reported it, started at or after
-/// `since` (ms).
+/// Usage of every run, AI review and other Claude call that reported it,
+/// started at or after `since` (ms).
 pub fn usage_records(db: &Connection, since: f64) -> AppResult<Vec<UsageRecord>> {
     let mut records: Vec<UsageRecord> = list_runs(db, None, i32::MAX)?
         .into_iter()
@@ -445,14 +525,17 @@ pub fn usage_records(db: &Connection, since: f64) -> AppResult<Vec<UsageRecord>>
         })
         .collect();
     records.extend(review_usage(db, None, since)?);
+    records.extend(spend_usage(db, None, since)?);
     records.sort_by(|a, b| b.started_at.total_cmp(&a.started_at));
     Ok(records)
 }
 
-/// What a project's runs and AI reviews have cost, all time.
+/// What a project's runs, AI reviews, Card Maker, Ask, Profile Maker and
+/// Resolve calls have cost, all time.
 pub fn project_spend(db: &Connection, project_id: &str) -> AppResult<f64> {
     let runs: f64 =
         list_runs(db, Some(project_id), i32::MAX)?.iter().filter_map(|r| r.usage.as_ref()).map(|u| u.cost_usd).sum();
     let reviews: f64 = review_usage(db, Some(project_id), f64::MIN)?.iter().map(|r| r.cost_usd).sum();
-    Ok(runs + reviews)
+    let other: f64 = spend_usage(db, Some(project_id), f64::MIN)?.iter().map(|r| r.cost_usd).sum();
+    Ok(runs + reviews + other)
 }
