@@ -210,7 +210,8 @@ fn the_resolver_is_told_to_keep_every_change() {
     }
 
     let rules = prompt::main_resolver_rules("main");
-    for needle in ["git commit -m", "git stash push", "Never discard, revert or edit", "Leave untracked files alone", "on `main`"] {
+    for needle in ["git commit -m", "git stash push", "Never discard, revert or edit", "Leave untracked files alone", "on `main`"]
+    {
         assert!(rules.contains(needle), "missing {needle:?} in:\n{rules}");
     }
     assert!(rules.contains("one plain git command per call"));

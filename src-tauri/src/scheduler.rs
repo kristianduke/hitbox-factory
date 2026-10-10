@@ -251,10 +251,7 @@ pub fn gate_open(card: &Card, by_id: &HashMap<&str, &Checkpoint>, cards: &[Card]
 /// The cards this one depends on that aren't Done yet. Batched cards stay
 /// Done, so they count as finished.
 pub fn waiting_on<'a>(card: &Card, cards: &'a [Card]) -> Vec<&'a Card> {
-    cards
-        .iter()
-        .filter(|c| card.depends_on.contains(&c.id) && c.status != CardStatus::Done)
-        .collect()
+    cards.iter().filter(|c| card.depends_on.contains(&c.id) && c.status != CardStatus::Done).collect()
 }
 
 pub fn checkpoint_complete(cp: &Checkpoint, cards: &[Card]) -> bool {

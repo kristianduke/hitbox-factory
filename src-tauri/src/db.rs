@@ -11,8 +11,9 @@ use std::path::Path;
 use crate::error::AppResult;
 
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(
-        r#"
+    Migrations::new(vec![
+        M::up(
+            r#"
         CREATE TABLE projects (
             id               TEXT PRIMARY KEY,
             name             TEXT NOT NULL,
@@ -100,10 +101,10 @@ pub fn migrations() -> Migrations<'static> {
         );
         CREATE INDEX attachments_card ON attachments(card_id);
         "#,
-    ),
-    // Milestone 2: agent runs, their transcripts, the card conversation, settings.
-    M::up(
-        r#"
+        ),
+        // Milestone 2: agent runs, their transcripts, the card conversation, settings.
+        M::up(
+            r#"
         CREATE TABLE runs (
             id                 TEXT PRIMARY KEY,
             card_id            TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
@@ -156,17 +157,17 @@ pub fn migrations() -> Migrations<'static> {
         -- A run that was mid-flight when the app last closed can't be resumed
         -- as a live process; the startup sweep marks those runs stopped.
         "#,
-    ),
-    // The merge commit an approved card became, so its changes stay viewable
-    // after its branch and worktree are gone.
-    M::up("ALTER TABLE cards ADD COLUMN merged_commit TEXT;"),
-    // Push the base branch to `origin` after each approved merge.
-    M::up("ALTER TABLE projects ADD COLUMN push_after_merge INTEGER NOT NULL DEFAULT 0;"),
-    // 'low' | 'normal' | 'high' | 'urgent'
-    M::up("ALTER TABLE cards ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal';"),
-    // Run profiles: commands that run a card's work from its worktree.
-    M::up(
-        r#"
+        ),
+        // The merge commit an approved card became, so its changes stay viewable
+        // after its branch and worktree are gone.
+        M::up("ALTER TABLE cards ADD COLUMN merged_commit TEXT;"),
+        // Push the base branch to `origin` after each approved merge.
+        M::up("ALTER TABLE projects ADD COLUMN push_after_merge INTEGER NOT NULL DEFAULT 0;"),
+        // 'low' | 'normal' | 'high' | 'urgent'
+        M::up("ALTER TABLE cards ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal';"),
+        // Run profiles: commands that run a card's work from its worktree.
+        M::up(
+            r#"
         CREATE TABLE run_profiles (
             id            TEXT PRIMARY KEY,
             project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -198,24 +199,24 @@ pub fn migrations() -> Migrations<'static> {
             PRIMARY KEY (profile_id, card_id)
         );
         "#,
-    ),
-    // A profile's setup command has run in its project's own folder (the run
-    // control in the project bar). Keyed on the path, as above: a project
-    // pointed at another folder sets up again.
-    M::up(
-        r#"
+        ),
+        // A profile's setup command has run in its project's own folder (the run
+        // control in the project bar). Keyed on the path, as above: a project
+        // pointed at another folder sets up again.
+        M::up(
+            r#"
         CREATE TABLE run_profile_main_setups (
             profile_id  TEXT PRIMARY KEY REFERENCES run_profiles(id) ON DELETE CASCADE,
             folder_path TEXT NOT NULL,
             ran_at      REAL NOT NULL
         );
         "#,
-    ),
-    // Batches: finished cards grouped out of the Done column. A batched card
-    // keeps its Done status (checkpoints, gates and prompts still count it);
-    // the board just hides it.
-    M::up(
-        r#"
+        ),
+        // Batches: finished cards grouped out of the Done column. A batched card
+        // keeps its Done status (checkpoints, gates and prompts still count it);
+        // the board just hides it.
+        M::up(
+            r#"
         CREATE TABLE batches (
             id         TEXT PRIMARY KEY,
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -227,11 +228,11 @@ pub fn migrations() -> Migrations<'static> {
 
         ALTER TABLE cards ADD COLUMN batch_id TEXT REFERENCES batches(id) ON DELETE SET NULL;
         "#,
-    ),
-    // Card dependencies: a queued card starts only once every card it depends
-    // on is Done. Same project only, and never in a loop (store.rs checks).
-    M::up(
-        r#"
+        ),
+        // Card dependencies: a queued card starts only once every card it depends
+        // on is Done. Same project only, and never in a loop (store.rs checks).
+        M::up(
+            r#"
         CREATE TABLE card_dependencies (
             card_id            TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
             depends_on_card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
@@ -239,21 +240,21 @@ pub fn migrations() -> Migrations<'static> {
         );
         CREATE INDEX card_dependencies_on ON card_dependencies(depends_on_card_id);
         "#,
-    ),
-    // Run profile steps: an ordered queue in place of the one command. Each
-    // profile so far becomes a single command step holding its command.
-    M::up(
-        r#"
+        ),
+        // Run profile steps: an ordered queue in place of the one command. Each
+        // profile so far becomes a single command step holding its command.
+        M::up(
+            r#"
         -- JSON: [{ kind: 'command', name, command } | { kind: 'approve', name }]
         ALTER TABLE run_profiles ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
         UPDATE run_profiles SET steps = json_array(json_object('kind', 'command', 'name', 'run', 'command', command));
         ALTER TABLE run_profiles DROP COLUMN command;
         "#,
-    ),
-    // Ask conversations, saved per project, and their turns. A turn is saved
-    // once it settles: answered, failed (error) or cancelled (neither).
-    M::up(
-        r#"
+        ),
+        // Ask conversations, saved per project, and their turns. A turn is saved
+        // once it settles: answered, failed (error) or cancelled (neither).
+        M::up(
+            r#"
         CREATE TABLE ask_conversations (
             id         TEXT PRIMARY KEY,
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -276,13 +277,13 @@ pub fn migrations() -> Migrations<'static> {
         );
         CREATE INDEX ask_turns_conversation ON ask_turns(conversation_id, asked_at);
         "#,
-    ),
-    // Worktrees off: agents work in the project folder itself, one at a time.
-    M::up("ALTER TABLE projects ADD COLUMN use_worktrees INTEGER NOT NULL DEFAULT 1;"),
-    // AI reviews of cards in Review: every one kept, so their cost counts
-    // toward spend; the card shows its latest. Plus the person's extra checks.
-    M::up(
-        r#"
+        ),
+        // Worktrees off: agents work in the project folder itself, one at a time.
+        M::up("ALTER TABLE projects ADD COLUMN use_worktrees INTEGER NOT NULL DEFAULT 1;"),
+        // AI reviews of cards in Review: every one kept, so their cost counts
+        // toward spend; the card shows its latest. Plus the person's extra checks.
+        M::up(
+            r#"
         CREATE TABLE card_reviews (
             id         TEXT PRIMARY KEY,
             card_id    TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
@@ -303,11 +304,11 @@ pub fn migrations() -> Migrations<'static> {
 
         ALTER TABLE projects ADD COLUMN review_instructions TEXT NOT NULL DEFAULT '';
         "#,
-    ),
-    // Claude calls that belong to a project but not to a card's run: each
-    // one's cost counts toward spend, like runs and reviews.
-    M::up(
-        r#"
+        ),
+        // Claude calls that belong to a project but not to a card's run: each
+        // one's cost counts toward spend, like runs and reviews.
+        M::up(
+            r#"
         CREATE TABLE spend_entries (
             id         TEXT PRIMARY KEY,
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -320,7 +321,7 @@ pub fn migrations() -> Migrations<'static> {
         );
         CREATE INDEX spend_entries_project ON spend_entries(project_id, created_at);
         "#,
-    ),
+        ),
     ])
 }
 

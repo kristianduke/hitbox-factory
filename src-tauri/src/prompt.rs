@@ -120,7 +120,11 @@ pub fn initial_prompt(
     p.push('\n');
 
     p.push_str("## Task\n\n");
-    p.push_str(if card.prompt.trim().is_empty() { "(No prompt was written. Work from the title and details.)" } else { card.prompt.trim() });
+    p.push_str(if card.prompt.trim().is_empty() {
+        "(No prompt was written. Work from the title and details.)"
+    } else {
+        card.prompt.trim()
+    });
     p.push_str("\n\n");
 
     if !card.details.trim().is_empty() {
@@ -153,7 +157,9 @@ pub fn initial_prompt(
         p.push_str("## Already built\n\n");
     }
     if !done.is_empty() {
-        p.push_str("This card's checkpoint comes after work that's finished and merged. Build on it rather than re-creating it:\n\n");
+        p.push_str(
+            "This card's checkpoint comes after work that's finished and merged. Build on it rather than re-creating it:\n\n",
+        );
         for w in done {
             p.push_str(&format!("### {}\n", w.checkpoint));
             if !w.description.trim().is_empty() {
@@ -164,7 +170,9 @@ pub fn initial_prompt(
         }
     }
     if !deps.is_empty() {
-        p.push_str("This card depends on these cards, which are finished and merged. Build on them rather than re-creating them:\n\n");
+        p.push_str(
+            "This card depends on these cards, which are finished and merged. Build on them rather than re-creating them:\n\n",
+        );
         push_cards(&mut p, deps);
         p.push('\n');
     }
@@ -486,21 +494,34 @@ pub fn main_resolver_prompt(project: &Project, changes: &CardDiff) -> String {
     let mut p = String::new();
 
     if !project.brief.trim().is_empty() {
-        p.push_str("# Project
+        p.push_str(
+            "# Project
 
-");
+",
+        );
         p.push_str(project.brief.trim());
-        p.push_str("
+        p.push_str(
+            "
 
-");
+",
+        );
     }
 
-    p.push_str(&format!("# Uncommitted changes on `{}`
+    p.push_str(&format!(
+        "# Uncommitted changes on `{}`
 
-", project.base_branch));
+",
+        project.base_branch
+    ));
     for f in &changes.files {
-        p.push_str(&format!("- {} ({}, +{} -{})
-", f.path, change_word(f.change), f.additions, f.deletions));
+        p.push_str(&format!(
+            "- {} ({}, +{} -{})
+",
+            f.path,
+            change_word(f.change),
+            f.additions,
+            f.deletions
+        ));
     }
     p.push_str(
         "

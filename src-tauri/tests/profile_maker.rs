@@ -190,8 +190,11 @@ fn choice_steps_are_read() {
     assert!(parse_profile(&only).is_none());
 
     let rules = prompt::profile_maker_rules();
-    assert!(rules.contains("`choice`"), "missing choice in:
-{rules}");
+    assert!(
+        rules.contains("`choice`"),
+        "missing choice in:
+{rules}"
+    );
     assert!(prompt::PROFILE_SCHEMA.contains("\"choice\""));
 }
 

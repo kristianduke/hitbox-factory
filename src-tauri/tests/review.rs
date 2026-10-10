@@ -44,12 +44,7 @@ fn used(cost: f64) -> RunUsage {
 }
 
 fn finish(db: &Connection, id: &str, status: ReviewStatus, findings: &[ReviewFinding], usage: Option<&RunUsage>) -> CardReview {
-    run_store::finish_review(
-        db,
-        id,
-        ReviewOutcome { status, summary: "Two problems.", findings, usage, error: None },
-    )
-    .unwrap()
+    run_store::finish_review(db, id, ReviewOutcome { status, summary: "Two problems.", findings, usage, error: None }).unwrap()
 }
 
 #[test]
@@ -149,7 +144,15 @@ fn reviews_count_toward_spend_but_not_runs() {
     let (project, card) = setup(&db);
     let run = run_store::insert_run(
         &db,
-        NewRun { card_id: &card.id, project_id: &project.id, kind: RunKind::Initial, model: "haiku", effort: "high", prompt: "p", session_id: None },
+        NewRun {
+            card_id: &card.id,
+            project_id: &project.id,
+            kind: RunKind::Initial,
+            model: "haiku",
+            effort: "high",
+            prompt: "p",
+            session_id: None,
+        },
     )
     .unwrap();
     run_store::finish_run(&db, &run.id, RunStatus::Complete, Some(&used(0.25)), None, None).unwrap();
@@ -200,14 +203,23 @@ fn other_claude_calls_count_toward_spend_and_usage() {
     let (project, card) = setup(&db);
     let run = run_store::insert_run(
         &db,
-        NewRun { card_id: &card.id, project_id: &project.id, kind: RunKind::Initial, model: "haiku", effort: "high", prompt: "p", session_id: None },
+        NewRun {
+            card_id: &card.id,
+            project_id: &project.id,
+            kind: RunKind::Initial,
+            model: "haiku",
+            effort: "high",
+            prompt: "p",
+            session_id: None,
+        },
     )
     .unwrap();
     run_store::finish_run(&db, &run.id, RunStatus::Complete, Some(&used(0.25)), None, None).unwrap();
     let review = run_store::insert_review(&db, &card.id, "sonnet").unwrap();
     finish(&db, &review.id, ReviewStatus::Done, &[], Some(&used(0.10)));
 
-    let result = |cost: f64| json!({ "type": "result", "total_cost_usd": cost, "usage": { "input_tokens": 5, "output_tokens": 7 } });
+    let result =
+        |cost: f64| json!({ "type": "result", "total_cost_usd": cost, "usage": { "input_tokens": 5, "output_tokens": 7 } });
     for (source, cost) in [
         (SpendSource::CardMaker, 0.01),
         (SpendSource::Ask, 0.02),

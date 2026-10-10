@@ -132,7 +132,13 @@ fn claude_steps_are_checked_when_saved() {
     )
     .unwrap();
     let save = |prompt: &str, model: &str, budget_usd: Option<f64>| {
-        let step = ProfileStep::Claude { name: " notes ".into(), prompt: prompt.into(), model: model.into(), budget_usd, allow_edits: true };
+        let step = ProfileStep::Claude {
+            name: " notes ".into(),
+            prompt: prompt.into(),
+            model: model.into(),
+            budget_usd,
+            allow_edits: true,
+        };
         create_run_profile(&db, &project.id, RunProfileInput { name: "Release".into(), steps: vec![step], ..Default::default() })
     };
 
@@ -190,9 +196,9 @@ mod runs {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
+    use hitbox_factory_lib::error::AppError;
     use hitbox_factory_lib::error::AppResult;
     use hitbox_factory_lib::models::*;
-    use hitbox_factory_lib::error::AppError;
     use hitbox_factory_lib::profile_runner::{answer, choose, launch, stop, Host, Place, ProfileRunner};
 
     /// How the stand-in for Claude Code behaves.
@@ -219,12 +225,7 @@ mod runs {
 
     impl App {
         fn new(name: &str, fake: Fake) -> Self {
-            App {
-                runner: Default::default(),
-                results: folder(&format!("{name}-results")),
-                fake,
-                asked: Default::default(),
-            }
+            App { runner: Default::default(), results: folder(&format!("{name}-results")), fake, asked: Default::default() }
         }
     }
 
@@ -273,7 +274,13 @@ mod runs {
     }
 
     fn claude(name: &str, prompt: &str) -> ProfileStep {
-        ProfileStep::Claude { name: name.into(), prompt: prompt.into(), model: "sonnet".into(), budget_usd: None, allow_edits: false }
+        ProfileStep::Claude {
+            name: name.into(),
+            prompt: prompt.into(),
+            model: "sonnet".into(),
+            budget_usd: None,
+            allow_edits: false,
+        }
     }
 
     fn start(app: &App, dir: &Path, steps: Vec<ProfileStep>, env: Vec<EnvVar>) -> ProfileRun {
@@ -325,10 +332,7 @@ mod runs {
         let run = start(
             &app,
             &dir,
-            vec![
-                cmd("version", "echo v1.2.3"),
-                cmd("use", "echo got {{version}}> inline.txt& type {{Version.file}} > copy.txt"),
-            ],
+            vec![cmd("version", "echo v1.2.3"), cmd("use", "echo got {{version}}> inline.txt& type {{Version.file}} > copy.txt")],
             vec![],
         );
         let run = ended(&app, &run.id);
@@ -363,7 +367,11 @@ mod runs {
         let run = start(
             &app,
             &dir,
-            vec![cmd("first", "echo one> first.txt"), cmd("second", "echo {{nope}}> second.txt"), cmd("third", "echo three> third.txt")],
+            vec![
+                cmd("first", "echo one> first.txt"),
+                cmd("second", "echo {{nope}}> second.txt"),
+                cmd("third", "echo three> third.txt"),
+            ],
             vec![],
         );
         let run = ended(&app, &run.id);
@@ -410,7 +418,12 @@ mod runs {
         assert_eq!(run.steps[0].result.as_deref(), Some("Fixed the menu.\nFaster loading."));
         assert_eq!(read(dir.join("released.txt")).replace("\r\n", "\n"), "Fixed the menu.\nFaster loading.");
         // Unedited, a Continue passes it on as it was.
-        let run = start(&app, &dir, vec![cmd("notes", "echo as is"), approve("check"), cmd("use", "echo {{notes}}> plain.txt")], vec![]);
+        let run = start(
+            &app,
+            &dir,
+            vec![cmd("notes", "echo as is"), approve("check"), cmd("use", "echo {{notes}}> plain.txt")],
+            vec![],
+        );
         wait(&app, &run.id, |r| r.status == ProfileRunStatus::AwaitingApproval);
         answer(&app, &run.id, true, None).unwrap();
         ended(&app, &run.id);
@@ -482,7 +495,8 @@ mod runs {
             *model = "opus".into();
             *budget_usd = Some(0.5);
         }
-        let run = start(&app, &dir, vec![cmd("version", "echo v3"), notes, cmd("use", "type {{notes.file}} > notes.txt")], vec![]);
+        let run =
+            start(&app, &dir, vec![cmd("version", "echo v3"), notes, cmd("use", "type {{notes.file}} > notes.txt")], vec![]);
         let run = ended(&app, &run.id);
         assert_eq!(run.status, ProfileRunStatus::Exited, "{run:#?}");
         assert_eq!(statuses(&run), [StepStatus::Done; 3]);
@@ -518,7 +532,12 @@ mod runs {
     #[test]
     fn stop_ends_a_claude_step_and_its_files() {
         let (app, dir) = (App::new("stop", Fake::Hang), folder("stop"));
-        let run = start(&app, &dir, vec![cmd("version", "echo v4"), claude("notes", "About {{version.file}}"), cmd("after", "echo x")], vec![]);
+        let run = start(
+            &app,
+            &dir,
+            vec![cmd("version", "echo v4"), claude("notes", "About {{version.file}}"), cmd("after", "echo x")],
+            vec![],
+        );
         wait(&app, &run.id, |r| r.steps[1].status == StepStatus::Running);
         std::thread::sleep(Duration::from_millis(500));
         assert!(app.results.join(&run.id).join("version.txt").exists());

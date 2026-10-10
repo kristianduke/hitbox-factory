@@ -42,12 +42,8 @@ fn card(db: &Connection, p: &Project, title: &str, checkpoint: Option<&str>, sta
 }
 
 fn batch(db: &Connection, p: &Project, name: &str, cards: &[&Card]) -> Batch {
-    create_batch(
-        db,
-        &p.id,
-        NewBatch { name: name.into(), notes: None, card_ids: cards.iter().map(|c| c.id.clone()).collect() },
-    )
-    .unwrap()
+    create_batch(db, &p.id, NewBatch { name: name.into(), notes: None, card_ids: cards.iter().map(|c| c.id.clone()).collect() })
+        .unwrap()
 }
 
 fn ids(cards: &[&Card]) -> Vec<String> {
@@ -107,14 +103,14 @@ fn newest_first_rename_and_add() {
     let names: Vec<String> = list_batches(&db, &p.id).unwrap().into_iter().map(|b| b.name).collect();
     assert_eq!(names, ["Second", "First"]);
 
-    let renamed = update_batch(
-        &db,
-        &second.id,
-        BatchPatch { name: Some("v0.2".into()), notes: Some("Shipped to testers.".into()) },
-    )
-    .unwrap();
+    let renamed =
+        update_batch(&db, &second.id, BatchPatch { name: Some("v0.2".into()), notes: Some("Shipped to testers.".into()) })
+            .unwrap();
     assert_eq!((renamed.name.as_str(), renamed.notes.as_str()), ("v0.2", "Shipped to testers."));
-    assert!(matches!(update_batch(&db, &second.id, BatchPatch { name: Some("".into()), notes: None }), Err(AppError::Invalid(_))));
+    assert!(matches!(
+        update_batch(&db, &second.id, BatchPatch { name: Some("".into()), notes: None }),
+        Err(AppError::Invalid(_))
+    ));
 
     // Adding moves a card from whatever batch it was in.
     let grown = add_to_batch(&db, &second.id, &ids(&[&a, &b])).unwrap();

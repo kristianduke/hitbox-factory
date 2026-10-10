@@ -304,18 +304,12 @@ pub fn merge_into_base(repo: &Path, base: &str, branch: &str, message: &str) -> 
         return Ok(MergeOutcome::NothingToMerge);
     }
     let merge = ["merge", "--no-ff", "-m", message, branch];
-    let merged = git(repo)
-        .args(["-c", "user.name=Hitbox Factory", "-c", "user.email=factory@localhost"])
-        .args(merge)
-        .output()?;
+    let merged = git(repo).args(["-c", "user.name=Hitbox Factory", "-c", "user.email=factory@localhost"]).args(merge).output()?;
     if merged.status.success() {
         return Ok(MergeOutcome::Merged);
     }
-    let conflicted: Vec<String> = run(repo, &["diff", "--name-only", "--diff-filter=U"])
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_string)
-        .collect();
+    let conflicted: Vec<String> =
+        run(repo, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default().lines().map(str::to_string).collect();
     let _ = run(repo, &["merge", "--abort"]);
     if conflicted.is_empty() {
         return Err(failure(&merge, &merged));
@@ -342,11 +336,8 @@ pub fn revert_merge(repo: &Path, base: &str, merge: &str, message: &str) -> AppR
     let revert = ["revert", "--no-commit", "-m", "1", merge];
     let reverted = git(repo).args(revert).output()?;
     if !reverted.status.success() {
-        let conflicted: Vec<String> = run(repo, &["diff", "--name-only", "--diff-filter=U"])
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_string)
-            .collect();
+        let conflicted: Vec<String> =
+            run(repo, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default().lines().map(str::to_string).collect();
         let _ = run(repo, &["revert", "--abort"]);
         if conflicted.is_empty() {
             return Err(failure(&revert, &reverted));
@@ -482,9 +473,7 @@ pub fn merge_base(repo: &Path, base: &str, branch: &str) -> AppResult<String> {
 pub fn is_worktree(repo: &Path, path: &Path) -> bool {
     let Ok(target) = std::fs::canonicalize(path) else { return false };
     let Ok(list) = run(repo, &["worktree", "list", "--porcelain"]) else { return false };
-    list.lines()
-        .filter_map(|l| l.strip_prefix("worktree "))
-        .any(|p| std::fs::canonicalize(p).is_ok_and(|p| p == target))
+    list.lines().filter_map(|l| l.strip_prefix("worktree ")).any(|p| std::fs::canonicalize(p).is_ok_and(|p| p == target))
 }
 
 /// Delete a folder, giving a process that's letting go of its files a moment.

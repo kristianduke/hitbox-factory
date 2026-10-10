@@ -164,13 +164,7 @@ fn work(app: &AppHandle, project_id: &str, request_id: &str) -> AppResult<MainRe
 /// What happened to the folder since `head` and `stash` (the newest stash
 /// entry, if any) were read: the commits made on top of `head`, whether
 /// something was stashed, and what's still uncommitted.
-pub fn what_changed(
-    repo: &Path,
-    base: &str,
-    head: &str,
-    stash: Option<&str>,
-    summary: String,
-) -> AppResult<MainResolution> {
+pub fn what_changed(repo: &Path, base: &str, head: &str, stash: Option<&str>, summary: String) -> AppResult<MainResolution> {
     Ok(MainResolution {
         summary,
         commits: diff::commits(repo, &format!("{head}..HEAD"))?,

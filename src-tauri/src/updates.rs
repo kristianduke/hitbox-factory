@@ -107,7 +107,11 @@ async fn find(app: &AppHandle) -> AppResult<Option<Update>> {
 }
 
 pub async fn check(app: &AppHandle) -> AppResult<Option<UpdateInfo>> {
-    Ok(find(app).await?.map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone(), date: u.date.map(|d| d.to_string()) }))
+    Ok(find(app).await?.map(|u| UpdateInfo {
+        version: u.version.clone(),
+        notes: u.body.clone(),
+        date: u.date.map(|d| d.to_string()),
+    }))
 }
 
 /// Download the newer version (progress as [`UpdateProgress`]), install it and

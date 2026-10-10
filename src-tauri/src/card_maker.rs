@@ -109,7 +109,15 @@ fn write(
         (project, cards, checkpoint)
     };
     let text = prompt::draft_prompt(&project, &cards, checkpoint.as_ref(), request);
-    let result = ask(app, &project, Some(&prompt::draft_schema()), &prompt::card_maker_rules(), &text, request_id, SpendSource::CardMaker)?;
+    let result = ask(
+        app,
+        &project,
+        Some(&prompt::draft_schema()),
+        &prompt::card_maker_rules(),
+        &text,
+        request_id,
+        SpendSource::CardMaker,
+    )?;
     parse_drafts(&result["structured_output"], &cards)
         .ok_or_else(|| AppError::Other(format!("Generate didn't write a card: {}.", failure(&result))))
 }
@@ -390,9 +398,9 @@ fn spawn_and_read(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd.spawn().map_err(|e| {
-        AppError::Other(format!("Couldn't start Claude Code ({}): {e}", Path::new(cmd.get_program()).display()))
-    })?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| AppError::Other(format!("Couldn't start Claude Code ({}): {e}", Path::new(cmd.get_program()).display())))?;
 
     // Cancelled before it was even up: don't start.
     if !started(&child) {

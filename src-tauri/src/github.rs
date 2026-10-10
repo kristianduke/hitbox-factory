@@ -76,10 +76,7 @@ pub struct RemoteInfo {
 /// A `gh` command: no console window, no prompts, no colour or update nags.
 pub fn gh() -> Command {
     let mut cmd = Command::new(gh_path());
-    cmd.env("GH_PROMPT_DISABLED", "1")
-        .env("GH_NO_UPDATE_NOTIFIER", "1")
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::null());
+    cmd.env("GH_PROMPT_DISABLED", "1").env("GH_NO_UPDATE_NOTIFIER", "1").env("NO_COLOR", "1").stdin(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -94,13 +91,15 @@ pub fn gh() -> Command {
 fn gh_path() -> PathBuf {
     #[cfg(windows)]
     {
-        let on_path = std::env::var_os("PATH")
-            .map(|p| std::env::split_paths(&p).any(|d| d.join("gh.exe").is_file()))
-            .unwrap_or(false);
+        let on_path =
+            std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join("gh.exe").is_file())).unwrap_or(false);
         if !on_path {
-            for base in [std::env::var_os("ProgramFiles"), std::env::var_os("LOCALAPPDATA").map(|l| Path::new(&l).join("Programs").into())]
-                .into_iter()
-                .flatten()
+            for base in [
+                std::env::var_os("ProgramFiles"),
+                std::env::var_os("LOCALAPPDATA").map(|l| Path::new(&l).join("Programs").into()),
+            ]
+            .into_iter()
+            .flatten()
             {
                 let exe = Path::new(&base).join("GitHub CLI").join("gh.exe");
                 if exe.is_file() {
@@ -122,7 +121,8 @@ fn run_gh(args: &[&str], dir: Option<&Path>) -> AppResult<String> {
     if let Some(dir) = dir {
         cmd.current_dir(dir);
     }
-    let out = cmd.output().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { not_installed() } else { AppError::Io(e) })?;
+    let out =
+        cmd.output().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { not_installed() } else { AppError::Io(e) })?;
     if !out.status.success() {
         return Err(AppError::Invalid(gh_error(&String::from_utf8_lossy(&out.stderr))));
     }
@@ -135,7 +135,11 @@ fn gh_error(stderr: &str) -> String {
     if text.contains("gh auth login") || text.contains("not logged into") {
         return "Sign in to GitHub first (Settings → GitHub).".into();
     }
-    if text.is_empty() { "The GitHub CLI failed without saying why.".into() } else { text.to_string() }
+    if text.is_empty() {
+        "The GitHub CLI failed without saying why.".into()
+    } else {
+        text.to_string()
+    }
 }
 
 // ------------------------------------------------------------------ account
@@ -157,13 +161,9 @@ pub fn status() -> AppResult<GithubStatus> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(GithubStatus { installed: false, login: None }),
         Err(e) => return Err(e.into()),
     };
-    let login = serde_json::from_slice::<Hosts>(&out.stdout).ok().and_then(|h| {
-        h.hosts
-            .get("github.com")?
-            .iter()
-            .find(|a| a.active && a.state == "success")
-            .map(|a| a.login.clone())
-    });
+    let login = serde_json::from_slice::<Hosts>(&out.stdout)
+        .ok()
+        .and_then(|h| h.hosts.get("github.com")?.iter().find(|a| a.active && a.state == "success").map(|a| a.login.clone()));
     Ok(GithubStatus { installed: true, login })
 }
 
@@ -214,7 +214,11 @@ pub fn login_start(app: &AppHandle) -> AppResult<GithubLogin> {
         let rest: Vec<String> = lines.map_while(Result::ok).collect();
         let finished = {
             let mut slot = LOGIN.lock().unwrap_or_else(|e| e.into_inner());
-            if slot.as_ref().is_some_and(|(n, _)| *n == id) { slot.take() } else { None }
+            if slot.as_ref().is_some_and(|(n, _)| *n == id) {
+                slot.take()
+            } else {
+                None
+            }
         };
         let Some((_, mut child)) = finished else { return }; // cancelled or replaced
         let ok = child.wait().map(|s| s.success()).unwrap_or(false);
@@ -310,7 +314,8 @@ pub fn parse_repo(input: &str) -> Option<String> {
 /// Clone `repo` (`owner/name` or a GitHub URL) into a new folder named after
 /// it inside `parent`. Returns the clone's path.
 pub fn clone(repo: &str, parent: &str) -> AppResult<String> {
-    let full = parse_repo(repo).ok_or_else(|| AppError::Invalid("That isn't a GitHub repository. Use owner/name or its URL.".into()))?;
+    let full =
+        parse_repo(repo).ok_or_else(|| AppError::Invalid("That isn't a GitHub repository. Use owner/name or its URL.".into()))?;
     let parent = Path::new(parent.trim());
     if !parent.is_dir() {
         return Err(AppError::Invalid("Choose an existing folder to clone into.".into()));

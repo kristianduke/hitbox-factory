@@ -12,11 +12,7 @@ use std::path::{Path, PathBuf};
 /// Claim `data_dir` for this process. `Some` holds the claim until dropped;
 /// `None` means another running copy of the app already has it.
 pub fn claim(data_dir: &Path) -> std::io::Result<Option<File>> {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(data_dir.join("factory.lock"))?;
+    let file = OpenOptions::new().create(true).truncate(false).write(true).open(data_dir.join("factory.lock"))?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),

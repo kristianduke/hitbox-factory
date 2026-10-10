@@ -52,11 +52,8 @@ pub fn review(app: &AppHandle, card_id: &str) -> AppResult<CardReview> {
     };
     let (repo, wt) = (Path::new(&project.repo_path), Path::new(wt));
     // Without worktrees, the card's branch has to be the one checked out.
-    let in_place = if git::same_dir(wt, repo) {
-        git::current_branch(repo).as_deref() == Some(branch.as_str())
-    } else {
-        wt.exists()
-    };
+    let in_place =
+        if git::same_dir(wt, repo) { git::current_branch(repo).as_deref() == Some(branch.as_str()) } else { wt.exists() };
     if !in_place {
         return Err(AppError::Invalid("The card's branch isn't checked out, so there's nothing to review.".into()));
     }

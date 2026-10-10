@@ -73,7 +73,12 @@ fn profiles_are_created_listed_edited_and_deleted() {
     let tests = create_run_profile(
         &db,
         &p.id,
-        RunProfileInput { name: "Tests".into(), steps: vec![ProfileStep::command("npm test")], setup_command: Some("  ".into()), ..Default::default() },
+        RunProfileInput {
+            name: "Tests".into(),
+            steps: vec![ProfileStep::command("npm test")],
+            setup_command: Some("  ".into()),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(tests.working_dir, "");
@@ -84,8 +89,12 @@ fn profiles_are_created_listed_edited_and_deleted() {
     assert_eq!(list.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Dev server", "Tests"]);
     // Another project's profiles stay its own.
     let other = project(&db, "API");
-    create_run_profile(&db, &other.id, RunProfileInput { name: "Api".into(), steps: vec![ProfileStep::command("cargo run")], ..Default::default() })
-        .unwrap();
+    create_run_profile(
+        &db,
+        &other.id,
+        RunProfileInput { name: "Api".into(), steps: vec![ProfileStep::command("cargo run")], ..Default::default() },
+    )
+    .unwrap();
     assert_eq!(list_run_profiles(&db, &p.id).unwrap().len(), 2);
 
     let edited = update_run_profile(
@@ -159,8 +168,12 @@ fn setup_is_tracked_per_profile_card_and_worktree() {
     let a = card(&db, &p);
     let b = card(&db, &p);
     let dev = create_run_profile(&db, &p.id, dev_server()).unwrap();
-    let tests = create_run_profile(&db, &p.id, RunProfileInput { name: "Tests".into(), steps: vec![ProfileStep::command("npm test")], ..Default::default() })
-        .unwrap();
+    let tests = create_run_profile(
+        &db,
+        &p.id,
+        RunProfileInput { name: "Tests".into(), steps: vec![ProfileStep::command("npm test")], ..Default::default() },
+    )
+    .unwrap();
     let wt = "C:/worktrees/web-1";
 
     assert!(!setup_ran(&db, &dev.id, &a.id, wt).unwrap());
@@ -196,8 +209,12 @@ fn setup_is_tracked_per_profile_in_the_main_folder() {
     let p = project(&db, "WEB");
     let a = card(&db, &p);
     let dev = create_run_profile(&db, &p.id, dev_server()).unwrap();
-    let tests = create_run_profile(&db, &p.id, RunProfileInput { name: "Tests".into(), steps: vec![ProfileStep::command("npm test")], ..Default::default() })
-        .unwrap();
+    let tests = create_run_profile(
+        &db,
+        &p.id,
+        RunProfileInput { name: "Tests".into(), steps: vec![ProfileStep::command("npm test")], ..Default::default() },
+    )
+    .unwrap();
     let main = "C:/projects/web";
 
     assert!(!main_setup_ran(&db, &dev.id, main).unwrap());

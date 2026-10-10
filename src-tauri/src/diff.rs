@@ -115,9 +115,7 @@ fn strip_side(p: &str, prefix: &str) -> String {
 /// `@@ -12,7 +14,9 @@` → (12, 14).
 fn hunk_starts(header: &str) -> (i32, i32) {
     let mut parts = header.split_whitespace().skip(1);
-    let num = |s: Option<&str>| -> i32 {
-        s.and_then(|s| s[1..].split(',').next()).and_then(|n| n.parse().ok()).unwrap_or(1)
-    };
+    let num = |s: Option<&str>| -> i32 { s.and_then(|s| s[1..].split(',').next()).and_then(|n| n.parse().ok()).unwrap_or(1) };
     let o = num(parts.next());
     let n = num(parts.next());
     (o, n)
@@ -243,7 +241,12 @@ fn untracked(worktree: &Path, path: &str) -> FileDiff {
             .iter()
             .take(MAX_LINES_PER_FILE)
             .enumerate()
-            .map(|(i, l)| DiffLine { kind: DiffLineKind::Added, old_line: None, new_line: Some(i as i32 + 1), text: l.to_string() })
+            .map(|(i, l)| DiffLine {
+                kind: DiffLineKind::Added,
+                old_line: None,
+                new_line: Some(i as i32 + 1),
+                text: l.to_string(),
+            })
             .collect(),
     });
     file

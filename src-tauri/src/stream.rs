@@ -56,9 +56,9 @@ impl StreamParser {
             }
             "assistant" => blocks(&event).filter_map(|b| self.assistant_block(b)).collect(),
             "user" => blocks(&event).filter_map(|b| self.user_block(b)).collect(),
-            "rate_limit_event" => rate_limit(&event["rate_limit_info"])
-                .map(|limit| vec![TranscriptItem::RateLimit { limit }])
-                .unwrap_or_default(),
+            "rate_limit_event" => {
+                rate_limit(&event["rate_limit_info"]).map(|limit| vec![TranscriptItem::RateLimit { limit }]).unwrap_or_default()
+            }
             "result" => vec![finished(&event)],
             _ => vec![],
         }
@@ -140,10 +140,7 @@ impl StreamParser {
         let Some(cwd) = &self.cwd else { return path.to_string() };
         let norm = |p: &str| p.replace('\\', "/");
         let (p, c) = (norm(path), norm(cwd));
-        p.strip_prefix(&c)
-            .map(|rest| rest.trim_start_matches('/').to_string())
-            .filter(|rest| !rest.is_empty())
-            .unwrap_or(p)
+        p.strip_prefix(&c).map(|rest| rest.trim_start_matches('/').to_string()).filter(|rest| !rest.is_empty()).unwrap_or(p)
     }
 }
 
@@ -172,10 +169,7 @@ fn finished(e: &Value) -> TranscriptItem {
             .as_array()
             .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
             .unwrap_or_default(),
-        permission_denials: e["permission_denials"]
-            .as_array()
-            .map(|a| a.iter().map(denial).collect())
-            .unwrap_or_default(),
+        permission_denials: e["permission_denials"].as_array().map(|a| a.iter().map(denial).collect()).unwrap_or_default(),
     }
 }
 
@@ -260,7 +254,11 @@ fn str_of(v: &Value) -> String {
 
 fn first_line(s: &str) -> String {
     let line = s.lines().next().unwrap_or_default();
-    if s.lines().nth(1).is_some() { format!("{line} …") } else { line.to_string() }
+    if s.lines().nth(1).is_some() {
+        format!("{line} …")
+    } else {
+        line.to_string()
+    }
 }
 
 pub fn truncate(s: &str, max: usize) -> String {
