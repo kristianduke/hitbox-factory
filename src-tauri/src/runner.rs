@@ -506,6 +506,56 @@ pub fn finish_approval(
     Ok(merged)
 }
 
+/// Revert a Done card: undo its merge on the base branch with a new commit,
+/// then push if the project pushes after approving.
+pub fn revert(app: &AppHandle, card_id: &str) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    let project = revert_merged(&state.db, card_id)?;
+    card_changed(app, &project.id, card_id);
+    // Leaving Done can reopen a checkpoint and hold back the cards after it.
+    crate::scheduler::kick();
+    if project.push_after_merge {
+        push_after_merge(app, &project, card_id);
+    }
+    Ok(())
+}
+
+/// The revert itself: a revert commit for the card's merge on the base
+/// branch, then the card goes back to Backlog to be run again, with no merge
+/// commit (nothing of it is merged now). Returns the card's project.
+pub fn revert_merged(db: &Mutex<rusqlite::Connection>, card_id: &str) -> AppResult<Project> {
+    let (card, project, merged) = {
+        let db = db.lock().map_err(poisoned)?;
+        let card = store::get_card(&db, card_id)?;
+        let project = store::get_project(&db, &card.project_id)?;
+        let merged = run_store::merged_commit(&db, card_id)?;
+        (card, project, merged)
+    };
+    if card.status != CardStatus::Done {
+        return Err(AppError::Invalid("Only Done cards can be reverted.".into()));
+    }
+    let Some(merged) = merged else {
+        return Err(AppError::Invalid(format!("{} has no merge to revert.", card.code)));
+    };
+    let repo = Path::new(&project.repo_path);
+    let message = format!("Revert {}: {}", card.code, card.title);
+    git::revert_merge(repo, &project.base_branch, &merged, &message)?;
+    let commit = git::rev_parse(repo, "HEAD").unwrap_or_default();
+
+    let db = db.lock().map_err(poisoned)?;
+    run_store::set_merged_commit(&db, card_id, None)?;
+    store::move_card(&db, card_id, CardStatus::Backlog, i32::MAX)?;
+    run_store::add_thread(
+        &db,
+        card_id,
+        None,
+        ThreadKind::System,
+        &format!("Reverted on `{}` in {}. Back to Backlog.", project.base_branch, &commit[..commit.len().min(7)]),
+        None,
+    )?;
+    Ok(project)
+}
+
 /// Remove a card's worktree, giving a just-stopped run profile a moment to let
 /// go of its files.
 fn remove_worktree_retrying(repo: &Path, worktree: &Path, branch: &str) -> AppResult<()> {

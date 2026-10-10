@@ -524,6 +524,14 @@ pub fn approve_card(app: AppHandle, card_id: String) -> AppResult<()> {
     runner::approve(&app, &card_id)
 }
 
+/// Undo a Done card's merge on the base branch with a new commit; the card
+/// goes back to Backlog.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn revert_card(app: AppHandle, card_id: String) -> AppResult<()> {
+    runner::revert(&app, &card_id)
+}
+
 #[tauri::command(async)]
 #[specta::specta]
 pub fn stop_run(app: AppHandle, run_id: String) -> AppResult<()> {

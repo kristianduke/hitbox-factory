@@ -323,6 +323,52 @@ pub fn merge_into_base(repo: &Path, base: &str, branch: &str, message: &str) -> 
     Ok(MergeOutcome::Conflict(conflicted))
 }
 
+/// Undo a card's merge on the base branch with a new commit (never by
+/// rewriting history), in the main repository, as the user if git knows them.
+/// The same guards as merging. A conflict aborts the revert, leaves the repo
+/// as it was and names the files.
+pub fn revert_merge(repo: &Path, base: &str, merge: &str, message: &str) -> AppResult<()> {
+    ensure_on_base(repo, base)?;
+    if !main_is_clean(repo)? {
+        return Err(AppError::MainDirty(format!(
+            "The project folder has uncommitted changes on “{base}”. Commit or stash them, then revert again."
+        )));
+    }
+    let on_base = git(repo).args(["merge-base", "--is-ancestor", merge, base]).output()?;
+    if !on_base.status.success() {
+        return Err(AppError::Invalid(format!("Its merge commit isn’t on “{base}” any more, so there’s nothing to revert.")));
+    }
+    // No commit yet: the message is ours, not git's "Revert "Merge…"".
+    let revert = ["revert", "--no-commit", "-m", "1", merge];
+    let reverted = git(repo).args(revert).output()?;
+    if !reverted.status.success() {
+        let conflicted: Vec<String> = run(repo, &["diff", "--name-only", "--diff-filter=U"])
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        let _ = run(repo, &["revert", "--abort"]);
+        if conflicted.is_empty() {
+            return Err(failure(&revert, &reverted));
+        }
+        return Err(AppError::Invalid(format!(
+            "Reverting conflicted in {}, so nothing was changed. Undo those edits by hand.",
+            conflicted.iter().map(|f| format!("“{f}”")).collect::<Vec<_>>().join(", ")
+        )));
+    }
+    if !has_staged_changes(repo)? {
+        let _ = run(repo, &["revert", "--abort"]);
+        return Err(AppError::Invalid(format!("Its changes are already gone from “{base}”.")));
+    }
+    let mut args = identity_args(repo);
+    args.extend(["commit", "-m", message]);
+    if let Err(e) = run(repo, &args) {
+        let _ = run(repo, &["revert", "--abort"]);
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// The main checkout must have the base branch checked out to take a merge.
 pub fn ensure_on_base(repo: &Path, base: &str) -> AppResult<()> {
     let current = run(repo, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();

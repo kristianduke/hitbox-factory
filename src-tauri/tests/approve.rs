@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use hitbox_factory_lib::db::open_in_memory;
 use hitbox_factory_lib::git::{self, git, MergeOutcome};
 use hitbox_factory_lib::models::*;
-use hitbox_factory_lib::runner::finish_approval;
+use hitbox_factory_lib::runner::{finish_approval, revert_merged};
 use hitbox_factory_lib::{run_store, store};
 use rusqlite::Connection;
 
@@ -282,4 +282,71 @@ fn approving_a_card_without_a_worktree_merges_and_keeps_the_folder() {
     assert!(sh(&repo, &["branch", "--list", &branch]).is_empty(), "the merged branch goes");
     assert_eq!(f.card().status, CardStatus::Done);
     assert!(!f.notes().iter().any(|n| n.contains("Couldn't delete")), "{:?}", f.notes());
+}
+
+// ------------------------------------------------------------- reverting
+
+/// The fixture's card approved and merged: Done, with its merge commit.
+fn merged() -> Fixture {
+    let f = Fixture::new();
+    let outcome = f.merge();
+    f.finish(&outcome);
+    f
+}
+
+#[test]
+fn reverting_adds_a_commit_and_sends_the_card_back_to_backlog() {
+    let f = merged();
+    let merge = f.merged_commit().unwrap();
+    assert!(f.repo.join("Dash.cs").exists());
+
+    revert_merged(&f.db, &f.card.id).unwrap();
+
+    // A new commit on top of the merge, not a rewrite.
+    assert!(!f.repo.join("Dash.cs").exists());
+    assert_eq!(sh(&f.repo, &["rev-parse", "HEAD~1"]), merge);
+    assert_eq!(sh(&f.repo, &["log", "-1", "--format=%s"]), "Revert FGT-1: Dash");
+    let card = f.card();
+    assert_eq!(card.status, CardStatus::Backlog);
+    assert_eq!(card.merged_commit, None);
+    assert!(f.notes().last().unwrap().starts_with("Reverted on `main`"));
+    // Nothing merged now: there's nothing left to revert.
+    assert!(revert_merged(&f.db, &f.card.id).is_err());
+}
+
+#[test]
+fn reverting_waits_for_a_clean_project_folder() {
+    let f = merged();
+    std::fs::write(f.repo.join("Player.cs"), "class Player { int hp; }\n").unwrap();
+    let head = sh(&f.repo, &["rev-parse", "HEAD"]);
+
+    let err = revert_merged(&f.db, &f.card.id).unwrap_err();
+    assert!(matches!(err, hitbox_factory_lib::error::AppError::MainDirty(_)));
+    assert_eq!(sh(&f.repo, &["rev-parse", "HEAD"]), head);
+    assert_eq!(f.card().status, CardStatus::Done);
+
+    // Cleared, it goes through.
+    git::commit_main(&f.repo, "main", "hp").unwrap();
+    revert_merged(&f.db, &f.card.id).unwrap();
+    assert!(!f.repo.join("Dash.cs").exists());
+}
+
+#[test]
+fn a_conflicting_revert_is_aborted_and_names_the_files() {
+    let f = merged();
+    // Later work on what the card added: undoing the card now conflicts.
+    std::fs::write(f.repo.join("Dash.cs"), "class Dash { float speed; }\n").unwrap();
+    sh(&f.repo, &["commit", "-am", "speed"]);
+    let head = sh(&f.repo, &["rev-parse", "HEAD"]);
+
+    let err = revert_merged(&f.db, &f.card.id).unwrap_err().to_string();
+    assert!(err.contains("Dash.cs"), "{err}");
+
+    assert_eq!(sh(&f.repo, &["rev-parse", "HEAD"]), head);
+    assert_eq!(sh(&f.repo, &["status", "--porcelain"]), "");
+    // Line endings aside: git may check it out again with CRLF.
+    assert_eq!(std::fs::read_to_string(f.repo.join("Dash.cs")).unwrap().trim_end(), "class Dash { float speed; }");
+    let card = f.card();
+    assert_eq!(card.status, CardStatus::Done);
+    assert!(card.merged_commit.is_some());
 }

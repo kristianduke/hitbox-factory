@@ -69,6 +69,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::answer_card,
         commands::request_changes,
         commands::approve_card,
+        commands::revert_card,
         commands::stop_run,
         commands::send_run_message,
         commands::list_runs,
