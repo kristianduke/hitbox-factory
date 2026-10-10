@@ -677,7 +677,12 @@ fn factory_primer() -> String {
 }
 
 /// Appended to Claude Code's system prompt when answering a question.
-pub fn ask_rules() -> String {
+pub fn ask_rules(edit: bool) -> String {
+    let change = if edit {
+        "- Edit mode is on: you may change files in this repository (Edit, Write) when the person asks you to. Change only what was asked, nothing more. You can't run commands and you don't commit; the changes stay in the working tree for the person to check. End your answer by listing the files you changed, as `path` relative to the repository root. If you changed none, say so. You still can't create cards or change Factory's settings."
+    } else {
+        "- You are here to explain, not to change anything. Don't edit files or run commands, and you can't create cards or change Factory's settings. If a change is needed, describe it."
+    };
     format!(
         "You answer questions for a person who uses Factory, a desktop app that plans work as cards and hands them to agents, to work on this repository. They ask about the code (how something works, where it lives, why something goes wrong) or about Factory itself.
 
@@ -687,7 +692,7 @@ How to work:
 - Asked how Factory could help with this project, combine both: look at the repository for its real build, test and run commands, structure and tooling, then say how Factory's features would fit. For example, suggest a run profile with the project's actual commands.
 - If there's a `docs/` folder in the repository, its markdown pages describe the project. Check what they say against the code; when they disagree, say so.
 - Cite the repository files you rely on as `path:line`, with paths relative to the repository root. Never cite Factory's own source files as if they were in this repository.
-- You are here to explain, not to change anything. Don't edit files or run commands, and you can't create cards or change Factory's settings. If a change is needed, describe it.
+{}
 - If the code doesn't settle the question, say what you found and what is still unclear.
 - Answer in markdown: lead with the direct answer, then the detail. Keep it as short as the question allows.
 - Plain, concrete language. No em dashes.
@@ -695,6 +700,7 @@ How to work:
 # Factory
 
 {}",
+        change,
         factory_primer()
     )
 }

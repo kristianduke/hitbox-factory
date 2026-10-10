@@ -5,6 +5,7 @@ import { errorMessage } from '../api/client'
 import { useAskConversations } from '../api/queries'
 import { Button } from '../components/ui/Button'
 import { fieldClass } from '../components/ui/Field'
+import { Toggle } from '../components/ui/Toggle'
 import { Spinner } from '../components/ui/Loading'
 import { Markdown } from '../components/ui/Markdown'
 import { useToast } from '../components/ui/Toast'
@@ -13,7 +14,7 @@ import { useAskThread, type Result } from './askThreads'
 
 /**
  * Ask: questions about the project, answered by an agent that reads the
- * repository and changes nothing. Conversations are saved per project and
+ * repository and, unless Edit is on, changes nothing. Conversations are saved per project and
  * listed in the side panel; the thread shows the open one, kept for the app
  * session (see askThreads): leaving the tab or the project doesn't lose it or
  * stop a question in flight. The agent resumes its session for each question,
@@ -22,7 +23,7 @@ import { useAskThread, type Result } from './askThreads'
 export function AskPage() {
   const { projectId = '' } = useParams()
   const ask = useAskThread(projectId)
-  const { turns, draft: question, asking, loading, error, setDraft, send, stop } = ask
+  const { turns, draft: question, asking, loading, error, edit, setEdit, setDraft, send, stop } = ask
   const toast = useToast()
   const thread = useRef<HTMLDivElement>(null)
 
@@ -57,7 +58,7 @@ export function AskPage() {
               <div className="flex h-full flex-col items-center justify-center text-center">
                 <MessageCircleQuestion size={28} strokeWidth={1.5} className="text-fg-faint" aria-hidden="true" />
                 <p className="mt-3 max-w-md text-sm text-fg-muted">
-                  Questions about the code. An agent reads the repository to answer and changes nothing.
+                  Questions about the code. An agent reads the repository to answer. It changes nothing unless Edit is on.
                 </p>
               </div>
             ) : (
@@ -107,7 +108,18 @@ export function AskPage() {
                 </Button>
               )}
             </div>
-            <p className="mx-auto mt-1.5 max-w-3xl text-[11px] text-fg-faint">Enter to send, Shift+Enter for a new line.</p>
+            <div className="mx-auto mt-1.5 flex max-w-3xl items-center justify-between gap-4">
+              <p className="text-[11px] text-fg-faint">Enter to send, Shift+Enter for a new line.</p>
+              <div className="flex items-center gap-2">
+                {edit && (
+                  <p className="border border-warn-line bg-warn-fill px-2 py-0.5 text-[11px] text-warn">
+                    Edit is on: the agent can change files.
+                  </p>
+                )}
+                <span className="text-xs text-fg-secondary">Edit</span>
+                <Toggle label="Edit mode" checked={edit} onChange={setEdit} />
+              </div>
+            </div>
           </form>
         </div>
       </div>

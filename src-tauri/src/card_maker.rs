@@ -126,7 +126,7 @@ pub(crate) fn ask(
     request_id: &str,
     source: SpendSource,
 ) -> AppResult<Value> {
-    ask_in_session(app, project, schema, rules, text, request_id, Session::None, source)
+    ask_in_session(app, project, schema, rules, text, request_id, Session::None, source, false)
 }
 
 /// Whether a `claude -p` keeps its session, and which one it picks up.
@@ -139,7 +139,9 @@ pub enum Session<'a> {
     Keep(Option<&'a str>),
 }
 
-/// `ask`, optionally keeping the session so the next call can resume it.
+/// `ask`, optionally keeping the session so the next call can resume it, and
+/// optionally letting the agent edit files (never the shell).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ask_in_session(
     app: &AppHandle,
     project: &Project,
@@ -149,6 +151,7 @@ pub(crate) fn ask_in_session(
     request_id: &str,
     session: Session,
     source: SpendSource,
+    allow_edits: bool,
 ) -> AppResult<Value> {
     let state = app.state::<AppState>();
     let settings = run_store::get_settings(&*state.db()?)?;
@@ -156,7 +159,16 @@ pub(crate) fn ask_in_session(
     let remaining = runner::budget_remaining(&state, project)?;
     let claude = runner::resolve_claude(&settings)?;
 
-    let mut cmd = read_only_command_in(&claude, project, schema, rules, remaining, session);
+    let call = Call {
+        cwd: Path::new(&project.repo_path),
+        model: &project.default_model,
+        schema,
+        rules,
+        budget_cap: remaining,
+        allow_edits,
+        git_reads: false,
+    };
+    let mut cmd = command_in(&claude, &call, session);
     runner::set_billing_env(&mut cmd, api_key.as_deref());
     let result = run(cmd, text, request_id, &mut |_| {})?;
     // Counted whatever the answer was, and even if the person cancelled since.

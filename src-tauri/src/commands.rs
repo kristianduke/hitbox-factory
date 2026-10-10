@@ -274,7 +274,7 @@ pub fn cancel_profile_draft(request_id: String) -> AppResult<()> {
 }
 
 /// Ask: answer a question about the project by reading its repository, in
-/// markdown. Read-only. The question goes in `conversation_id`, made if it's
+/// markdown. Read-only, unless `edit` lets the agent change files (never commit). The question goes in `conversation_id`, made if it's
 /// new (the UI picks its id), and continues that conversation's session. The
 /// turn is saved, answered or not. `request_id` is the UI's own, for
 /// `cancel_question`, and becomes the turn's id.
@@ -286,8 +286,9 @@ pub fn ask_project(
     conversation_id: String,
     question: String,
     request_id: String,
+    edit: bool,
 ) -> AppResult<AskTurn> {
-    crate::ask::ask(&app, &project_id, &conversation_id, &question, &request_id)
+    crate::ask::ask(&app, &project_id, &conversation_id, &question, &request_id, edit)
 }
 
 #[tauri::command(async)]

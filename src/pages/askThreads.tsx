@@ -26,6 +26,8 @@ export interface Thread {
   conversationId: string
   turns: Turn[]
   draft: string
+  /** Edit mode: questions sent while on let the agent change files. Off until switched on; kept for the app session. */
+  edit: boolean
   /** The request id of the question in flight; null once it's answered or cancelled. */
   asking: string | null
   /** Its saved turns (or, on first open, which conversation it is) are still loading. */
@@ -34,7 +36,7 @@ export interface Thread {
   error: string | null
 }
 
-const EMPTY: Thread = { conversationId: '', turns: [], draft: '', asking: null, loading: true, error: null }
+const EMPTY: Thread = { conversationId: '', turns: [], draft: '', edit: false, asking: null, loading: true, error: null }
 
 /** A saved turn as the thread shows it: neither answer nor error means it was cancelled. */
 function toTurn(t: AskTurn): Turn {
@@ -137,8 +139,12 @@ class AskThreads {
     this.update(projectId, (t) => ({ ...t, draft }))
   }
 
+  setEdit(projectId: string, edit: boolean) {
+    this.update(projectId, (t) => ({ ...t, edit }))
+  }
+
   send(projectId: string) {
-    const { draft, asking, loading, conversationId } = this.get(projectId)
+    const { draft, asking, loading, conversationId, edit } = this.get(projectId)
     const question = draft.trim()
     if (!question || asking || loading) return
     const id = crypto.randomUUID()
@@ -154,7 +160,7 @@ class AskThreads {
       const now = Date.now()
       return [{ id: conversationId, projectId, title: question.split('\n')[0], createdAt: now, updatedAt: now }, ...list]
     })
-    askProject(projectId, conversationId, question, id).then(
+    askProject(projectId, conversationId, question, id, edit).then(
       (turn) => this.settle(projectId, id, toTurn(turn).result),
       (e) => this.settle(projectId, id, { error: errorMessage(e) }),
     )
@@ -186,6 +192,7 @@ export function useAskThread(projectId: string) {
   return {
     ...thread,
     setDraft: (draft: string) => threads.setDraft(projectId, draft),
+    setEdit: (edit: boolean) => threads.setEdit(projectId, edit),
     send: () => threads.send(projectId),
     stop: () => threads.stop(projectId),
     open: (conversationId: string) => threads.open(projectId, conversationId),

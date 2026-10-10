@@ -2,7 +2,7 @@
 //! pick a worktree?") and an agent answers by reading the repository.
 //!
 //! Asked the way the Card Maker asks (`card_maker::ask`): one short, read-only
-//! `claude -p` in the repository, cancellable by request id. No schema: the
+//! (unless Edit is on) `claude -p` in the repository, cancellable by request id. No schema: the
 //! answer is markdown. Each question belongs to a saved conversation
 //! (`store::start_ask_turn`); the conversation keeps the agent's session, and
 //! the next question `--resume`s it, so the agent sees the thread. Each turn
@@ -20,7 +20,8 @@ use crate::{prompt, store};
 /// Answer `question` in `conversation_id`, made if it's new, continuing its
 /// session. Blocks until the agent answers (tens of seconds); `cancel` from
 /// another call stops it. The turn is saved under `request_id` whatever comes
-/// of it; a cancelled or failed one keeps no session, so the last good one
+/// of it; with `edit` the agent may change files in the repository (never
+/// commit). A cancelled or failed one keeps no session, so the last good one
 /// stands.
 pub fn ask(
     app: &AppHandle,
@@ -28,6 +29,7 @@ pub fn ask(
     conversation_id: &str,
     question: &str,
     request_id: &str,
+    edit: bool,
 ) -> AppResult<AskTurn> {
     let question = question.trim();
     if question.is_empty() {
@@ -41,7 +43,7 @@ pub fn ask(
     };
     let asked_at = store::now();
     let result =
-        card_maker::tracked(request_id, || answer(app, &project, question, request_id, session_id.as_deref()));
+        card_maker::tracked(request_id, || answer(app, &project, question, request_id, session_id.as_deref(), edit));
 
     let (answer, error, session_id) = match &result {
         Ok((answer, session_id)) => (Some(answer.clone()), None, session_id.clone()),
@@ -74,10 +76,21 @@ fn answer(
     question: &str,
     request_id: &str,
     session_id: Option<&str>,
+    edit: bool,
 ) -> AppResult<(String, Option<String>)> {
     let text = prompt::ask_prompt(project, question);
     let session = card_maker::Session::Keep(session_id.filter(|s| !s.is_empty()));
-    let result = card_maker::ask_in_session(app, project, None, &prompt::ask_rules(), &text, request_id, session, crate::run_store::SpendSource::Ask)?;
+    let result = card_maker::ask_in_session(
+        app,
+        project,
+        None,
+        &prompt::ask_rules(edit),
+        &text,
+        request_id,
+        session,
+        crate::run_store::SpendSource::Ask,
+        edit,
+    )?;
     let answer = answer_or_why(&result).map_err(|why| AppError::Other(format!("Claude didn't answer: {why}.")))?;
     let session_id = result["session_id"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
     Ok((answer, session_id))

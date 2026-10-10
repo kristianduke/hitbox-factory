@@ -754,6 +754,28 @@ export const AskCancelled: Story = {
   },
 }
 
+/** Ask with Edit: off by default, a plain notice while on, and the toggle reaches the command per question. */
+export const AskEdit: Story = {
+  args: {
+    path: '/projects/fighter/ask',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    const toggle = await page().findByRole('switch', { name: 'Edit mode' })
+    await expect(toggle).toHaveAttribute('aria-checked', 'false')
+    await askQuestion('Where is the runner?')
+    await page().findByRole('region', { name: 'Answer' })
+    await userEvent.click(toggle)
+    await expect(page().getByText('Edit is on: the agent can change files.')).toBeInTheDocument()
+    await askQuestion('Fix the typo in the README')
+    await waitFor(() => expect(page().getAllByRole('region', { name: 'Answer' })).toHaveLength(2))
+    await expect(backend!.askedWithEdit).toEqual([false, true])
+    await expect(backend!.askedWithSession[1]).toBe(`session-${backend!.askConversations[0].id}`)
+  },
+}
+
 /** Ask, failing: the error shows on its turn and the question can go again. */
 export const AskFails: Story = {
   args: {
