@@ -758,43 +758,48 @@ pub fn card_diff(state: State<AppState>, card_id: String) -> AppResult<CardDiff>
 
 // ----------------------------------------------- the project folder (main)
 
-/// The project folder's uncommitted changes to tracked files: what blocks
-/// merging approved work.
+/// The project folder's uncommitted changes that are in the way of
+/// `purpose`: what blocks merging approved work, or starting a card.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn main_changes(state: State<AppState>, project_id: String) -> AppResult<CardDiff> {
+pub fn main_changes(state: State<AppState>, project_id: String, purpose: CleanFor) -> AppResult<CardDiff> {
     let project = store::get_project(&*state.db()?, &project_id)?;
-    crate::diff::main_diff(Path::new(&project.repo_path), &project.base_branch)
+    crate::diff::main_diff(Path::new(&project.repo_path), &project.base_branch, purpose)
 }
 
 /// Commit the project folder's changes. Returns what's left (nothing).
 #[tauri::command(async)]
 #[specta::specta]
-pub fn commit_main_changes(state: State<AppState>, project_id: String, message: String) -> AppResult<CardDiff> {
+pub fn commit_main_changes(
+    state: State<AppState>,
+    project_id: String,
+    purpose: CleanFor,
+    message: String,
+) -> AppResult<CardDiff> {
     let project = store::get_project(&*state.db()?, &project_id)?;
     let repo = Path::new(&project.repo_path);
-    git::commit_main(repo, &project.base_branch, &message)?;
-    crate::diff::main_diff(repo, &project.base_branch)
+    git::commit_main(repo, &project.base_branch, purpose, &message)?;
+    crate::diff::main_diff(repo, &project.base_branch, purpose)
 }
 
 /// Stash the project folder's changes. Returns what's left (nothing).
 #[tauri::command(async)]
 #[specta::specta]
-pub fn stash_main_changes(state: State<AppState>, project_id: String) -> AppResult<CardDiff> {
+pub fn stash_main_changes(state: State<AppState>, project_id: String, purpose: CleanFor) -> AppResult<CardDiff> {
     let project = store::get_project(&*state.db()?, &project_id)?;
     let repo = Path::new(&project.repo_path);
-    git::stash_main(repo, &project.base_branch, git::MAIN_STASH_MESSAGE)?;
-    crate::diff::main_diff(repo, &project.base_branch)
+    git::stash_main(repo, &project.base_branch, purpose)?;
+    crate::diff::main_diff(repo, &project.base_branch, purpose)
 }
 
 /// Throw away the project folder's changes. The UI asks first.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn discard_main_changes(state: State<AppState>, project_id: String) -> AppResult<CardDiff> {
+pub fn discard_main_changes(state: State<AppState>, project_id: String, purpose: CleanFor) -> AppResult<CardDiff> {
     let project = store::get_project(&*state.db()?, &project_id)?;
     let repo = Path::new(&project.repo_path);
-    git::discard_main(repo, &project.base_branch)?;
-    crate::diff::main_diff(repo, &project.base_branch)
+    git::discard_main(repo, &project.base_branch, purpose)?;
+    crate::diff::main_diff(repo, &project.base_branch, purpose)
 }
 
 /// AI resolution: an agent reviews the project folder's changes and commits
@@ -802,8 +807,13 @@ pub fn discard_main_changes(state: State<AppState>, project_id: String) -> AppRe
 /// the UI's own, for `cancel_main_resolution`.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn resolve_main_changes(app: AppHandle, project_id: String, request_id: String) -> AppResult<MainResolution> {
-    crate::main_resolver::resolve(&app, &project_id, &request_id)
+pub fn resolve_main_changes(
+    app: AppHandle,
+    project_id: String,
+    purpose: CleanFor,
+    request_id: String,
+) -> AppResult<MainResolution> {
+    crate::main_resolver::resolve(&app, &project_id, purpose, &request_id)
 }
 
 #[tauri::command(async)]

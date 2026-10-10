@@ -1,6 +1,8 @@
-//! AI resolution for the project folder: approving is blocked by uncommitted
-//! changes on the base branch, so an agent reviews them and commits or
-//! stashes them, and the merge can go through.
+//! AI resolution for the project folder: approving (or reverting) is blocked
+//! by uncommitted changes on the base branch, or starting a card without
+//! worktrees is blocked by uncommitted changes on whatever is checked out, so
+//! an agent reviews them and commits or stashes them, and the blocked action
+//! can go through.
 //!
 //! One short `claude -p` in the project folder itself (not a worktree),
 //! started and cancelled the way the Card Maker's are (`card_maker::tracked`,
@@ -66,8 +68,8 @@ const DENIED: &[&str] = &[
 
 /// Resolve the project folder's uncommitted changes. Blocks until the agent
 /// is done (tens of seconds); `cancel` from another call stops it.
-pub fn resolve(app: &AppHandle, project_id: &str, request_id: &str) -> AppResult<MainResolution> {
-    card_maker::tracked(request_id, || work(app, project_id, request_id))
+pub fn resolve(app: &AppHandle, project_id: &str, purpose: CleanFor, request_id: &str) -> AppResult<MainResolution> {
+    card_maker::tracked(request_id, || work(app, project_id, purpose, request_id))
 }
 
 /// Stop a resolution in flight. Unknown or finished ids are fine.
@@ -75,7 +77,7 @@ pub fn cancel(request_id: &str) -> AppResult<()> {
     card_maker::cancel(request_id)
 }
 
-fn work(app: &AppHandle, project_id: &str, request_id: &str) -> AppResult<MainResolution> {
+fn work(app: &AppHandle, project_id: &str, purpose: CleanFor, request_id: &str) -> AppResult<MainResolution> {
     let state = app.state::<AppState>();
     let (project, settings) = {
         let db = state.db()?;
@@ -83,8 +85,10 @@ fn work(app: &AppHandle, project_id: &str, request_id: &str) -> AppResult<MainRe
     };
     let repo = Path::new(&project.repo_path);
     let base = &project.base_branch;
-    git::ensure_on_base(repo, base)?;
-    let changes = diff::main_diff(repo, base)?;
+    git::ensure_clearable(repo, base, purpose)?;
+    // On the base branch for a merge; for a start, whichever branch it's on.
+    let branch = git::current_branch(repo).unwrap_or_else(|| base.clone());
+    let changes = diff::main_diff(repo, base, purpose)?;
     if changes.files.is_empty() {
         return Ok(MainResolution {
             summary: "Nothing to do: the folder is already clean.".into(),
@@ -105,7 +109,7 @@ fn work(app: &AppHandle, project_id: &str, request_id: &str) -> AppResult<MainRe
         .args(["-p", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json"])
         .args(["--model", &project.default_model, "--effort", EFFORT])
         .args(["--json-schema", prompt::MAIN_RESOLUTION_SCHEMA])
-        .args(["--append-system-prompt", &prompt::main_resolver_rules(base)])
+        .args(["--append-system-prompt", &prompt::main_resolver_rules(&branch, purpose)])
         // Only what's allowed below: whatever would ask permission is refused.
         .args(["--permission-mode", "dontAsk", "--strict-mcp-config", "--no-session-persistence"]);
     if let Some(cap) = remaining {
@@ -135,7 +139,7 @@ fn work(app: &AppHandle, project_id: &str, request_id: &str) -> AppResult<MainRe
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
 
-    let text = prompt::main_resolver_prompt(&project, &changes);
+    let text = prompt::main_resolver_prompt(&project, &branch, purpose, &changes);
     let mut parser = StreamParser::new();
     let mut on_line = |line: &str| {
         for item in parser.parse_line(line) {
@@ -149,7 +153,7 @@ fn work(app: &AppHandle, project_id: &str, request_id: &str) -> AppResult<MainRe
 
     let summary = result["structured_output"]["summary"].as_str().map(str::trim).unwrap_or_default().to_string();
     let failed = result["is_error"].as_bool().unwrap_or(false) || summary.is_empty();
-    let mut resolution = what_changed(repo, base, &head, stash.as_deref(), summary)?;
+    let mut resolution = what_changed(repo, base, purpose, &head, stash.as_deref(), summary)?;
     if failed {
         let reason = card_maker::failure(&result);
         // Nothing done: an error. Something done: say what, and that it stopped.
@@ -163,12 +167,19 @@ fn work(app: &AppHandle, project_id: &str, request_id: &str) -> AppResult<MainRe
 
 /// What happened to the folder since `head` and `stash` (the newest stash
 /// entry, if any) were read: the commits made on top of `head`, whether
-/// something was stashed, and what's still uncommitted.
-pub fn what_changed(repo: &Path, base: &str, head: &str, stash: Option<&str>, summary: String) -> AppResult<MainResolution> {
+/// something was stashed, and what's still in the way of `purpose`.
+pub fn what_changed(
+    repo: &Path,
+    base: &str,
+    purpose: CleanFor,
+    head: &str,
+    stash: Option<&str>,
+    summary: String,
+) -> AppResult<MainResolution> {
     Ok(MainResolution {
         summary,
         commits: diff::commits(repo, &format!("{head}..HEAD"))?,
         stashed: git::stash_top(repo).as_deref() != stash,
-        left: diff::main_diff(repo, base)?,
+        left: diff::main_diff(repo, base, purpose)?,
     })
 }

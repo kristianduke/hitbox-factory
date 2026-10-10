@@ -1,7 +1,7 @@
 //! What an agent is told. Pure text assembly; the runner gathers the data.
 
 use crate::docs::DOCS_DIR;
-use crate::models::{AgentQuestion, Card, CardDiff, Checkpoint, FileChange, ProfileStep, Project, RunProfile};
+use crate::models::{AgentQuestion, Card, CardDiff, Checkpoint, CleanFor, FileChange, ProfileStep, Project, RunProfile};
 
 /// The `--json-schema` for the agent's final report. Mirrors `AgentReport`.
 pub const REPORT_SCHEMA: &str = r#"{
@@ -468,29 +468,47 @@ pub const MAIN_RESOLUTION_SCHEMA: &str = r#"{
 /// Appended to Claude Code's system prompt when resolving the project
 /// folder's uncommitted changes. The allowed actions here match the git
 /// commands `main_resolver` lets through; everything else is refused.
-pub fn main_resolver_rules(base: &str) -> String {
+/// `branch` is the one checked out: the base branch for a merge, any branch
+/// for a start.
+pub fn main_resolver_rules(branch: &str, purpose: CleanFor) -> String {
+    let (blocked, add, stash, untracked, done) = match purpose {
+        CleanFor::Merge => (
+            "the merge has to wait",
+            "git add -u",
+            "git stash push -m",
+            "- Only changes to tracked files block the merge. Leave untracked files alone: don't add, commit or stash them.",
+            "git status --porcelain --untracked-files=no",
+        ),
+        CleanFor::Start => (
+            "an agent can't start work here",
+            "git add -A",
+            "git stash push --include-untracked -m",
+            "- New (untracked) files block the start too: commit them with `git add <paths>`, or stash them (`--include-untracked`). Stash build output, logs and anything with secrets rather than committing it.",
+            "git status --porcelain",
+        ),
+    };
     format!(
-        "You tidy up a project folder for Hitbox Factory, an app that merges finished work from coding agents into this folder. The folder has uncommitted changes on `{base}`, and the merge has to wait until they're out of the way. They are a person's own work in progress, in their real project folder: keep every line of it.
+        "You tidy up a project folder for Hitbox Factory, an app that runs coding agents in this folder and merges their finished work into it. The folder has uncommitted changes on `{branch}`, and {blocked} until they're out of the way. They are a person's own work in progress, in their real project folder: keep every line of it.
 
 What you may do:
 - Look at the changes: `git status`, `git diff`, `git diff --staged`, `git log`, `git show`, and Read, Glob, Grep.
-- Commit them on `{base}`: `git add <paths>` (or `git add -u`) then `git commit -m \"<message>\"`. Split them into a few logical commits when they're clearly separate pieces of work; otherwise one commit. Write each message in the style of the recent `git log`, saying what the change does.
-- Stash them: `git stash push -m \"Hitbox Factory: <what they are>\" -- <paths>`, for changes that don't look ready to commit: half finished, broken, debug output, secrets or credentials, or edits you can't make sense of. You may commit some and stash the rest.
+- Commit them on `{branch}`: `git add <paths>` (or `{add}`) then `git commit -m \"<message>\"`. Split them into a few logical commits when they're clearly separate pieces of work; otherwise one commit. Write each message in the style of the recent `git log`, saying what the change does.
+- Stash them: `{stash} \"Hitbox Factory: <what they are>\" -- <paths>`, for changes that don't look ready to commit: half finished, broken, debug output, secrets or credentials, or edits you can't make sense of. You may commit some and stash the rest.
 
 What you must not do:
 - Never discard, revert or edit anything. No `git checkout`, `git restore`, `git reset`, `git clean`, `git stash drop`, `git stash pop`, no editing or deleting files. Those are refused anyway.
 - Don't amend or rewrite existing commits, switch branches, merge, rebase or push.
-- Only changes to tracked files block the merge. Leave untracked files alone: don't add, commit or stash them.
+{untracked}
 - Don't skip hooks (`--no-verify`). If a commit fails, stash those changes instead.
 - Run one plain git command per call, in this folder: no `cd`, `-C`, `&&`, `;`, pipes, `$(...)` or redirects. Anything else is refused. Pass a commit message directly with `-m \"<message>\"`, never through `$(...)` or a heredoc, and add another `-m` for each body paragraph. If a call is refused, retry it as one plain git command.
 
-You're done when `git status --porcelain --untracked-files=no` prints nothing. Then answer with the structured output: a short summary of what you did, for the person whose changes these are. Plain, concrete language. No em dashes."
+You're done when `{done}` prints nothing. Then answer with the structured output: a short summary of what you did, for the person whose changes these are. Plain, concrete language. No em dashes."
     )
 }
 
-/// What the AI resolution is asked: the changed files, with the project
-/// around them.
-pub fn main_resolver_prompt(project: &Project, changes: &CardDiff) -> String {
+/// What the AI resolution is asked: the changed files on `branch`, with the
+/// project around them.
+pub fn main_resolver_prompt(project: &Project, branch: &str, purpose: CleanFor, changes: &CardDiff) -> String {
     let mut p = String::new();
 
     if !project.brief.trim().is_empty() {
@@ -511,7 +529,7 @@ pub fn main_resolver_prompt(project: &Project, changes: &CardDiff) -> String {
         "# Uncommitted changes on `{}`
 
 ",
-        project.base_branch
+        branch
     ));
     for f in &changes.files {
         p.push_str(&format!(
@@ -523,10 +541,12 @@ pub fn main_resolver_prompt(project: &Project, changes: &CardDiff) -> String {
             f.deletions
         ));
     }
-    p.push_str(
-        "
+    p.push_str(match purpose {
+        CleanFor::Merge => "
 Review them with `git diff`, then commit or stash every one, so the folder is clean and approved work can merge.",
-    );
+        CleanFor::Start => "
+Review them with `git status` and `git diff`, then commit or stash every one, new files too, so the folder is clean and a card can start.",
+    });
     p
 }
 

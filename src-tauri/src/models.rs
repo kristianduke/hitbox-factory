@@ -852,7 +852,7 @@ pub enum DiffSource {
     Worktree,
     /// Approved: the merge commit it became.
     Merged,
-    /// Uncommitted changes to tracked files in the project folder (the main checkout).
+    /// Uncommitted changes in the project folder (the main checkout).
     Main,
     /// Nothing to show: never started, or merged before diffs were recorded.
     None,
@@ -873,13 +873,26 @@ pub struct CardDiff {
     pub uncommitted: bool,
 }
 
+/// What the project folder is being cleared for, which decides what counts
+/// as in the way.
+#[derive(Serialize, Deserialize, Type, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CleanFor {
+    /// Approving or reverting: on the base branch, tracked changes only
+    /// (untracked files don't trouble a merge).
+    Merge,
+    /// Starting a card without worktrees: on whatever branch is checked out,
+    /// untracked files included (the agent must never start on them).
+    Start,
+}
+
 /// What the AI resolution did with the project folder's uncommitted changes.
 #[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MainResolution {
     /// The agent's own account, in a sentence or two.
     pub summary: String,
-    /// Commits it made on the base branch, newest first.
+    /// Commits it made on the checked out branch, newest first.
     pub commits: Vec<DiffCommit>,
     /// It set changes aside on the stash.
     pub stashed: bool,

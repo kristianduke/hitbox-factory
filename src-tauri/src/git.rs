@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use crate::error::{AppError, AppResult};
-use crate::models::RepoInfo;
+use crate::models::{CleanFor, RepoInfo};
 
 /// A `git` command with no console window flashing up on Windows.
 pub fn git(dir: &Path) -> Command {
@@ -216,8 +216,8 @@ pub fn ensure_main_on_branch(repo: &Path, branch: &str, base: &str) -> AppResult
             "The base branch “{base}” has no commits yet. Make a first commit in the repository, then start the card."
         )));
     }
-    if !run(repo, &["status", "--porcelain"])?.is_empty() {
-        return Err(AppError::Invalid(
+    if !main_is_clean_for(repo, CleanFor::Start)? {
+        return Err(AppError::MainDirty(
             "The project folder has uncommitted changes. Commit or stash them, then start the card.".into(),
         ));
     }
@@ -374,22 +374,50 @@ pub fn ensure_on_base(repo: &Path, base: &str) -> AppResult<()> {
 /// No uncommitted changes to tracked files: what a merge into the main
 /// checkout needs. Untracked files don't count; a merge leaves them be.
 pub fn main_is_clean(repo: &Path) -> AppResult<bool> {
-    Ok(run(repo, &["status", "--porcelain", "--untracked-files=no"])?.is_empty())
+    main_is_clean_for(repo, CleanFor::Merge)
+}
+
+/// No uncommitted changes in the way of `purpose`: tracked files for a
+/// merge, untracked ones too for a start.
+pub fn main_is_clean_for(repo: &Path, purpose: CleanFor) -> AppResult<bool> {
+    let args: &[&str] = match purpose {
+        CleanFor::Merge => &["status", "--porcelain", "--untracked-files=no"],
+        CleanFor::Start => &["status", "--porcelain"],
+    };
+    Ok(run(repo, args)?.is_empty())
 }
 
 // ------------------------------------------- clearing the main checkout
 
-/// Commit every uncommitted change to tracked files in the main checkout (on
-/// the base branch), as the user if git knows who they are.
-pub fn commit_main(repo: &Path, base: &str, message: &str) -> AppResult<()> {
-    ensure_on_base(repo, base)?;
+/// Where the main checkout's changes may be cleared: on the base branch for
+/// a merge; on any branch for a start (changes there belong to whatever is
+/// checked out), as long as it is one, so a commit isn't left dangling.
+pub fn ensure_clearable(repo: &Path, base: &str, purpose: CleanFor) -> AppResult<()> {
+    match purpose {
+        CleanFor::Merge => ensure_on_base(repo, base),
+        CleanFor::Start if current_branch(repo).is_none() => {
+            Err(AppError::Invalid("The project folder isn’t on a branch. Check one out, then start the card.".into()))
+        }
+        CleanFor::Start => Ok(()),
+    }
+}
+
+/// Commit every uncommitted change in the main checkout that's in the way
+/// of `purpose` (new files too, for a start), on the checked out branch, as
+/// the user if git knows who they are.
+pub fn commit_main(repo: &Path, base: &str, purpose: CleanFor, message: &str) -> AppResult<()> {
+    ensure_clearable(repo, base, purpose)?;
     if message.trim().is_empty() {
         return Err(AppError::Invalid("Write a commit message first.".into()));
     }
-    if main_is_clean(repo)? {
+    if main_is_clean_for(repo, purpose)? {
         return Ok(());
     }
-    run(repo, &["add", "--update"])?;
+    let add = match purpose {
+        CleanFor::Merge => "--update",
+        CleanFor::Start => "--all",
+    };
+    run(repo, &["add", add])?;
     let mut args = identity_args(repo);
     args.extend(["commit", "-m", message.trim()]);
     run(repo, &args)?;
@@ -398,25 +426,35 @@ pub fn commit_main(repo: &Path, base: &str, message: &str) -> AppResult<()> {
 
 /// What the Factory's stashes are called, so they're easy to tell apart.
 pub const MAIN_STASH_MESSAGE: &str = "Hitbox Factory: set aside to merge approved work";
+/// The same, for changes set aside to start a card.
+pub const START_STASH_MESSAGE: &str = "Hitbox Factory: set aside to start a card";
 
-/// Set the main checkout's uncommitted changes to tracked files aside, on the
-/// stash, under a message that says the Factory put them there.
-pub fn stash_main(repo: &Path, base: &str, message: &str) -> AppResult<()> {
-    ensure_on_base(repo, base)?;
-    if main_is_clean(repo)? {
+/// Set the main checkout's uncommitted changes that are in the way of
+/// `purpose` aside, on the stash (new files too, for a start), under a
+/// message that says the Factory put them there.
+pub fn stash_main(repo: &Path, base: &str, purpose: CleanFor) -> AppResult<()> {
+    ensure_clearable(repo, base, purpose)?;
+    if main_is_clean_for(repo, purpose)? {
         return Ok(());
     }
     let mut args = identity_args(repo);
-    args.extend(["stash", "push", "-m", message]);
+    match purpose {
+        CleanFor::Merge => args.extend(["stash", "push", "-m", MAIN_STASH_MESSAGE]),
+        CleanFor::Start => args.extend(["stash", "push", "--include-untracked", "-m", START_STASH_MESSAGE]),
+    }
     run(repo, &args)?;
     Ok(())
 }
 
-/// Throw away the main checkout's uncommitted changes to tracked files.
-/// Untracked files stay. Only ever after the user has said yes.
-pub fn discard_main(repo: &Path, base: &str) -> AppResult<()> {
-    ensure_on_base(repo, base)?;
+/// Throw away the main checkout's uncommitted changes that are in the way
+/// of `purpose`: tracked files, and new (not ignored) files for a start.
+/// Only ever after the user has said yes.
+pub fn discard_main(repo: &Path, base: &str, purpose: CleanFor) -> AppResult<()> {
+    ensure_clearable(repo, base, purpose)?;
     run(repo, &["reset", "--hard", "--quiet", "HEAD"])?;
+    if purpose == CleanFor::Start {
+        run(repo, &["clean", "-d", "--force", "--quiet"])?;
+    }
     Ok(())
 }
 
