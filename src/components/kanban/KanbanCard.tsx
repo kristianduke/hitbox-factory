@@ -47,7 +47,7 @@ export function KanbanCard({
     <article
       onClick={onClick}
       className={cx(
-        'flow-root border border-line bg-canvas p-3 transition-colors duration-200 ease-out hover:border-line-strong hover:bg-raised',
+        'flow-root border border-line bg-canvas px-3 pb-3 pt-2 transition-colors duration-200 ease-out hover:border-line-strong hover:bg-raised',
         className,
       )}
     >
