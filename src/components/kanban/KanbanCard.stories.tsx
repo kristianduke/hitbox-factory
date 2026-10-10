@@ -41,6 +41,14 @@ async function expectTitleClear(canvasElement: HTMLElement, title: string) {
   }
 }
 
+/** The corner's content and the code text share a vertical centre, within a pixel. */
+async function expectLevelWithCode(canvasElement: HTMLElement, code: string) {
+  const mid = (r: DOMRect) => r.top + r.height / 2
+  const corner = canvasElement.querySelector('[data-corner]')!.firstElementChild!.getBoundingClientRect()
+  const text = within(canvasElement).getByText(code).getBoundingClientRect()
+  await expect(Math.abs(mid(corner) - mid(text))).toBeLessThanOrEqual(1)
+}
+
 export const Default: Story = {}
 
 /** Compact: no description text; a small icon in the footer says there is one. */
@@ -65,7 +73,16 @@ export const Warning: Story = { args: { tags: [{ label: 'Blocked', tone: 'danger
 /** A status in the corner, level with the code; a long title wraps around it. */
 export const WithCorner: Story = {
   args: { title: longTitle, corner: working },
-  play: async ({ canvasElement }) => expectTitleClear(canvasElement, longTitle),
+  play: async ({ canvasElement }) => {
+    await expectTitleClear(canvasElement, longTitle)
+    await expectLevelWithCode(canvasElement, 'HB-104')
+  },
+}
+
+/** Just the spinner in the corner, level with the code. */
+export const CornerSpinnerOnly: Story = {
+  args: { title: longTitle, corner: <LoaderCircle size={11} className="animate-spin text-accent" /> },
+  play: async ({ canvasElement }) => expectLevelWithCode(canvasElement, 'HB-104'),
 }
 
 /** No code: the corner sits beside the title, which still wraps clear of it. */
