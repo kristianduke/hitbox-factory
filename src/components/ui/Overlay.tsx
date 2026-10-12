@@ -29,6 +29,8 @@ export interface OverlayProps {
   description?: ReactNode
   /** On the header row, left of the close button. */
   actions?: ReactNode
+  /** A `Tabs` row at the foot of the header, over the body it switches. */
+  tabs?: ReactNode
   /** A side column for metadata (status, assignee, dates). Stacks under the body when narrow. */
   aside?: ReactNode
   /** Pinned action row, right-aligned. Put the primary action last. */
@@ -63,6 +65,7 @@ export function Overlay({
   eyebrow,
   description,
   actions,
+  tabs,
   aside,
   footer,
   size = 'md',
@@ -160,6 +163,7 @@ export function Overlay({
             </div>
           </div>
           {description && <p className="mt-1 text-xs text-fg-faint">{description}</p>}
+          {tabs && <div className="mt-3 -mb-1">{tabs}</div>}
         </header>
 
         {(children || aside) && (

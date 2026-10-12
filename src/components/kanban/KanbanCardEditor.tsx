@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { Trash2 } from 'lucide-react'
 import { cx } from '../../lib/cx'
@@ -8,6 +8,7 @@ import { Dialog } from '../ui/Dialog'
 import { MarkdownField } from '../ui/MarkdownField'
 import { Overlay } from '../ui/Overlay'
 import { SelectField } from '../ui/SelectField'
+import { TabPanel, Tabs } from '../ui/Tabs'
 import { TagInput } from '../ui/TagInput'
 import type { Tag } from '../ui/TagInput'
 
@@ -43,6 +44,14 @@ export interface KanbanEditorContext<D extends KanbanCardDraft> {
  */
 export type KanbanEditorSlot<D extends KanbanCardDraft> =
   ReactNode | ((ctx: KanbanEditorContext<D>) => ReactNode)
+
+/** A tab beside the card's own, for what isn't the card itself (its runs, say). */
+export interface KanbanEditorTab<D extends KanbanCardDraft> {
+  id: string
+  label: string
+  count?: number
+  content: KanbanEditorSlot<D>
+}
 
 export interface KanbanCardEditorProps<D extends KanbanCardDraft = KanbanCardDraft> {
   open: boolean
@@ -91,6 +100,17 @@ export interface KanbanCardEditorProps<D extends KanbanCardDraft = KanbanCardDra
   before?: KanbanEditorSlot<D>
   /** Extra side-column content, under Tags. `SelectField`, `OverlayField` and friends fit. */
   aside?: KanbanEditorSlot<D>
+  /**
+   * More tabs. With any, a tab bar shows in the header: the description,
+   * `before` and `children` make up the first tab (`cardTabLabel`, "Card" by
+   * default, id `card`), these the rest. The side column and footer stay on
+   * every tab.
+   */
+  tabs?: KanbanEditorTab<D>[]
+  cardTabLabel?: string
+  /** The selected tab's id, to control it. Starts on `card` otherwise. */
+  tab?: string
+  onTabChange?: (id: string) => void
 }
 
 /**
@@ -127,6 +147,10 @@ function Editor<D extends KanbanCardDraft>({
   children,
   before,
   aside: asideSlot,
+  tabs = [],
+  cardTabLabel = 'Card',
+  tab: tabProp,
+  onTabChange,
 }: KanbanCardEditorProps<D> & { card: D }) {
   const [draft, setDraft] = useState<D>(card)
   // The card as the draft last knew it. When the card changes underneath the
@@ -136,6 +160,13 @@ function Editor<D extends KanbanCardDraft>({
   const [titleError, setTitleError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<'discard' | 'delete' | null>(null)
   const titleRef = useRef<HTMLInputElement>(null)
+  const tabsId = useId()
+  const [ownTab, setOwnTab] = useState('card')
+  const tab = tabProp ?? ownTab
+  function pickTab(id: string) {
+    setOwnTab(id)
+    onTabChange?.(id)
+  }
 
   const cardJson = JSON.stringify(card)
   if (cardJson !== JSON.stringify(base)) {
@@ -182,6 +213,22 @@ function Editor<D extends KanbanCardDraft>({
     }
   }
 
+  const cardBody = (
+    <>
+      {before !== undefined && fill(before)}
+      <MarkdownField
+        label={descriptionLabel}
+        value={draft.description}
+        onChange={(v) => set('description', v)}
+        placeholder={descriptionPlaceholder}
+        empty={descriptionEmpty}
+        editing={isNew}
+        rows={children === undefined ? 10 : 5}
+      />
+      {children !== undefined && fill(children)}
+    </>
+  )
+
   const mac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
 
   return (
@@ -192,6 +239,17 @@ function Editor<D extends KanbanCardDraft>({
         size="lg"
         label={isNew ? 'New card' : `Edit ${card.title || 'card'}`}
         eyebrow={code ?? (isNew ? 'New card' : undefined)}
+        tabs={
+          tabs.length > 0 && (
+            <Tabs
+              id={tabsId}
+              label="Card views"
+              items={[{ id: 'card', label: cardTabLabel }, ...tabs.map(({ id, label, count }) => ({ id, label, count }))]}
+              value={tab}
+              onChange={pickTab}
+            />
+          )
+        }
         title={
           <div onKeyDown={hotkeys}>
             <input
@@ -301,17 +359,20 @@ function Editor<D extends KanbanCardDraft>({
         }
       >
         <div className="contents" onKeyDown={hotkeys}>
-          {before !== undefined && fill(before)}
-          <MarkdownField
-            label={descriptionLabel}
-            value={draft.description}
-            onChange={(v) => set('description', v)}
-            placeholder={descriptionPlaceholder}
-            empty={descriptionEmpty}
-            editing={isNew}
-            rows={children === undefined ? 10 : 5}
-          />
-          {children !== undefined && fill(children)}
+          {tabs.length === 0 ? (
+            cardBody
+          ) : (
+            <>
+              <TabPanel tabs={tabsId} id="card" selected={tab === 'card'} className="flex flex-col gap-6">
+                {cardBody}
+              </TabPanel>
+              {tabs.map((t) => (
+                <TabPanel key={t.id} tabs={tabsId} id={t.id} selected={tab === t.id} className="flex flex-col gap-6">
+                  {fill(t.content)}
+                </TabPanel>
+              ))}
+            </>
+          )}
         </div>
       </Overlay>
 
