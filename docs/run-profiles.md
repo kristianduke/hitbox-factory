@@ -49,7 +49,7 @@ Results live in the app's data folder and go when the run ends.
 ## Running a profile
 
 - **Project bar**: pick the active profile and press Play to run it in the project folder itself. Play becomes Stop while it runs. A run paused at an Approve or Choice step says so, and Show output brings it up.
-- **Card editor**: the Run button runs a profile in that card's worktree (for a project without worktrees, the project folder while the card's branch is checked out there; nothing is copied). You can re-run setup. Output appears in the card's Run section, with Stop, Open (the URL) and Run again.
+- **Card editor**: the Run button runs a profile in that card's worktree (for a card in the project folder, the folder while the card's branch is checked out there; nothing is copied). You can re-run setup. Output appears in the card's Run section, with Stop, Open (the URL) and Run again.
 
 Output is kept per step, the last few thousand lines, and is not saved once the app closes. Processes end when the run ends, on Stop, or when the app exits. Approving a card also stops its profile runs.
 

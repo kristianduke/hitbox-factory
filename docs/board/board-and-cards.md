@@ -38,7 +38,7 @@ Open, then what the status allows: Start now (Backlog, Queued), Approve & merge 
 
 Throws a card's work away so it can start again from its prompt. Offered on Needs input and Review cards, and on a started card shelved back to Backlog or Queued. Not on Done cards: use Revert.
 
-After a confirm (the changes and branch can't be recovered), it stops the card's agent if one is still going, deletes its uncommitted changes, commits and branch, and moves it to the end of Backlog. Without worktrees the project folder goes back to the base branch, so the next card can start. With worktrees the card's worktree is removed. The prompt, details, acceptance criteria, attachments and run history stay.
+After a confirm (the changes and branch can't be recovered), it stops the card's agent if one is still going, deletes its uncommitted changes, commits and branch, and moves it to the end of Backlog. A card in the project folder sends the folder back to the base branch, so the next folder card can start. A card in a worktree has its worktree removed. Either way its **Works in** can be changed again before the next start. The prompt, details, acceptance criteria, attachments and run history stay.
 
 ## The card editor
 
@@ -53,14 +53,15 @@ Click a card to open it. The open card is in the URL as `?card=`, so other scree
 - **Checkpoint**: see [Checkpoints](../tabs/checkpoints.md).
 - **Depends on**: the card waits until these cards are Done. A card cannot depend on one that already waits on it.
 - **Model** and **Effort**: override the project defaults. Models: Fable (most capable), Opus (deep reasoning), Sonnet (balanced default), Haiku (fast and cheap). Effort runs Low to Max.
+- **Works in**: **Worktree** (its own copy, alongside other cards) or **Project folder** (the folder you have open, one card at a time), or **Project default** to follow **Use worktrees** in [Project settings](../projects/settings.md). Use the project folder for work you'll test by hand in the running app or editor. Locked once the card starts; **Discard changes** unlocks it. See [Agent runs](../agents/agent-runs.md#worktree-and-branch).
 - **Budget (USD)**: a cap for each run. The agent stops when it is reached.
 - **Attachments**: designs, screenshots and files. Create the card first, then add. Drop files anywhere on the window while the card is open. Agents can read them.
 
-Once a card has runs, the editor also shows the agent conversation (first, when the card is Running, Needs input or Review), the list of runs with cost and a link to each transcript, and a Changes summary with View changes. A card in Review has Approve & merge. A running card has Watch live and Stop. A started card that isn't merged has Discard changes. In a project without worktrees, the card holding the project folder says "Using the project folder" under its status. If the project has [run profiles](../run-profiles.md), a Run button tries the card's work from its worktree.
+Once a card has runs, the editor also shows the agent conversation (first, when the card is Running, Needs input or Review), the list of runs with cost and a link to each transcript, and a Changes summary with View changes. A card in Review has Approve & merge. A running card has Watch live and Stop. A started card that isn't merged has Discard changes. The card holding the project folder says "Using the project folder" under its status. If the project has [run profiles](../run-profiles.md), a Run button tries the card's work from its worktree.
 
 ## Card badges
 
-A queued card shows why it waits: `after <checkpoint>` or `waits on <codes>`. Running cards show a spinner. Needs input cards show a question mark and "asked" when the agent asked questions, or an alert and "stopped" when the run failed or was stopped, the same split as the [Inbox](../tabs/inbox.md). In a project without worktrees, the card holding the project folder (stopped, in Review or shelved) shows `using project folder`. A paperclip counts attachments. A follow-ups button lists what the last run noticed and left alone, and can turn one into a card through [Generate](generate.md).
+A queued card shows why it waits: `after <checkpoint>` or `waits on <codes>`. Running cards show a spinner. Needs input cards show a question mark and "asked" when the agent asked questions, or an alert and "stopped" when the run failed or was stopped, the same split as the [Inbox](../tabs/inbox.md). The card holding the project folder (stopped, in Review or shelved) shows `using project folder`. A paperclip counts attachments. A follow-ups button lists what the last run noticed and left alone, and can turn one into a card through [Generate](generate.md).
 
 ## Where it lives
 

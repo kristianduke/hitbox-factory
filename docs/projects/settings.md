@@ -18,13 +18,13 @@ Free text added to every agent's prompt. Use it for the stack, where code lives 
 ## Agents
 
 - **Default model** and **Default effort**: used by cards that don't set their own. Models are Fable, Opus, Sonnet and Haiku.
-- **Concurrent agents**: 1 to 16 at once in this project. There is also an app-wide limit in [App settings](../app/settings-and-updates.md). Fixed at 1 while **Use worktrees** is off.
-- **Use worktrees** (on by default): each card gets its own git worktree in the app's data folder. Turn it off to have agents work in the repository folder itself, on the card's branch. Then:
-  - only one agent runs in the project at a time, whatever **Concurrent agents** says;
-  - the card whose branch is checked out in the folder keeps it until it is approved, moved to Done or deleted, and other cards wait in Queued;
-  - a card won't start while the folder has uncommitted changes (tracked or untracked) that aren't its own. Starting it opens the Uncommitted changes dialog instead: commit, stash or discard them, or **Resolve with AI**, then Start in the dialog starts the card. See [Agent runs](../agents/agent-runs.md#without-worktrees).
+- **Concurrent agents**: 1 to 16 at once in this project. There is also an app-wide limit in [App settings](../app/settings-and-updates.md). Only one of them works in the project folder at a time, and it counts toward this limit.
+- **Use worktrees** (on by default): where new cards work unless they choose for themselves (the card's **Works in** field, see [Board and cards](../board/board-and-cards.md#the-card-editor)). On, each card gets its own git worktree in the app's data folder. Off, agents work in the repository folder itself, on the card's branch. For cards in the folder:
+  - only one runs at a time; worktree cards still run alongside it, up to **Concurrent agents**;
+  - the card whose branch is checked out in the folder keeps it until it is approved, moved to Done, discarded or deleted, and other folder cards wait in Queued;
+  - a card won't start while the folder has uncommitted changes (tracked or untracked) that aren't its own. Starting it opens the Uncommitted changes dialog instead: commit, stash or discard them, or **Resolve with AI**, then Start in the dialog starts the card. See [Agent runs](../agents/agent-runs.md#in-the-project-folder).
 
-  Changing it only affects cards that haven't started: a card keeps the worktree, or the folder, it started in. See [Agent runs](../agents/agent-runs.md).
+  Changing it only affects cards that haven't started and don't choose for themselves: a card keeps the worktree, or the folder, it started in. See [Agent runs](../agents/agent-runs.md).
 - **Permissions**, how much agents may do without asking:
   - *Edits + allowlisted commands*: file edits are automatic, and only the commands in **Allowed commands** may run. Entries are Claude Code permission rules, such as `Bash(dotnet test:*)`. Anything else is refused.
   - *Automatic*: Claude Code decides. Anything needing approval is refused.

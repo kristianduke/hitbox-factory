@@ -101,7 +101,7 @@ export function CardEditor({
   onApproveBlocked?: (card: Card) => void
   /** Reverting was blocked the same way. */
   onRevertBlocked?: (card: Card) => void
-  /** So was starting (a project without worktrees). */
+  /** So was starting (a card in the project folder). */
   onStartBlocked?: (card: Card) => void
 }) {
   const project = useProject(projectId)

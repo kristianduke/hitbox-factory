@@ -34,7 +34,7 @@ export type BlockedAction = 'approve' | 'revert' | 'start'
  * without a yes. Or hand them to an agent (Resolve with AI), which commits or
  * stashes them and says what it did; once the folder is clean, Approve &
  * Merge finishes the approve. A blocked revert goes the same way, finished
- * by Revert. So does a blocked start (a project without worktrees runs the
+ * by Revert. So does a blocked start (a card in the project folder runs the
  * agent in the folder itself), finished by Start: there new files count too,
  * and the changes are cleared on whichever branch is checked out.
  */
