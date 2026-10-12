@@ -232,6 +232,7 @@ const DRAFT_CARD_SCHEMA: &str = r#"{
     "kind": { "type": "string", "enum": ["feature", "system", "bug", "task", "research"] },
     "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"], "description": "normal unless the request says otherwise." },
     "model": { "type": "string", "enum": ["sonnet", "opus", "haiku"], "description": "The model the agent runs on. haiku for copy and text changes and very small, clear, single-spot tasks. sonnet for well-scoped, everyday work. opus for hard, wide or subtle work: cross-cutting changes, tricky bugs, design-heavy systems." },
+    "place": { "type": "string", "enum": ["worktree", "folder"], "description": "Where the agent works. folder (the project folder the person has open, one card at a time) when checking the work needs a person to try it by hand in the running app or editor. worktree (its own copy, alongside other cards) when it can be checked from the code, tests or a build." },
     "prompt": { "type": "string", "description": "The task for the agent: the behaviour wanted, its scope, and where it lives in the codebase. Markdown." },
     "details": { "type": "string", "description": "Supporting context: constraints, related systems, things to leave alone. Empty if there's nothing worth adding." },
     "acceptance": { "type": "array", "items": { "type": "string" }, "description": "2 to 6 checks a person can make to call the work done." },
@@ -239,7 +240,7 @@ const DRAFT_CARD_SCHEMA: &str = r#"{
     "dependsOn": { "type": "array", "items": { "type": "string" }, "description": "Codes of existing cards (like \"HB-12\") whose work this card truly needs first. Usually empty." },
     "dependsOnSplit": { "type": "array", "items": { "type": "integer" }, "description": "Only for cards in `split`: the positions in the split, counting from 1, of earlier cards in the split this one needs first. Always empty for `card`." }
   },
-  "required": ["title", "kind", "priority", "model", "prompt", "details", "acceptance", "tags", "dependsOn", "dependsOnSplit"]
+  "required": ["title", "kind", "priority", "model", "place", "prompt", "details", "acceptance", "tags", "dependsOn", "dependsOnSplit"]
 }"#;
 
 /// The `--json-schema` for the Card Maker's answer. Mirrors `CardDrafts`.
@@ -277,6 +278,7 @@ in the order to build them, that together cover the request; each must make sens
 - Pick each card's model: Haiku, Sonnet or Opus, nothing else. Haiku for copy or text tweaks (a label, a message, a \
 string) and very small, clear changes in a single spot. Sonnet is the default, and the pick whenever you're unsure. \
 Opus when the work is hard, wide or subtle.
+- Pick each card's place. `folder` when the person has to check the work by hand in the running app or editor (play testing, feel, visuals, anything that needs the project they have open). `worktree` when the code, tests or a build can show it works. The person can change it before the card starts.
 - A card can wait on other cards: a card starts only once every card it depends on is Done. Set `dependsOn` (codes from the existing cards list) only when the card truly needs that card's work first, such as code or data it builds on. Related or similar is not enough. Don't invent codes. In a split, set `dependsOnSplit` (positions counting from 1, only earlier ones) where the order matters, so the cards chain: each card depends on the card whose work it builds on, usually the one just before. Cards in a split that don't need each other have none.
 - Plain, concrete language. No em dashes.
 

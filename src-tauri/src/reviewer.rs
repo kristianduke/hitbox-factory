@@ -2,7 +2,7 @@
 //! Review, and reports code smells and problems for the person approving.
 //!
 //! One short `claude -p` in the card's worktree (or the project folder, with
-//! the card's branch checked out, for projects without worktrees), started
+//! the card's branch checked out, for cards that work there), started
 //! and cancelled the way the Card Maker's are (`card_maker::tracked`,
 //! `cancel`, `run`), keyed on the card. It reads only: files, and the git
 //! commands that read history. It doesn't keep a session, so the card's own
@@ -51,7 +51,7 @@ pub fn review(app: &AppHandle, card_id: &str) -> AppResult<CardReview> {
         return Err(AppError::Invalid("This card has no changes to review.".into()));
     };
     let (repo, wt) = (Path::new(&project.repo_path), Path::new(wt));
-    // Without worktrees, the card's branch has to be the one checked out.
+    // In the project folder, the card's branch has to be the one checked out.
     let in_place =
         if git::same_dir(wt, repo) { git::current_branch(repo).as_deref() == Some(branch.as_str()) } else { wt.exists() };
     if !in_place {

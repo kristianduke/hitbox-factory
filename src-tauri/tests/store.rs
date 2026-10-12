@@ -31,6 +31,7 @@ fn card(db: &Connection, p: &Project, title: &str) -> Card {
             depends_on: None,
             model: None,
             effort: None,
+            use_worktree: None,
             budget_usd: None,
             status: None,
         },
@@ -127,6 +128,7 @@ fn dependencies_are_added_removed_and_kept() {
             depends_on: Some(vec![a.id.clone()]),
             model: None,
             effort: None,
+            use_worktree: None,
             budget_usd: None,
             status: None,
         },
@@ -276,4 +278,37 @@ fn worktrees_are_on_until_turned_off() {
     // Other edits leave it alone, and it reads back.
     update_project(&db, &p.id, ProjectPatch { name: Some("Renamed".into()), ..Default::default() }).unwrap();
     assert!(!get_project(&db, &p.id).unwrap().use_worktrees);
+}
+
+#[test]
+fn where_a_card_works_round_trips_and_is_fixed_once_started() {
+    let db = open_in_memory().unwrap();
+    let p = project(&db);
+    let c = card(&db, &p, "Jump");
+    // Unset: it follows the project.
+    assert_eq!(c.use_worktree, None);
+
+    let folder = CardPatch { use_worktree: Some(Some(false)), ..Default::default() };
+    assert_eq!(update_card(&db, &c.id, folder).unwrap().use_worktree, Some(false));
+    assert_eq!(get_card(&db, &c.id).unwrap().use_worktree, Some(false));
+    // Other edits leave it alone.
+    update_card(&db, &c.id, CardPatch { title: Some("Jump higher".into()), ..Default::default() }).unwrap();
+    assert_eq!(get_card(&db, &c.id).unwrap().use_worktree, Some(false));
+
+    // Set on a new card.
+    let mut input: NewCard = serde_json::from_value(serde_json::json!({ "title": "Dash", "useWorktree": true })).unwrap();
+    input.status = Some(CardStatus::Queued);
+    assert_eq!(create_card(&db, &p.id, input).unwrap().use_worktree, Some(true));
+
+    // Started: fixed, though the same value is fine.
+    hitbox_factory_lib::run_store::set_card_work(&db, &c.id, Some("factory/hb-1"), Some("C:/game"), None).unwrap();
+    let same = CardPatch { use_worktree: Some(Some(false)), ..Default::default() };
+    assert!(update_card(&db, &c.id, same).is_ok());
+    let change = CardPatch { use_worktree: Some(None), ..Default::default() };
+    assert!(matches!(update_card(&db, &c.id, change), Err(AppError::Invalid(_))));
+
+    // Discarded (its place cleared): it can change again, and back to the default.
+    hitbox_factory_lib::run_store::set_card_work(&db, &c.id, None, None, None).unwrap();
+    let unset = CardPatch { use_worktree: Some(None), ..Default::default() };
+    assert_eq!(update_card(&db, &c.id, unset).unwrap().use_worktree, None);
 }

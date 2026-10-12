@@ -33,6 +33,7 @@ fn card(db: &Connection, p: &Project) -> Card {
             depends_on: None,
             model: None,
             effort: None,
+            use_worktree: None,
             budget_usd: None,
             status: None,
         },

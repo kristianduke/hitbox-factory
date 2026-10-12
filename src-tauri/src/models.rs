@@ -266,6 +266,9 @@ pub struct Card {
     pub batch_id: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// Where it works: true its own worktree, false the project folder, None
+    /// the project's `use_worktrees`. Fixed once it starts (`worktree_path`).
+    pub use_worktree: Option<bool>,
     pub budget_usd: Option<f64>,
     pub status: CardStatus,
     pub position: i32,
@@ -308,6 +311,9 @@ pub struct NewCard {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    /// None follows the project's `use_worktrees`.
+    #[serde(default)]
+    pub use_worktree: Option<bool>,
     #[serde(default)]
     pub budget_usd: Option<f64>,
     /// Defaults to Backlog.
@@ -344,6 +350,10 @@ pub struct CardPatch {
     #[serde(default, deserialize_with = "nullable")]
     #[specta(optional, type = Option<String>)]
     pub effort: Option<Option<String>>,
+    /// Refused once the card has started.
+    #[serde(default, deserialize_with = "nullable")]
+    #[specta(optional, type = Option<bool>)]
+    pub use_worktree: Option<Option<bool>>,
     #[serde(default, deserialize_with = "nullable")]
     #[specta(optional, type = Option<f64>)]
     pub budget_usd: Option<Option<f64>>,
@@ -358,6 +368,9 @@ pub struct DraftCard {
     pub priority: CardPriority,
     /// "sonnet", "opus" or "haiku"; None keeps the project default.
     pub model: Option<String>,
+    /// Where it works, only when it differs from the project's default
+    /// (true its own worktree, false the project folder); None keeps the default.
+    pub use_worktree: Option<bool>,
     pub prompt: String,
     pub details: String,
     pub acceptance: Vec<String>,
@@ -883,7 +896,7 @@ pub enum CleanFor {
     /// Approving or reverting: on the base branch, tracked changes only
     /// (untracked files don't trouble a merge).
     Merge,
-    /// Starting a card without worktrees: on whatever branch is checked out,
+    /// Starting a card in the project folder: on whatever branch is checked out,
     /// untracked files included (the agent must never start on them).
     Start,
 }

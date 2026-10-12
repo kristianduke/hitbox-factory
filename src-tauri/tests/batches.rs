@@ -32,6 +32,7 @@ fn card(db: &Connection, p: &Project, title: &str, checkpoint: Option<&str>, sta
             depends_on: None,
             model: None,
             effort: None,
+            use_worktree: None,
             budget_usd: None,
             status: None,
         },

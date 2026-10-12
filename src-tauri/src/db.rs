@@ -322,6 +322,9 @@ pub fn migrations() -> Migrations<'static> {
         CREATE INDEX spend_entries_project ON spend_entries(project_id, created_at);
         "#,
         ),
+        // Where a card works: 1 its own worktree, 0 the project folder, NULL
+        // the project's Use worktrees setting.
+        M::up("ALTER TABLE cards ADD COLUMN use_worktree INTEGER;"),
     ])
 }
 

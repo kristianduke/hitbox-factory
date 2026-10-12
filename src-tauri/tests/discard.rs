@@ -34,6 +34,7 @@ fn new_card(db: &Connection, project_id: &str, title: &str) -> Card {
             depends_on: None,
             model: None,
             effort: None,
+            use_worktree: None,
             budget_usd: None,
             status: None,
         },

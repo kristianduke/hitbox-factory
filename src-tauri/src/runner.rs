@@ -1,7 +1,7 @@
 //! Running cards through headless Claude Code.
 //!
 //! One `claude -p` process per run, in the card's git worktree (or, for a
-//! project without worktrees, the project folder on the card's branch), speaking
+//! card set to work there, the project folder on the card's branch), speaking
 //! stream-json both ways: stdin stays open while it works (so people can send
 //! messages into a live run) and is closed at its first `result`. That isn't
 //! always the end: a turn that leaves background tasks or subagents going
@@ -147,14 +147,14 @@ pub fn start(app: &AppHandle, card_id: &str, instruction: Instruction) -> AppRes
     };
 
     // The card's worktree and branch. A card keeps the place it started in;
-    // a new one follows the project's setting: its own worktree, or the
-    // project folder itself.
+    // a new one follows its own choice, else the project's setting: its own
+    // worktree, or the project folder itself.
     let branch = card.branch.clone().unwrap_or_else(|| git::card_branch(&card.code, &card.id));
     let worktree = card.worktree_path.clone().map(PathBuf::from).unwrap_or_else(|| {
-        if project.use_worktrees {
-            state.data_dir.join("worktrees").join(&project.id).join(card.code.to_lowercase())
-        } else {
+        if crate::scheduler::uses_folder(&project, &card) {
             PathBuf::from(&project.repo_path)
+        } else {
+            state.data_dir.join("worktrees").join(&project.id).join(card.code.to_lowercase())
         }
     });
     let in_main = worktree == Path::new(&project.repo_path);
@@ -576,9 +576,9 @@ fn wait_for_runs_to_end(state: &AppState, card_id: &str) {
     }
 }
 
-/// The discard itself, once nothing runs on the card. Without worktrees the
-/// project folder goes back to the base branch with the card's changes gone;
-/// with them, the card's worktree goes. Either way its branch is force
+/// The discard itself, once nothing runs on the card. A card in the project
+/// folder sends it back to the base branch with the card's changes gone; a
+/// card in a worktree has its worktree removed. Either way its branch is force
 /// deleted and the card returns to the end of Backlog with no branch,
 /// worktree or session, so the next start is fresh from its prompt. Its
 /// prompt, attachments and run history stay. Returns the card's project.
