@@ -2587,27 +2587,29 @@ export const ProjectSettingsRemote: Story = {
   },
 }
 
-/** Worktrees off: the concurrent limit is fixed at 1, and the setting saves and reloads. */
+/**
+ * Worktrees off: only the default for cards, so the concurrent limit stays
+ * editable (cards can still choose a worktree), and the setting saves and reloads.
+ */
 export const ProjectSettingsWithoutWorktrees: Story = {
   args: { path: '/projects/fighter/settings' },
   play: async () => {
     const concurrent = await page().findByLabelText('Concurrent agents')
     await expect(concurrent).toHaveValue('2')
-    await expect(concurrent).toBeEnabled()
+    await expect(page().getByText('1–16 at once. Only one in the project folder.')).toBeInTheDocument()
     const toggle = page().getByRole('switch', { name: 'Use worktrees' })
     await expect(toggle).toBeChecked()
+    await expect(page().getByText(/The default for new cards/)).toBeInTheDocument()
 
     await userEvent.click(toggle)
-    await expect(concurrent).toHaveValue('1')
-    await expect(concurrent).toBeDisabled()
-    await expect(page().getByText('One at a time without worktrees.')).toBeInTheDocument()
+    await expect(concurrent).toHaveValue('2')
+    await expect(concurrent).toBeEnabled()
     await userEvent.click(page().getByRole('button', { name: 'Save changes' }))
     await expect(await page().findByText('Project settings saved.')).toBeInTheDocument()
 
-    // Reloaded from the saved project: still off, and the limit underneath kept.
+    // Reloaded from the saved project: still off, the limit kept.
     await waitFor(() => expect(page().getByRole('switch', { name: 'Use worktrees' })).not.toBeChecked())
     await expect(page().getByRole('button', { name: 'Save changes' })).toBeDisabled()
-    await userEvent.click(page().getByRole('switch', { name: 'Use worktrees' }))
     await expect(page().getByLabelText('Concurrent agents')).toHaveValue('2')
   },
 }
@@ -3480,5 +3482,124 @@ export const CardNoDiscardBeforeStart: Story = {
     await userEvent.keyboard('{Escape}')
     const { items } = await cardMenu('Walk and run')
     await expect(items).not.toContain('Discard changes…')
+  },
+}
+
+// ------------------------------------------------------- where a card works
+
+const mainMenu = () => backend!.cards.find((c) => c.id === 'c7')!
+
+/** The card's Works in select, in the open editor. */
+const worksIn = (editor: HTMLElement) => within(editor).getByRole('combobox', { name: 'Works in' })
+
+/** Unset, a card follows the project (here, worktrees); picking Project folder saves it on the card. */
+export const CardWorksInProjectDefault: Story = {
+  args: revertArgs('/projects/fighter?card=c7'),
+  play: async () => {
+    const editor = await page().findByRole('dialog', { name: /Main menu/ })
+    await expect(worksIn(editor)).toHaveTextContent('Project default (Worktree)')
+    await expect(worksIn(editor)).toBeEnabled()
+    await userEvent.click(worksIn(editor))
+    await userEvent.click(await page().findByRole('option', { name: /Project folder/ }))
+    await userEvent.click(within(editor).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mainMenu().useWorktree).toBe(false))
+  },
+}
+
+/** Set to Project folder, and back to the project default. */
+export const CardWorksInProjectFolder: Story = {
+  args: revertArgs('/projects/fighter?card=c7', (b) => {
+    b.cards.find((c) => c.id === 'c7')!.useWorktree = false
+  }),
+  play: async () => {
+    const editor = await page().findByRole('dialog', { name: /Main menu/ })
+    await expect(worksIn(editor)).toHaveTextContent('Project folder')
+    await userEvent.click(worksIn(editor))
+    await userEvent.click(await page().findByRole('option', { name: /Project default/ }))
+    await userEvent.click(within(editor).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mainMenu().useWorktree).toBeNull())
+  },
+}
+
+/** Without worktrees by default, a card set to Worktree says so, and starts in its own worktree. */
+export const CardWorksInWorktree: Story = {
+  args: revertArgs('/projects/fighter?card=c7', (b) => {
+    b.projects.find((p) => p.id === 'fighter')!.useWorktrees = false
+    b.cards.find((c) => c.id === 'c7')!.useWorktree = true
+  }),
+  play: async () => {
+    const editor = await page().findByRole('dialog', { name: /Main menu/ })
+    await expect(worksIn(editor)).toHaveTextContent('Worktree')
+    await userEvent.click(worksIn(editor))
+    await expect(await page().findByRole('option', { name: /Project default \(Project folder\)/ })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(within(editor).getByRole('button', { name: 'Start now' }))
+    await expect(await page().findByText('FGT-7 handed to an agent.')).toBeInTheDocument()
+    await expect(mainMenu().worktreePath).toBe('C:\\worktrees\\fgt-7')
+  },
+}
+
+/** Started: where it works is fixed and says where; after Discard changes it can change again. */
+export const CardWorksInFixedOnceStarted: Story = {
+  args: revertArgs('/projects/fighter?card=c5'),
+  play: async () => {
+    const editor = await page().findByRole('dialog', { name: /Save system/ })
+    await expect(worksIn(editor)).toBeDisabled()
+    await expect(within(editor).getByText('Started in its worktree. Discard changes to move it.')).toBeInTheDocument()
+
+    await userEvent.click(within(editor).getByRole('button', { name: 'Discard changes' }))
+    const confirm = await page().findByRole('dialog', { name: 'Discard FGT-5’s changes?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Discard changes' }))
+    await expect(await page().findByText('FGT-5 discarded. Back in Backlog.')).toBeInTheDocument()
+    await waitFor(() => expect(worksIn(editor)).toBeEnabled())
+    await expect(within(editor).queryByText(/Started in/)).toBeNull()
+  },
+}
+
+/**
+ * A mixed project: worktrees by default, Save system (FGT-5) holding the
+ * project folder, and two more cards. A folder card queues behind FGT-5,
+ * while a worktree card starts alongside it.
+ */
+const mixedArgs = (path: string) =>
+  revertArgs(path, (b) => {
+    const project = b.projects.find((p) => p.id === 'fighter')!
+    project.maxConcurrent = 4
+    Object.assign(b.cards.find((c) => c.id === 'c5')!, { useWorktree: false, worktreePath: project.repoPath })
+    b.cards.find((c) => c.id === 'c7')!.useWorktree = false
+    b.cards.push(makeCard({ id: 'c9', projectId: 'fighter', number: 9, title: 'Hit stop', status: 'backlog', position: 1 }))
+  })
+
+export const BoardMixedPlaces: Story = {
+  args: mixedArgs('/projects/fighter'),
+  play: async () => {
+    const needsInput = await page().findByRole('region', { name: 'Needs input' })
+    await expect(await within(needsInput).findByText('using project folder')).toBeInTheDocument()
+
+    let { menu } = await cardMenu('Main menu')
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Start now' }))
+    await expect(
+      await page().findByText('FGT-7 queued. FGT-5 is using the project folder: approve it, move it to Done or discard its changes.'),
+    ).toBeInTheDocument()
+
+    ;({ menu } = await cardMenu('Hit stop'))
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Start now' }))
+    await expect(await page().findByText('FGT-9 handed to an agent.')).toBeInTheDocument()
+    await expect(backend!.cards.find((c) => c.id === 'c9')!.worktreePath).toBe('C:\\worktrees\\fgt-9')
+  },
+}
+
+/** Generate: work to check by hand is suggested for the project folder, and the card keeps it. */
+export const GenerateSuggestsProjectFolder: Story = {
+  args: revertArgs('/projects/fighter'),
+  play: async () => {
+    await openGenerate()
+    const maker = await page().findByRole('dialog', { name: 'Generate' })
+    await userEvent.type(within(maker).getByLabelText('What should the card do?'), 'make the jump feel floatier')
+    await userEvent.click(within(maker).getByRole('button', { name: 'Write card' }))
+    await expect(await page().findByText('FGT-9 created.')).toBeInTheDocument()
+    const editor = await page().findByRole('dialog', { name: /Make the jump feel floatier/ })
+    await expect(worksIn(editor)).toHaveTextContent('Project folder')
+    await expect(backend!.cards.find((c) => c.code === 'FGT-9')?.useWorktree).toBe(false)
   },
 }

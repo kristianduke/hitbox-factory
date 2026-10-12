@@ -192,10 +192,31 @@ export const queuedMessage = (code: string, waitingOn: string[], holder: string 
       ? `${code} queued. ${holder} is using the project folder: approve it, move it to Done or discard its changes.`
       : `${code} queued. Agent limit reached.`
 
+/** Where a card works, as the editor's select values: '' follows the project's Use worktrees. */
+export const PLACES: SelectOption[] = [
+  { value: 'worktree', label: 'Worktree', description: 'Its own copy, alongside other cards' },
+  { value: 'folder', label: 'Project folder', description: 'The folder you have open, one card at a time' },
+]
+export const placeLabel = (useWorktree: boolean) => (useWorktree ? 'Worktree' : 'Project folder')
+export const placeValue = (useWorktree: boolean | null) => (useWorktree === null ? '' : useWorktree ? 'worktree' : 'folder')
+export const placeFromValue = (value: string) => (value === '' ? null : value === 'worktree')
+
+/**
+ * Whether a card works in the project folder rather than its own worktree: a
+ * started card where it started, a new one by its own choice or the project's.
+ * Mirrors the scheduler's `uses_folder`.
+ */
+export function usesFolder(
+  project: { repoPath: string; useWorktrees: boolean },
+  card: { worktreePath: string | null; useWorktree: boolean | null },
+) {
+  return card.worktreePath !== null ? card.worktreePath === project.repoPath : !(card.useWorktree ?? project.useWorktrees)
+}
+
 /**
  * The card whose branch is checked out in the project folder (it ran there,
- * without a worktree) and isn't Done. No other card starts until it lets go.
- * Mirrors the scheduler's `folder_holder`.
+ * without a worktree) and isn't Done. No other folder card starts until it
+ * lets go. Mirrors the scheduler's `folder_holder`.
  */
 export function folderHolder<C extends { status: CardStatus; worktreePath: string | null }>(
   project: { repoPath: string },

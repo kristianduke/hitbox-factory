@@ -270,8 +270,8 @@ export function BoardPage() {
   const all = useMemo(() => cards.data ?? [], [cards.data])
   const tracks = useMemo(() => tracksOf(cps), [cps])
   const checkpointById = useMemo(() => new Map(cps.map((c) => [c.id, c])), [cps])
-  // Without worktrees: the card holding the project folder, which no other card can start in until it lets go.
-  const holder = project.data && !project.data.useWorktrees ? folderHolder(project.data, all) : undefined
+  // The card holding the project folder, which no other folder card can start in until it lets go.
+  const holder = project.data ? folderHolder(project.data, all) : undefined
 
   // What each card's latest finished run left for later, by card id.
   const runs = useRuns(projectId)
@@ -579,7 +579,7 @@ export function BoardPage() {
                     </Badge>
                   )}
                   {holder?.id === card.id && card.status !== 'running' && (
-                    <span title="Its branch is checked out in the project folder. No other card starts until it's approved, moved to Done or discarded.">
+                    <span title="Its branch is checked out in the project folder. No other folder card starts until it's approved, moved to Done or discarded.">
                       <Badge tone="warn" icon={FolderLock} className="normal-case tracking-normal">
                         using project folder
                       </Badge>
