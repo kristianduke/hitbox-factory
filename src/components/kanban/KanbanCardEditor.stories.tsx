@@ -178,3 +178,48 @@ export const NewCard: Story = {
     await expect(within(dialog).queryByRole('button', { name: 'Edit Description' })).toBeNull()
   },
 }
+
+/** No tabs given: no tab bar, the card as it always was. */
+export const NoTabs: Story = {
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Save system/ })
+    await expect(within(dialog).queryByRole('tablist')).toBeNull()
+  },
+}
+
+/**
+ * With tabs: the description lives on the Card tab, the side column and the
+ * footer stay on every tab, and edits survive switching.
+ */
+export const WithTabs: Story = {
+  render: (args) => (
+    <KanbanCardEditor
+      open
+      card={initial}
+      code="FGT-2"
+      columns={columns}
+      onSave={args.onSave}
+      onClose={() => {}}
+      footerActions={<Button>Approve</Button>}
+      tabs={[
+        { id: 'agent', label: 'Agent', content: <p className="text-sm text-fg-secondary">The agent’s conversation.</p> },
+        { id: 'runs', label: 'Runs', count: 2, content: <p className="text-sm text-fg-secondary">Two runs.</p> },
+      ]}
+    />
+  ),
+  play: async ({ args }) => {
+    const dialog = await page().findByRole('dialog', { name: /Save system/ })
+    await expect(within(dialog).getByRole('tab', { name: 'Card' })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Edit Description' }))
+    await userEvent.type(within(dialog).getByLabelText('Description'), ' Local JSON only.')
+    await userEvent.click(within(dialog).getByRole('tab', { name: /Runs/ }))
+    await expect(within(dialog).getByText('Two runs.')).toBeVisible()
+    await expect(within(dialog).queryByRole('textbox', { name: 'Description' })).toBeNull()
+    await expect(within(dialog).getByLabelText('Status')).toBeInTheDocument()
+    await expect(within(dialog).getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await expect(args.onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ description: 'Add a save system. Local JSON only.' }),
+    )
+  },
+}

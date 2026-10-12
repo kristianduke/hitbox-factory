@@ -15,6 +15,7 @@ import {
   seedRelease,
   seedReleaseNotes,
   seedReview,
+  seedRunHistory,
   seedVersionBump,
 } from '../mocks/backend'
 import type { MockBackend } from '../mocks/backend'
@@ -166,6 +167,8 @@ export const CardNeedsInput: Story = {
   args: { path: '/projects/fighter?card=c5' },
   play: async () => {
     const dialog = await page().findByRole('dialog', { name: /Save system/ })
+    // It opens on the Agent tab, where the answer goes.
+    await expect(await within(dialog).findByRole('tab', { name: 'Agent' })).toHaveAttribute('aria-selected', 'true')
     // Only a new card can be handed to Generate.
     await expect(within(dialog).queryByRole('button', { name: 'Generate' })).toBeNull()
     const option = await within(dialog).findByRole('button', { name: /^Local JSON/ })
@@ -208,6 +211,55 @@ export const CardInReview: Story = {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Approve & merge' }))
     await expect(await page().findByText('FGT-6 approved and merged.')).toBeInTheDocument()
     await waitFor(() => expect(within(dialog).getByText('Approved and merged into', { exact: false })).toBeInTheDocument())
+  },
+}
+
+/**
+ * Review after two rounds of changes: it opens on the Agent tab, ready for
+ * more; Runs lists every run with what it was asked and its report, newest
+ * first; the footer works from any tab.
+ */
+export const CardReviewRunHistory: Story = {
+  args: {
+    path: '/projects/fighter?card=c6',
+    onBackend: (b) => seedRunHistory(b, 'c6'),
+  },
+  play: async () => {
+    const dialog = await page().findByRole('dialog', { name: /Hello file/ })
+    const agentTab = await within(dialog).findByRole('tab', { name: 'Agent' })
+    await expect(agentTab).toHaveAttribute('aria-selected', 'true')
+    await expect(within(dialog).getByRole('textbox', { name: 'What needs fixing' })).toBeInTheDocument()
+    // The Agent tab holds the conversation, not the prompt.
+    await expect(within(dialog).queryByRole('region', { name: 'Prompt' })).toBeNull()
+
+    await userEvent.click(within(dialog).getByRole('tab', { name: /^Runs/ }))
+    const list = await within(dialog).findByRole('list', { name: 'Runs' })
+    const items = within(list).getAllByRole('listitem', { name: /^(First run|Fix),/ })
+    await expect(items.map((i) => i.getAttribute('aria-label')?.split(',')[0])).toEqual(['Fix', 'Fix', 'First run'])
+    const [second, first, initial] = items.map((i) => within(i))
+    await expect(second.getByText('Add a short README line about the file.')).toBeInTheDocument()
+    await expect(second.getByText(/pointing at/)).toBeInTheDocument()
+    await expect(second.getByText('The README has no table of contents.')).toBeInTheDocument()
+    await expect(second.getByText('Left for later')).toBeInTheDocument()
+    await expect(first.getByText(/Make it exactly/)).toBeInTheDocument()
+    await expect(first.getByText(/Removed the trailing newline/)).toBeInTheDocument()
+    await expect(first.getByText('How to test it')).toBeInTheDocument()
+    await expect(initial.getByText('Card prompt')).toBeInTheDocument()
+    await expect(initial.getByText('Create hello.txt containing hi.')).toBeInTheDocument()
+    await expect(initial.getByText(/Created hello.txt in the repo root/)).toBeInTheDocument()
+    await expect(within(list).getAllByRole('link', { name: 'Transcript' })).toHaveLength(3)
+    await expect(within(list).getAllByRole('link', { name: 'Transcript' })[0]).toHaveAttribute('href', '#/agents?run=run-fix-2')
+    await expect(within(dialog).queryByRole('textbox', { name: 'What needs fixing' })).toBeNull()
+
+    // Arrow keys move along the tabs.
+    await userEvent.keyboard('{ArrowLeft}{ArrowLeft}')
+    await expect(within(dialog).getByRole('tab', { name: 'Card' })).toHaveAttribute('aria-selected', 'true')
+    await expect(within(dialog).getByRole('region', { name: 'Prompt' })).toBeInTheDocument()
+    await expect(within(dialog).getByRole('heading', { name: 'Acceptance criteria' })).toBeInTheDocument()
+    await expect(within(dialog).queryByRole('heading', { name: 'Agent' })).toBeNull()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve & merge' }))
+    await expect(await page().findByText('FGT-6 approved and merged.')).toBeInTheDocument()
   },
 }
 
@@ -334,6 +386,8 @@ export const CardInBacklog: Story = {
   args: { path: '/projects/fighter?card=c7' },
   play: async () => {
     const dialog = await page().findByRole('dialog', { name: /Main menu/ })
+    // Never run: no tabs, just the card.
+    await expect(within(dialog).queryByRole('tablist')).toBeNull()
     // Edit, then start: the button offers to save first.
     await userEvent.click(within(dialog).getByRole('button', { name: 'Edit Prompt' }))
     await userEvent.type(within(dialog).getByLabelText('Prompt'), ' Add an options screen.')
