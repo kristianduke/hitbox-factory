@@ -8,8 +8,6 @@ import type { Card, CardKind, CardPriority, ChecklistItem } from '../bindings'
 import { Conversation } from '../components/agent/Conversation'
 import { DiffView } from '../components/agent/DiffView'
 import type { ComposerMode } from '../components/agent/Conversation'
-import { formatAgo, formatCost } from '../components/agent/format'
-import { RunStatusBadge } from '../components/agent/RunStatus'
 import { KanbanCardEditor } from '../components/kanban/KanbanCardEditor'
 import { DependsOnField } from '../components/kanban/DependsOnField'
 import { RunButton } from '../components/run/RunButton'
@@ -47,6 +45,7 @@ import { AttachmentsSection } from './AttachmentsSection'
 import { DiscardDialog } from './DiscardDialog'
 import { ProfileRunPanel } from './ProfileRunPanel'
 import { RevertDialog, canRevert } from './RevertDialog'
+import { RunHistory } from './RunHistory'
 
 /**
  * The editor's draft for a card. Empty strings mean "not set": no checkpoint,
@@ -126,6 +125,8 @@ export function CardEditor({
   const startProfile = useStartProfileRun()
   // AI review findings on their way into Request changes.
   const [toRequest, setToRequest] = useState<{ text: string; key: number }>()
+  // The tab picked on the card that's open; until one is, it follows the card's status.
+  const [picked, setPicked] = useState<{ cardId: string; tab: string }>()
   // The in-flight save, so a run action can wait for edits to land first.
   const pendingSave = useRef<Promise<unknown> | null>(null)
 
@@ -274,6 +275,67 @@ export function CardEditor({
     card?.status === 'review' ? (
       <AiReviewSection card={card} onUseFindings={(text) => setToRequest((t) => ({ text, key: (t?.key ?? 0) + 1 }))} />
     ) : null
+  const changesSection =
+    hasWork && diff.data && diff.data.source !== 'none' ? (
+      <OverlaySection
+        title="Changes"
+        actions={
+          <Button size="sm" variant="ghost" notch="none" icon={FileDiff} onClick={() => setShowDiff(true)}>
+            View changes
+          </Button>
+        }
+      >
+        <p className="text-xs text-fg-secondary">
+          {diff.data.files.length} file{diff.data.files.length === 1 ? '' : 's'} changed{' '}
+          <span className="font-mono text-accent">+{diff.data.additions}</span>{' '}
+          <span className="font-mono text-danger">−{diff.data.deletions}</span>
+          {diff.data.uncommitted && <span className="text-warn"> · some not committed yet</span>}
+        </p>
+        <ul className="mt-1 flex flex-col">
+          {diff.data.files.slice(0, 6).map((f) => (
+            <li key={f.path} className="truncate font-mono text-[11px] text-fg-faint">
+              {f.path}
+            </li>
+          ))}
+          {diff.data.files.length > 6 && (
+            <li className="text-[11px] text-fg-faint">and {diff.data.files.length - 6} more</li>
+          )}
+        </ul>
+      </OverlaySection>
+    ) : null
+
+  // Once an agent has been on the card, its work and history get their own
+  // tabs, and the Card tab keeps to the card itself. A card waiting on you
+  // opens on the Agent tab, where the answer or review box is.
+  const ran =
+    !!card &&
+    ((runs.data?.length ?? 0) > 0 ||
+      (thread.data ?? []).some((e) => e.kind === 'report') ||
+      (profileRuns.data?.length ?? 0) > 0)
+  const tab = card && picked?.cardId === card.id ? picked.tab : conversationFirst ? 'agent' : 'card'
+  const tabs = ran
+    ? [
+        {
+          id: 'agent',
+          label: 'Agent',
+          content: (
+            <>
+              {agentSection}
+              {reviewSection}
+              {changesSection}
+              {runSection}
+            </>
+          ),
+        },
+        {
+          id: 'runs',
+          label: 'Runs',
+          count: runs.data?.length ?? 0,
+          // Read-only, so it only mounts while shown.
+          content: tab === 'runs' && <RunHistory runs={runs.data ?? []} thread={thread.data ?? []} prompt={card.prompt} />,
+        },
+      ]
+    : undefined
 
   // Any other card in the project, bar the ones already waiting on this one.
   const loops = card ? waitingOnCard(card.id, cards.data ?? []) : new Set<string>()
@@ -404,8 +466,11 @@ export function CardEditor({
         descriptionPlaceholder="What should the agent build? Be specific about behaviour, scope, and where it lives in the codebase."
         onSave={save}
         onDelete={card ? () => remove.mutate(card.id, { onError: (e) => toast.error(errorMessage(e)) }) : undefined}
+        tabs={tabs}
+        tab={tab}
+        onTabChange={(t) => card && setPicked({ cardId: card.id, tab: t })}
         before={
-          conversationFirst || runSection ? (
+          !ran && (conversationFirst || runSection) ? (
             <>
               {conversationFirst && agentSection}
               {reviewSection}
@@ -538,60 +603,8 @@ export function CardEditor({
                 placeholder="Add a criterion the work must meet…"
               />
             </OverlaySection>
-            {!conversationFirst && agentSection}
-            {hasWork && diff.data && diff.data.source !== 'none' && (
-              <OverlaySection
-                title="Changes"
-                actions={
-                  <Button size="sm" variant="ghost" notch="none" icon={FileDiff} onClick={() => setShowDiff(true)}>
-                    View changes
-                  </Button>
-                }
-              >
-                <p className="text-xs text-fg-secondary">
-                  {diff.data.files.length} file{diff.data.files.length === 1 ? '' : 's'} changed{' '}
-                  <span className="font-mono text-accent">+{diff.data.additions}</span>{' '}
-                  <span className="font-mono text-danger">−{diff.data.deletions}</span>
-                  {diff.data.uncommitted && <span className="text-warn"> · some not committed yet</span>}
-                </p>
-                <ul className="mt-1 flex flex-col">
-                  {diff.data.files.slice(0, 6).map((f) => (
-                    <li key={f.path} className="truncate font-mono text-[11px] text-fg-faint">
-                      {f.path}
-                    </li>
-                  ))}
-                  {diff.data.files.length > 6 && (
-                    <li className="text-[11px] text-fg-faint">and {diff.data.files.length - 6} more</li>
-                  )}
-                </ul>
-              </OverlaySection>
-            )}
-            {card && (runs.data?.length ?? 0) > 0 && (
-              <OverlaySection title="Runs">
-                <ul className="flex flex-col">
-                  {runs.data!.map((r) => (
-                    <li
-                      key={r.id}
-                      className="flex items-center gap-3 border-b border-line py-2 text-xs last:border-b-0"
-                    >
-                      <RunStatusBadge status={r.status} />
-                      <span className="text-fg-secondary capitalize">
-                        {r.kind === 'initial' ? 'First run' : r.kind}
-                      </span>
-                      <span className="font-mono text-fg-faint">{modelLabel(r.model)}</span>
-                      <span className="text-fg-faint">{formatAgo(r.startedAt)}</span>
-                      {r.usage && <span className="font-mono text-fg-faint">{formatCost(r.usage.costUsd)}</span>}
-                      <a
-                        href={`#/agents?run=${r.id}`}
-                        className="ml-auto text-fg-muted underline-offset-2 hover:text-fg hover:underline"
-                      >
-                        Transcript
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </OverlaySection>
-            )}
+            {!ran && !conversationFirst && agentSection}
+            {!ran && changesSection}
             {card ? (
               <AttachmentsSection card={card} projectId={projectId} />
             ) : (

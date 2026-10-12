@@ -1356,6 +1356,47 @@ export function seedReview(b: MockBackend, cardId: string, findings = reviewFind
   })
 }
 
+/**
+ * Two rounds of changes on a card in Review after its first run: each a
+ * review sent back and a fix run with its report. Three runs in all.
+ */
+export function seedRunHistory(b: MockBackend, cardId: string) {
+  const card = b.cards.find((c) => c.id === cardId)!
+  const rounds = [
+    {
+      ago: 12,
+      asked: 'The file ends with a newline. Make it exactly `hi`.',
+      report: { summary: 'Removed the trailing newline from `hello.txt`.', testingNotes: 'Check `hello.txt` is 2 bytes.', followUps: [] },
+    },
+    {
+      ago: 6,
+      asked: 'Add a short README line about the file.',
+      report: {
+        summary: 'Added a line to `README.md` pointing at `hello.txt`.',
+        testingNotes: 'Read the last line of `README.md`.',
+        followUps: ['The README has no table of contents.'],
+      },
+    },
+  ]
+  for (const [i, r] of rounds.entries()) {
+    b.addThread(card.id, 'review', r.asked, null, r.ago)
+    const report: AgentReport = { status: 'complete', questions: [], ...r.report }
+    b.runs.push(
+      makeRun({
+        id: `run-fix-${i + 1}`,
+        card,
+        kind: 'fix',
+        status: 'complete',
+        startedAt: Date.now() - r.ago * MIN,
+        endedAt: Date.now() - (r.ago - 1) * MIN,
+        usage: { costUsd: 0.03 * (i + 1), inputTokens: 12_000, outputTokens: 400, cacheReadTokens: 0, cacheWriteTokens: 0, numTurns: 4, durationMs: 50_000 },
+        report,
+      }),
+    )
+    b.addThread(card.id, 'report', report.summary, report, r.ago - 1)
+  }
+}
+
 export function dirtyMain(b: MockBackend, projectId = 'fighter') {
   const real = cardDiffJson as unknown as CardDiff
   const files = real.files.filter((f) => f.change === 'modified')

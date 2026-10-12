@@ -26,6 +26,8 @@ export type { SegmentedOption } from './ui/Segmented'
 export { Avatar } from './ui/Avatar'
 export { Skeleton, Spinner } from './ui/Loading'
 export { Dialog } from './ui/Dialog'
+export { Tabs, TabPanel } from './ui/Tabs'
+export type { TabItem } from './ui/Tabs'
 export { ContextMenu, menuPoint } from './ui/ContextMenu'
 export type { ContextMenuEntry, ContextMenuItem, ContextMenuPoint } from './ui/ContextMenu'
 export { Overlay, OverlayField, OverlaySection } from './ui/Overlay'
@@ -51,4 +53,5 @@ export type {
   KanbanPerson,
   KanbanEditorContext,
   KanbanEditorSlot,
+  KanbanEditorTab,
 } from './kanban/KanbanCardEditor'
