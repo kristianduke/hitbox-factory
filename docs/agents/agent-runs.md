@@ -69,10 +69,20 @@ From Needs input or Review you can also **Discard changes**: the card's changes 
 
 You get a desktop notification when a run is ready to test, has a question or stops with a problem. Stopping it yourself does not notify.
 
+## Run history
+
+Each card keeps every run. In the card editor, the **Runs** tab lists them newest first (the tab shows once a card has run; see [Board and cards](../board/board-and-cards.md#tabs)). Each run shows:
+
+- its status, kind (First run, Answer, Fix or Rebase), model and effort, when it started, how long it took and what it cost;
+- what it was asked: the card prompt for a first run, or the answer, the changes asked for, or the merge conflict note that started a follow-up. The prompt shown is the card's current one: runs don't store the exact prompt they were sent;
+- the agent's report: summary, questions, how to test it, and what it left for later;
+- the error, if it failed or was stopped;
+- a Transcript link to the full run in the Agents tab.
+
 ## Talking to an agent
 
 - **While it runs**: send a message from the Agents tab. It reaches the agent live. Once the run is wrapping up it cannot take messages.
-- **Needs input**: the card editor shows the questions, with option buttons when the agent offered some. Answer to resume the same session as a new run. Start now also continues it without an answer.
+- **Needs input**: the card editor's Agent tab shows the questions, with option buttons when the agent offered some. Answer to resume the same session as a new run. Start now also continues it without an answer.
 - **Review**: if testing finds problems, use Request changes and describe them. The agent resumes with that.
 - **Merge conflict on approve**: the agent is asked to rebase and resolve. See [Review and merge](review-and-merge.md).
 
@@ -86,4 +96,4 @@ Set per project: model, effort, concurrent agents, permissions, MCP config, budg
 
 ## Where it lives
 
-`src-tauri/src/runner.rs` (processes, finishing, approve), `scheduler.rs` (the start rules), `git.rs` (worktrees, merges), `prompt.rs` (what agents are told), `commands.rs` (`start_card`, `answer_card`, `request_changes`, `discard_card`).
+`src/pages/RunHistory.tsx` (the Runs tab); `src-tauri/src/runner.rs` (processes, finishing, approve), `scheduler.rs` (the start rules), `git.rs` (worktrees, merges), `prompt.rs` (what agents are told), `commands.rs` (`start_card`, `answer_card`, `request_changes`, `discard_card`).

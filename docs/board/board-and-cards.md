@@ -57,7 +57,19 @@ Click a card to open it. The open card is in the URL as `?card=`, so other scree
 - **Budget (USD)**: a cap for each run. The agent stops when it is reached.
 - **Attachments**: designs, screenshots and files. Create the card first, then add. Drop files anywhere on the window while the card is open. Agents can read them.
 
-Once a card has runs, the editor also shows the agent conversation (first, when the card is Running, Needs input or Review), the list of runs with cost and a link to each transcript, and a Changes summary with View changes. A card in Review has Approve & merge. A running card has Watch live and Stop. A started card that isn't merged has Discard changes. The card holding the project folder says "Using the project folder" under its status. If the project has [run profiles](../run-profiles.md), a Run button tries the card's work from its worktree.
+### Tabs
+
+A card that has never run (a new card, or one in Backlog that hasn't started) has no tabs: the fields above, and an empty Agent section under the acceptance criteria. Once an agent has run on it, tabs show under the title:
+
+- **Card**: the prompt, details, acceptance criteria and attachments. Nothing else.
+- **Agent**: the conversation with the agent and its answer or Request changes box, the [AI review](../agents/review-and-merge.md) (Review cards), the Changes summary with View changes, and the [run profile](../run-profiles.md) runs.
+- **Runs**: the card's run history. See [Agent runs](../agents/agent-runs.md#run-history).
+
+A card that is Running, Needs input or in Review opens on Agent, so you can answer or review straight away. Others open on Card. The side column and the footer buttons stay on every tab. Text typed in the answer box is kept while you look at another tab.
+
+### Actions
+
+A card in Review has Approve & merge. A running card has Watch live and Stop. A started card that isn't merged has Discard changes. The card holding the project folder says "Using the project folder" under its status. If the project has [run profiles](../run-profiles.md), a Run button tries the card's work from its worktree.
 
 ## Card badges
 
