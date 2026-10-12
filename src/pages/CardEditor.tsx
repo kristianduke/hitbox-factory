@@ -31,6 +31,10 @@ import {
   effortLabel,
   folderHolder,
   modelLabel,
+  PLACES,
+  placeFromValue,
+  placeLabel,
+  placeValue,
   statusTitle,
   tagsInUse,
   trackColour,
@@ -46,7 +50,7 @@ import { RevertDialog, canRevert } from './RevertDialog'
 
 /**
  * The editor's draft for a card. Empty strings mean "not set": no checkpoint,
- * the project's default model / effort, no budget.
+ * the project's default model / effort / place, no budget.
  */
 interface CardDraft extends KanbanCardDraft {
   kind: CardKind
@@ -58,6 +62,8 @@ interface CardDraft extends KanbanCardDraft {
   dependsOn: string[]
   model: string
   effort: string
+  /** Where it works: '', 'worktree' or 'folder'. */
+  place: string
   budget: string
 }
 
@@ -95,7 +101,7 @@ export function CardEditor({
   onApproveBlocked?: (card: Card) => void
   /** Reverting was blocked the same way. */
   onRevertBlocked?: (card: Card) => void
-  /** So was starting (a project without worktrees). */
+  /** So was starting (a card in the project folder). */
   onStartBlocked?: (card: Card) => void
 }) {
   const project = useProject(projectId)
@@ -127,9 +133,10 @@ export function CardEditor({
   const tracks = tracksOf(cps)
   const tagSuggestions = tagsInUse(cards.data ?? [])
   const defaults = project.data
-  // Without worktrees: this card's branch is checked out in the project folder, so no other card can start.
-  const holdsFolder =
-    !!card && !!defaults && !defaults.useWorktrees && folderHolder(defaults, cards.data ?? [])?.id === card.id
+  // This card's branch is checked out in the project folder, so no other folder card can start.
+  const holdsFolder = !!card && !!defaults && folderHolder(defaults, cards.data ?? [])?.id === card.id
+  // A started card keeps the place it started in until its changes are discarded.
+  const placeFixed = !!card?.worktreePath
 
   const draft: CardDraft | null = isNew
     ? {
@@ -146,6 +153,7 @@ export function CardEditor({
         dependsOn: [],
         model: '',
         effort: '',
+        place: '',
         budget: '',
       }
     : card
@@ -163,6 +171,7 @@ export function CardEditor({
           dependsOn: card.dependsOn,
           model: card.model ?? '',
           effort: card.effort ?? '',
+          place: placeValue(card.useWorktree),
           budget: card.budgetUsd === null ? '' : String(card.budgetUsd),
         }
       : null
@@ -181,6 +190,8 @@ export function CardEditor({
       dependsOn: d.dependsOn,
       model: d.model || null,
       effort: d.effort || null,
+      // Left out once started: it's fixed, and the server refuses a change.
+      ...(placeFixed ? {} : { useWorktree: placeFromValue(d.place) }),
       budgetUsd: budget !== null && Number.isFinite(budget) && budget > 0 ? budget : null,
     }
     const onError = (e: unknown) => toast.error(`Couldn’t save: ${errorMessage(e)}`)
@@ -482,6 +493,21 @@ export function CardEditor({
                 { value: '', label: `Project default (${effortLabel(defaults?.defaultEffort ?? 'high')})` },
                 ...EFFORTS,
               ]}
+            />
+            <SelectField
+              label="Works in"
+              value={draft.place}
+              onChange={(place) => update({ place })}
+              disabled={placeFixed}
+              options={[
+                { value: '', label: `Project default (${placeLabel(defaults?.useWorktrees ?? true)})` },
+                ...PLACES,
+              ]}
+              hint={
+                placeFixed
+                  ? `Started in ${card?.worktreePath === defaults?.repoPath ? 'the project folder' : 'its worktree'}. Discard changes to move it.`
+                  : undefined
+              }
             />
             <TextField
               label="Budget (USD)"

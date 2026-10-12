@@ -7,7 +7,7 @@ import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Overlay, OverlaySection } from '../components/ui/Overlay'
 import { TextAreaField } from '../components/ui/TextAreaField'
-import { kindOf, modelLabel, priorityOf } from '../domain'
+import { kindOf, modelLabel, placeLabel, priorityOf } from '../domain'
 import { cx } from '../lib/cx'
 
 /**
@@ -226,6 +226,7 @@ function DraftRow({
             {priority.label}
           </span>
           {draft.model && <span className="font-mono">{modelLabel(draft.model)}</span>}
+          {draft.useWorktree !== null && <span>{placeLabel(draft.useWorktree)}</span>}
           {draft.acceptance.length > 0 && (
             <span>
               {draft.acceptance.length} criteri{draft.acceptance.length === 1 ? 'on' : 'a'}
@@ -271,6 +272,7 @@ function toNewCard(d: DraftCard, checkpointId: string | null): NewCard {
     kind: d.kind,
     priority: d.priority,
     model: d.model,
+    useWorktree: d.useWorktree,
     prompt: d.prompt,
     details: d.details,
     acceptance: d.acceptance.map((text) => ({ id: crypto.randomUUID(), text, done: false })),

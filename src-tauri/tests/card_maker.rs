@@ -9,7 +9,7 @@ use serde_json::json;
 
 /// The answer read with no cards in the project.
 fn parse(v: &serde_json::Value) -> Option<CardDrafts> {
-    parse_drafts(v, &[])
+    parse_drafts(v, &[], true)
 }
 
 fn card(title: &str, kind: &str) -> serde_json::Value {
@@ -90,6 +90,7 @@ fn new_card(db: &rusqlite::Connection, project: &Project, title: &str) -> Card {
             depends_on: None,
             model: None,
             effort: None,
+            use_worktree: None,
             budget_usd: None,
             status: None,
         },
@@ -123,6 +124,7 @@ fn codes_resolve_to_existing_cards_and_unknown_ones_go() {
             "split": []
         }),
         &cards,
+        true,
     )
     .unwrap();
     // By code (any case, trimmed), once each, in the order given; unknown codes and non-strings dropped.
@@ -141,7 +143,7 @@ fn codes_resolve_to_existing_cards_and_unknown_ones_go() {
     assert!(d.card.depends_on.is_empty());
 
     // No fields at all is fine.
-    let d = parse_drafts(&json!({ "card": card("Dash", "feature"), "split": [] }), &cards).unwrap();
+    let d = parse_drafts(&json!({ "card": card("Dash", "feature"), "split": [] }), &cards, true).unwrap();
     assert!(d.card.depends_on.is_empty() && d.card.depends_on_split.is_empty());
 }
 
@@ -212,6 +214,23 @@ fn only_haiku_sonnet_or_opus_is_picked() {
 }
 
 #[test]
+fn a_place_is_kept_only_when_it_differs_from_the_default() {
+    let place = |p: serde_json::Value, use_worktrees: bool| {
+        let mut c = card("Thing", "task");
+        c["place"] = p;
+        parse_drafts(&json!({ "card": c, "split": [] }), &[], use_worktrees).unwrap().card.use_worktree
+    };
+    assert_eq!(place(json!("folder"), true), Some(false));
+    assert_eq!(place(json!("worktree"), false), Some(true));
+    // The project default already: left unset, so it follows the project.
+    assert_eq!(place(json!("worktree"), true), None);
+    assert_eq!(place(json!("folder"), false), None);
+    for p in [json!("elsewhere"), json!(""), json!(1), json!(null)] {
+        assert!(place(p.clone(), true).is_none(), "{p} should be dropped");
+    }
+}
+
+#[test]
 fn the_request_comes_with_the_project_around_it() {
     let db = open_in_memory().unwrap();
     let mut project = create_project(
@@ -243,6 +262,7 @@ fn the_request_comes_with_the_project_around_it() {
                 depends_on: None,
                 model: None,
                 effort: None,
+                use_worktree: None,
                 budget_usd: None,
                 status: None,
             },

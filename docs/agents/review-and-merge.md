@@ -54,7 +54,7 @@ A merge changes your project folder, so it must be on the base branch with no un
 
 Once the folder is clean, Approve & merge in the dialog finishes the approval.
 
-Starting a card in a project without worktrees uses the same dialog, with new files included. See [Agent runs](agent-runs.md#uncommitted-changes-in-the-folder).
+Starting a card in the project folder uses the same dialog, with new files included. See [Agent runs](agent-runs.md#uncommitted-changes-in-the-folder).
 
 ## Reverting
 

@@ -202,8 +202,8 @@ pub fn current_branch(dir: &Path) -> Option<String> {
     run(dir, &["symbolic-ref", "--short", "-q", "HEAD"]).ok().filter(|s| !s.is_empty())
 }
 
-/// Put the main checkout on a card's branch, for a project that runs agents
-/// without worktrees: the card's existing branch if there is one, or a new
+/// Put the main checkout on a card's branch, for a card that works in the
+/// project folder: the card's existing branch if there is one, or a new
 /// branch from `base`. Already on it: whatever is uncommitted is the card's
 /// own work. Otherwise the folder must have no uncommitted changes at all, so
 /// the agent never starts on someone else's work.

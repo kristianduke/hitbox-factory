@@ -171,16 +171,15 @@ function Form({ project }: { project: Project }) {
               <SelectField label="Default effort" value={d.defaultEffort} onChange={(v) => set('defaultEffort', v)} options={EFFORTS} />
               <TextField
                 label="Concurrent agents"
-                value={d.useWorktrees ? d.concurrent : '1'}
+                value={d.concurrent}
                 onChange={(v) => set('concurrent', v.replace(/\D/g, '').slice(0, 2))}
                 inputMode="numeric"
-                disabled={!d.useWorktrees}
-                hint={d.useWorktrees ? '1–16 at once in this project.' : 'One at a time without worktrees.'}
+                hint="1–16 at once. Only one in the project folder."
               />
             </div>
             <SettingRow
               label="Use worktrees"
-              hint="Each card gets its own copy of the repository. Off: agents work in the repository folder itself."
+              hint="The default for new cards: each gets its own copy of the repository. Off: they work in the repository folder itself. Each card can override it."
             >
               <Toggle checked={d.useWorktrees} onChange={(v) => set('useWorktrees', v)} label="Use worktrees" />
             </SettingRow>

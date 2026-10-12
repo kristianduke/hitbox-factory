@@ -10,25 +10,31 @@ The scheduler starts a Queued card only when:
 - its checkpoint's gate is open (see [Checkpoints](../tabs/checkpoints.md)),
 - every card it depends on is Done,
 - the project is active and under its concurrent agent limit, and the app is under its own limit,
-- for a project without worktrees, no other card holds the project folder (see below).
+- for a card that works in the project folder, no other card holds the folder (see below).
 
-Order is checkpoint priority first, then position in the Queued column. Start now checks the same rules and queues the card if it cannot start yet. The toast says why: it names the cards it waits on, names the card holding the project folder (without worktrees), or says the agent limit is reached. A run is refused once the project budget is used up.
+A card in the project folder counts toward the project's concurrent limit like any other. Worktree cards keep starting while a folder card holds the folder.
+
+Order is checkpoint priority first, then position in the Queued column. Start now checks the same rules and queues the card if it cannot start yet. The toast says why: it names the cards it waits on, names the card holding the project folder, or says the agent limit is reached. A run is refused once the project budget is used up.
 
 ## Worktree and branch
 
-Each card gets its own git worktree, created on first start from the project's base branch, on a branch named `factory/<code>-<suffix>`. The worktrees live in the app's data folder, so your project folder is never switched to a card's branch. A card keeps its worktree and branch while it moves between Running, Needs input and Review, so follow-up runs continue the same work.
+Each card works either in its own worktree or in the project folder. The card's **Works in** field picks; left on **Project default**, it follows **Use worktrees** in [Project settings](../projects/settings.md). So a project can mix both: for example, code changes in worktrees and gameplay changes to play test by hand in the folder the Unity editor has open.
 
-### Without worktrees
+A worktree card gets its own git worktree, created on first start from the project's base branch, on a branch named `factory/<code>-<suffix>`. The worktrees live in the app's data folder, so your project folder is never switched to its branch. A card keeps its worktree and branch while it moves between Running, Needs input and Review, so follow-up runs continue the same work.
 
-With **Use worktrees** off in [Project settings](../projects/settings.md), the agent works in the project folder itself. Starting a card checks out its branch there (new from the base branch, or its existing one) and nothing is created under the data folder. Because the folder is shared:
+### In the project folder
 
-- only one agent runs in the project at a time;
-- the card stays on the folder until it is approved, moved to Done, discarded or deleted, even when it is stopped or shelved. Other cards wait in Queued; Start now on one queues it, and the toast names the holding card. The holding card shows `using project folder` on the board and "Using the project folder" in its editor;
-- **Discard changes** frees the folder: it deletes the card's uncommitted changes, switches the folder back to the base branch and force deletes the card's branch, then sends the card to Backlog and the next queued card can start;
+A card set to (or defaulting to) the project folder works in the folder itself. Starting it checks out its branch there (new from the base branch, or its existing one) and nothing is created under the data folder. Because the folder is shared:
+
+- only one folder card runs at a time. Worktree cards in the same project run alongside it;
+- the card stays on the folder until it is approved, moved to Done, discarded or deleted, even when it is stopped or shelved. Other folder cards wait in Queued; Start now on one queues it, and the toast names the holding card. The holding card shows `using project folder` on the board and "Using the project folder" in its editor;
+- **Discard changes** frees the folder: it deletes the card's uncommitted changes, switches the folder back to the base branch and force deletes the card's branch, then sends the card to Backlog and the next queued folder card can start;
 - a start is refused while the folder has uncommitted changes that aren't the card's own (see below);
 - deleting the card commits anything left on its branch, then switches the folder back to the base branch. The branch stays unless it is merged.
 
-A card keeps the place it started in, so turning the option on or off leaves started cards where they are.
+A card keeps the place it started in: its **Works in** field is locked once it starts, and turning **Use worktrees** on or off leaves started cards where they are. After **Discard changes** it can be changed again, and the next start uses it.
+
+Approving merges into the base branch in the project folder, which must be on the base branch. While a folder card holds the folder on its own branch, approving a worktree card fails with "The project folder has ... checked out": approve or discard the folder card first.
 
 #### Uncommitted changes in the folder
 
@@ -46,7 +52,7 @@ Once the folder is clean, Start in the dialog starts the card. Cards started aut
 - Its card: prompt, details, acceptance criteria and attachments.
 - The project brief.
 - Completed work in earlier checkpoints, and the cards it depends on.
-- Working rules: stay in the worktree (or the project folder, without worktrees), do exactly what the card asks, commit on its branch, never push or switch branches, note unrelated problems as follow-ups. If the repository has a `docs/` folder, agents read the relevant pages and update them on the branch.
+- Working rules: stay in the worktree (or the project folder, for a folder card), do exactly what the card asks, commit on its branch, never push or switch branches, note unrelated problems as follow-ups. If the repository has a `docs/` folder, agents read the relevant pages and update them on the branch.
 
 It finishes with a structured report: `complete` or `needs_input`, a summary, testing notes and follow-ups.
 
@@ -59,7 +65,7 @@ It finishes with a structured report: `complete` or `needs_input`, a summary, te
 | Failed (error, crash, budget) | Needs input, with the reason on the card |
 | Stopped by you | Needs input; the work so far stays on the branch |
 
-From Needs input or Review you can also **Discard changes**: the card's changes and branch are deleted (its worktree too, with worktrees) and it goes back to Backlog with no session, so its next start is fresh from the prompt. Run history stays. See [Board and cards](../board/board-and-cards.md).
+From Needs input or Review you can also **Discard changes**: the card's changes and branch are deleted (its worktree too, for a worktree card) and it goes back to Backlog with no session, so its next start is fresh from the prompt. Run history stays. See [Board and cards](../board/board-and-cards.md).
 
 You get a desktop notification when a run is ready to test, has a question or stops with a problem. Stopping it yourself does not notify.
 
@@ -72,7 +78,7 @@ You get a desktop notification when a run is ready to test, has a question or st
 
 ## Stopping
 
-Stop kills the agent and everything it started. The card goes to Needs input and keeps its branch (and, without worktrees, the project folder). To throw the work away instead, use Discard changes; it stops a run that is still going first.
+Stop kills the agent and everything it started. The card goes to Needs input and keeps its branch (and, in the project folder, the folder). To throw the work away instead, use Discard changes; it stops a run that is still going first.
 
 ## Limits and permissions
 

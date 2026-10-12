@@ -52,7 +52,7 @@ import completeJson from '../fixtures/transcripts/complete.json'
 import needsInputJson from '../fixtures/transcripts/needs_input.json'
 import cardDiffJson from '../fixtures/diffs/card.json'
 import { whyWaiting } from '../components/agent/waiting'
-import { folderHolder, waitingOn, waitingOnCard } from '../domain'
+import { folderHolder, usesFolder, waitingOn, waitingOnCard } from '../domain'
 
 type Args = Record<string, unknown>
 
@@ -371,11 +371,12 @@ export class MockBackend {
       const named = this.cards
         .filter((c) => c.projectId === projectId && new RegExp(`\\b${c.code}\\b`, 'i').test(text))
         .map((c) => ({ id: c.id, code: c.code }))
+      const { useWorktrees } = this.projects.find((p) => p.id === projectId)!
       const drafts: CardDrafts = {
-        card: { ...draftCard(text), dependsOn: named },
+        card: { ...draftCard(text, useWorktrees), dependsOn: named },
         split:
           parts.length > 1
-            ? parts.map((p, i) => ({ ...draftCard(p), dependsOn: i === 0 ? named : [], dependsOnSplit: i === 0 ? [] : [i - 1] }))
+            ? parts.map((p, i) => ({ ...draftCard(p, useWorktrees), dependsOn: i === 0 ? named : [], dependsOnSplit: i === 0 ? [] : [i - 1] }))
             : [],
         splitReason: parts.length > 1 ? 'Each part can be built and tested on its own.' : null,
       }
@@ -386,6 +387,8 @@ export class MockBackend {
       const c = this.card(id)
       const p = patch as Partial<Card>
       const dependsOn = p.dependsOn ? this.checkDependencies(c, p.dependsOn) : c.dependsOn
+      if (p.useWorktree !== undefined && p.useWorktree !== c.useWorktree && c.worktreePath)
+        this.fail(`${c.code} has started, so where it works is fixed. Discard its changes to change it.`)
       Object.assign(c, stripUndefined(p), { dependsOn, updatedAt: Date.now() })
       return c
     },
@@ -495,9 +498,10 @@ export class MockBackend {
         this.setStatus(c, 'queued')
         return { kind: 'queued', waitingOn: waits, holder: null }
       }
-      // Without worktrees, a card still holding the project folder keeps it.
+      // A folder card waits while another card still holds the project folder.
       const project = this.projects.find((p) => p.id === c.projectId)!
-      const held = project.useWorktrees ? undefined : folderHolder(project, this.cards.filter((x) => x.projectId === c.projectId))
+      const inFolder = usesFolder(project, c)
+      const held = inFolder ? folderHolder(project, this.cards.filter((x) => x.projectId === c.projectId)) : undefined
       const holder = held && held.id !== c.id ? held.code : null
       // The same agent limits as the scheduler: no slot queues the card instead.
       if (!this.hasSlot(c.projectId) || holder) {
@@ -510,8 +514,8 @@ export class MockBackend {
         this.setStatus(c, 'queued')
         return { kind: 'queued', waitingOn: [], holder }
       }
-      // Without worktrees the agent works in the folder itself: it must be clean.
-      if (!project.useWorktrees && this.mainChanges.get(c.projectId)?.files.length)
+      // In the project folder the agent works in the folder itself: it must be clean.
+      if (inFolder && this.mainChanges.get(c.projectId)?.files.length)
         this.fail('The project folder has uncommitted changes. Commit or stash them, then start the card.', 'main_dirty')
       return { kind: 'started', run: this.startRun(c, c.sessionId ? 'answer' : 'initial') }
     },
@@ -1116,8 +1120,8 @@ export class MockBackend {
     const project = this.projects.find((p) => p.id === projectId)!
     return (
       running.length < this.settings.maxConcurrent &&
-      // Without worktrees agents share the repository folder: one at a time.
-      running.filter((r) => r.projectId === projectId).length < (project.useWorktrees ? project.maxConcurrent : 1)
+      // Folder cards count too; that one of them runs at a time is the folder holder's rule.
+      running.filter((r) => r.projectId === projectId).length < project.maxConcurrent
     )
   }
 
@@ -1127,11 +1131,16 @@ export class MockBackend {
     this.runs.push(run)
     this.setStatus(card, 'running')
     card.sessionId ??= this.id('session')
-    // Without worktrees, the card takes the project folder until it lets go.
+    // A new card takes its place: a folder card holds the project folder until it lets go.
+    // (A worktree card gets no branch here, so it shows no changes until it makes some.)
     const project = this.projects.find((p) => p.id === card.projectId)
-    if (project && !project.useWorktrees && !card.worktreePath) {
-      card.branch ??= `factory/${card.code.toLowerCase()}-${card.id}`
-      card.worktreePath = project.repoPath
+    if (project && !card.worktreePath) {
+      if (usesFolder(project, card)) {
+        card.branch ??= `factory/${card.code.toLowerCase()}-${card.id}`
+        card.worktreePath = project.repoPath
+      } else {
+        card.worktreePath = `C:\\worktrees\\${card.code.toLowerCase()}`
+      }
     }
     this.appendEvent(run.id, { type: 'user_message', text: `# Card ${card.code}: ${card.title}\n\n${card.prompt}` })
     return run
@@ -1152,15 +1161,18 @@ export class MockBackend {
   }
 }
 
-function draftCard(request: string): DraftCard {
+function draftCard(request: string, useWorktrees: boolean): DraftCard {
   // Copy changes get Haiku and wider work gets Opus, as the real Generate might pick.
   const model = /\b(rename|label|copy|wording|typo)\b/i.test(request) ? 'haiku' : /system|settings|save/i.test(request) ? 'opus' : 'sonnet'
+  // Work to try by hand goes in the project folder, the rest in a worktree: kept only when it differs from the default.
+  const worktree = !/\b(feel|feels|play ?test|by hand|juice)\b/i.test(request)
   const title = request.charAt(0).toUpperCase() + request.slice(1).replace(/[.\s]+$/, '')
   return {
     title: title.length > 60 ? `${title.slice(0, 57)}…` : title,
     kind: 'feature',
     priority: 'normal',
     model,
+    useWorktree: worktree === useWorktrees ? null : worktree,
     prompt: `${title}.\n\nFollow the existing input and UI conventions in Assets/Scripts.`,
     details: '',
     acceptance: ['Works in Play mode', 'No new console errors'],
@@ -1266,6 +1278,7 @@ export function makeCard(c: Partial<Card> & Pick<Card, 'id' | 'projectId' | 'num
     batchId: null,
     model: null,
     effort: null,
+    useWorktree: null,
     budgetUsd: null,
     status: 'backlog',
     position: 0,

@@ -8,9 +8,12 @@
 //!   Cards with no checkpoint come after checkpointed ones.
 //! - At most `project.max_concurrent` agents per project, `max_concurrent`
 //!   across the app. Paused projects start nothing.
-//! - A project without worktrees runs one agent at a time, in its own folder,
-//!   and the card whose branch is checked out there (`folder_holder`) keeps it
-//!   until it's Done: no other card starts before then.
+//! - Each card works in its own worktree or in the project folder
+//!   (`uses_folder`: the card's own choice, else the project's Use worktrees).
+//!   One folder card at a time: the card whose branch is checked out there
+//!   (`folder_holder`) keeps it until it's Done, and no other folder card
+//!   starts before then. Worktree cards start alongside it as usual. A folder
+//!   card counts toward the project's limit like any other.
 //!
 //! Start now (`commands::start_card`) checks the same limits (`has_slot`), and
 //! queues the card when there's no slot or its dependencies aren't Done. Both paths hold `start_lock` from
@@ -22,7 +25,7 @@
 //! that owns the data folder (`instance::Ownership`) starts cards; a copy that
 //! started second keeps asking and takes over when the first one lets go.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
@@ -143,24 +146,26 @@ pub fn global_free(max_concurrent: i32, running: &HashMap<String, i32>) -> i32 {
     max_concurrent - running.values().sum::<i32>()
 }
 
-/// How many agents may run in a project at once. Without worktrees they'd
-/// share its folder, so one.
-pub fn project_limit(project: &Project) -> i32 {
-    if project.use_worktrees {
-        project.max_concurrent
-    } else {
-        1
-    }
+/// Agent slots left in one project. Folder cards count too; that only one of
+/// them runs at a time is `folder_free`'s rule.
+pub fn project_free(project: &Project, running: &HashMap<String, i32>) -> i32 {
+    project.max_concurrent - running.get(&project.id).copied().unwrap_or(0)
 }
 
-/// Agent slots left in one project.
-pub fn project_free(project: &Project, running: &HashMap<String, i32>) -> i32 {
-    project_limit(project) - running.get(&project.id).copied().unwrap_or(0)
+/// Whether a card works in the project folder rather than its own worktree.
+/// A started card keeps the place it started in; a new one follows its own
+/// choice, or the project's Use worktrees.
+pub fn uses_folder(project: &Project, card: &Card) -> bool {
+    match card.worktree_path.as_deref() {
+        Some(path) => path == project.repo_path,
+        None => !card.use_worktree.unwrap_or(project.use_worktrees),
+    }
 }
 
 /// The card whose branch is checked out in the project folder (it ran there,
 /// without a worktree) and isn't Done yet. No other card may start in the
-/// folder until it's approved, moved to Done, discarded or deleted.
+/// folder until it's approved, moved to Done, discarded or deleted. Any card
+/// can hold it, whatever the project's default.
 pub fn folder_holder<'a>(project: &Project, cards: &'a [Card]) -> Option<&'a Card> {
     cards.iter().find(|c| {
         c.project_id == project.id
@@ -174,10 +179,10 @@ pub fn folder_held(holder: &str) -> String {
     format!("{holder} is using the project folder. Approve it, move it to Done or discard its changes first.")
 }
 
-/// Whether `card` may have the project folder: the project uses worktrees, or
-/// nobody else holds it.
+/// Whether `card` may start as far as the project folder goes: it works in
+/// its own worktree, or nobody else holds the folder.
 pub fn folder_free(project: &Project, card: &Card, cards: &[Card]) -> bool {
-    project.use_worktrees || folder_holder(project, cards).is_none_or(|h| h.id == card.id)
+    !uses_folder(project, card) || folder_holder(project, cards).is_none_or(|h| h.id == card.id)
 }
 
 /// Whether one more agent may start in this project now, within both limits.
@@ -212,18 +217,27 @@ pub fn plan_starts(input: &SchedulerInput) -> Vec<String> {
     };
     queued.sort_by_key(|c| rank(c));
 
+    // Projects whose folder a card in this pass is about to take: it isn't
+    // the holder until it starts.
+    let mut folder_taken: HashSet<&str> = HashSet::new();
     let mut starts = Vec::new();
     for card in queued {
         if global_free <= 0 {
             break;
         }
+        let project = projects[card.project_id.as_str()];
+        let in_folder = uses_folder(project, card);
         let free = project_free.get_mut(card.project_id.as_str()).expect("filtered above");
         if *free <= 0
-            || !folder_free(projects[card.project_id.as_str()], card, &input.cards)
+            || (in_folder && folder_taken.contains(project.id.as_str()))
+            || !folder_free(project, card, &input.cards)
             || !gate_open(card, &by_id, &input.cards)
             || !waiting_on(card, &input.cards).is_empty()
         {
             continue;
+        }
+        if in_folder {
+            folder_taken.insert(project.id.as_str());
         }
         *free -= 1;
         global_free -= 1;

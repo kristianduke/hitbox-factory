@@ -378,6 +378,11 @@ export type Card = {
 	batchId: string | null,
 	model: string | null,
 	effort: string | null,
+	/**
+	 *  Where it works: true its own worktree, false the project folder, None
+	 *  the project's `use_worktrees`. Fixed once it starts (`worktree_path`).
+	 */
+	useWorktree: boolean | null,
 	budgetUsd: number | null,
 	status: CardStatus,
 	position: number,
@@ -441,6 +446,8 @@ export type CardPatch_Deserialize = {
 	dependsOn?: string[] | null,
 	model?: string | null,
 	effort?: string | null,
+	/**  Refused once the card has started. */
+	useWorktree?: boolean | null,
 	budgetUsd?: number | null,
 };
 
@@ -457,6 +464,8 @@ export type CardPatch_Serialize = {
 	dependsOn: string[] | null,
 	model?: string | null,
 	effort?: string | null,
+	/**  Refused once the card has started. */
+	useWorktree?: boolean | null,
 	budgetUsd?: number | null,
 };
 
@@ -535,7 +544,7 @@ export type CleanFor =
  */
 "merge" | 
 /**
- *  Starting a card without worktrees: on whatever branch is checked out,
+ *  Starting a card in the project folder: on whatever branch is checked out,
  *  untracked files included (the agent must never start on them).
  */
 "start";
@@ -598,6 +607,11 @@ export type DraftCard = {
 	priority: CardPriority,
 	/**  "sonnet", "opus" or "haiku"; None keeps the project default. */
 	model: string | null,
+	/**
+	 *  Where it works, only when it differs from the project's default
+	 *  (true its own worktree, false the project folder); None keeps the default.
+	 */
+	useWorktree: boolean | null,
 	prompt: string,
 	details: string,
 	acceptance: string[],
@@ -712,6 +726,8 @@ export type NewCard = {
 	dependsOn?: string[] | null,
 	model?: string | null,
 	effort?: string | null,
+	/**  None follows the project's `use_worktrees`. */
+	useWorktree?: boolean | null,
 	budgetUsd?: number | null,
 	/**  Defaults to Backlog. */
 	status?: CardStatus | null,

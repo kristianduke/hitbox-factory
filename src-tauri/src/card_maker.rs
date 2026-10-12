@@ -118,7 +118,7 @@ fn write(
         request_id,
         SpendSource::CardMaker,
     )?;
-    parse_drafts(&result["structured_output"], &cards)
+    parse_drafts(&result["structured_output"], &cards, project.use_worktrees)
         .ok_or_else(|| AppError::Other(format!("Generate didn't write a card: {}.", failure(&result))))
 }
 
@@ -472,6 +472,9 @@ struct RawCard {
     priority: Value,
     #[serde(default)]
     model: Value,
+    /// "worktree" or "folder".
+    #[serde(default)]
+    place: Value,
     #[serde(default)]
     prompt: String,
     #[serde(default)]
@@ -490,12 +493,14 @@ struct RawCard {
 
 /// The agent's answer, tidied: unknown kinds and priorities fall back to the
 /// defaults, a model other than Haiku, Sonnet or Opus is dropped (the project
-/// default stands), blanks go, and a "split" of fewer than two cards isn't
+/// default stands), so is a place that matches the project's default
+/// (`use_worktrees`), blanks go, and a "split" of fewer than two cards isn't
 /// one. Dependencies on `cards` are looked up by code (unknown codes go); a
 /// split card keeps only those on earlier cards of the split.
-pub fn parse_drafts(v: &Value, cards: &[Card]) -> Option<CardDrafts> {
+pub fn parse_drafts(v: &Value, cards: &[Card], use_worktrees: bool) -> Option<CardDrafts> {
     let raw: RawDrafts = serde_json::from_value(v.clone()).ok()?;
-    let mut card = tidy(raw.card, cards)?;
+    let tidy = |c: RawCard| tidy(c, cards, use_worktrees);
+    let mut card = tidy(raw.card)?;
     // One card on its own has no split to depend on.
     card.depends_on_split.clear();
 
@@ -504,7 +509,7 @@ pub fn parse_drafts(v: &Value, cards: &[Card]) -> Option<CardDrafts> {
     let mut position = vec![None; raw.split.len()];
     let mut split: Vec<DraftCard> = Vec::new();
     for (i, c) in raw.split.into_iter().enumerate() {
-        if let Some(d) = tidy(c, cards) {
+        if let Some(d) = tidy(c) {
             position[i] = Some(split.len() as i32);
             split.push(d);
         }
@@ -526,7 +531,7 @@ pub fn parse_drafts(v: &Value, cards: &[Card]) -> Option<CardDrafts> {
 }
 
 /// The card, with its `depends_on_split` still as the agent counted it (from 1).
-fn tidy(c: RawCard, cards: &[Card]) -> Option<DraftCard> {
+fn tidy(c: RawCard, cards: &[Card], use_worktrees: bool) -> Option<DraftCard> {
     let title = c.title.trim().to_string();
     if title.is_empty() {
         return None;
@@ -551,6 +556,12 @@ fn tidy(c: RawCard, cards: &[Card]) -> Option<DraftCard> {
         kind: serde_json::from_value(c.kind).unwrap_or(CardKind::Feature),
         priority: serde_json::from_value(c.priority).unwrap_or(CardPriority::Normal),
         model: c.model.as_str().filter(|m| matches!(*m, "sonnet" | "opus" | "haiku")).map(str::to_string),
+        use_worktree: match c.place.as_str() {
+            Some("worktree") => Some(true),
+            Some("folder") => Some(false),
+            _ => None,
+        }
+        .filter(|&w| w != use_worktrees),
         prompt: c.prompt.trim().to_string(),
         details: c.details.trim().to_string(),
         acceptance: lines(c.acceptance),

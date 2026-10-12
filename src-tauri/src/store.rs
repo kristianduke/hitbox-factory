@@ -368,7 +368,7 @@ pub fn reorder_checkpoints(db: &Connection, project_id: &str, ids: &[String]) ->
 
 const CARD_COLS: &str = "c.id, c.project_id, c.number, p.key, c.title, c.kind, c.prompt, c.details, c.acceptance, c.tags, \
      c.checkpoint_id, c.model, c.effort, c.budget_usd, c.status, c.position, c.branch, c.worktree_path, \
-     c.session_id, c.created_at, c.updated_at, c.priority, c.batch_id, c.merged_commit";
+     c.session_id, c.created_at, c.updated_at, c.priority, c.batch_id, c.merged_commit, c.use_worktree";
 
 fn card_row(r: &Row) -> rusqlite::Result<Card> {
     let number: i32 = r.get(2)?;
@@ -390,6 +390,7 @@ fn card_row(r: &Row) -> rusqlite::Result<Card> {
         batch_id: r.get(22)?,
         model: r.get(11)?,
         effort: r.get(12)?,
+        use_worktree: r.get(24)?,
         budget_usd: r.get(13)?,
         status: dec(r.get(14)?)?,
         position: r.get(15)?,
@@ -549,8 +550,8 @@ pub fn create_card(db: &Connection, project_id: &str, input: NewCard) -> AppResu
     let t = now();
     tx.execute(
         "INSERT INTO cards (id, project_id, number, title, kind, prompt, details, acceptance, tags, checkpoint_id,
-                            model, effort, budget_usd, status, position, created_at, updated_at, priority)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16, ?17)",
+                            model, effort, budget_usd, status, position, created_at, updated_at, priority, use_worktree)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16, ?17, ?18)",
         params![
             id,
             project_id,
@@ -568,7 +569,8 @@ pub fn create_card(db: &Connection, project_id: &str, input: NewCard) -> AppResu
             enc(&status),
             position,
             t,
-            enc(&input.priority.unwrap_or(CardPriority::Normal))
+            enc(&input.priority.unwrap_or(CardPriority::Normal)),
+            input.use_worktree
         ],
     )?;
     if let Some(deps) = &input.depends_on {
@@ -614,6 +616,16 @@ pub fn update_card(db: &Connection, id: &str, p: CardPatch) -> AppResult<Card> {
     }
     if let Some(v) = p.effort {
         sets.push(("effort", v.map(V::Text).unwrap_or(V::Null)))
+    }
+    if let Some(v) = p.use_worktree {
+        // A started card keeps the place it started in, until its work is discarded.
+        if v != current.use_worktree && current.worktree_path.is_some() {
+            return Err(AppError::Invalid(format!(
+                "{} has started, so where it works is fixed. Discard its changes to change it.",
+                current.code
+            )));
+        }
+        sets.push(("use_worktree", v.map(|b| V::Integer(b as i64)).unwrap_or(V::Null)))
     }
     if let Some(v) = p.budget_usd {
         sets.push(("budget_usd", v.map(V::Real).unwrap_or(V::Null)))

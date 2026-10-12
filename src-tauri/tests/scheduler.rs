@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use hitbox_factory_lib::models::*;
-use hitbox_factory_lib::scheduler::{folder_free, has_slot, plan_starts, waiting_on, SchedulerInput};
+use hitbox_factory_lib::scheduler::{folder_free, has_slot, plan_starts, uses_folder, waiting_on, SchedulerInput};
 
 fn project(id: &str, max: i32) -> Project {
     Project {
@@ -61,6 +61,7 @@ fn card(id: &str, project: &str, status: CardStatus, checkpoint: Option<&str>, p
         batch_id: None,
         model: None,
         effort: None,
+        use_worktree: None,
         budget_usd: None,
         status,
         position,
@@ -274,14 +275,74 @@ fn in_folder(mut c: Card) -> Card {
 
 #[test]
 fn without_worktrees_one_agent_runs_whatever_the_limit() {
-    let running = |r: &[(&str, i32)]| r.iter().map(|(p, n)| (p.to_string(), *n)).collect::<HashMap<_, _>>();
     let p = without_worktrees("p", 4);
-    assert!(has_slot(4, &p, &running(&[])));
-    assert!(!has_slot(4, &p, &running(&[("p", 1)])));
-
     let cards = vec![card("a", "p", Queued, None, 0), card("b", "p", Queued, None, 1)];
+    // Both want the folder: only the first gets it in one pass.
     assert_eq!(plan_starts(&input(vec![p.clone()], vec![], cards.clone(), 4, &[])), vec!["a".to_string()]);
-    assert!(plan_starts(&input(vec![p], vec![], cards, 4, &[("p", 1)])).is_empty());
+
+    // Once it runs there, it holds the folder.
+    let mut running = cards;
+    running[0] = in_folder(card("a", "p", Running, None, 0));
+    assert!(plan_starts(&input(vec![p], vec![], running, 4, &[("p", 1)])).is_empty());
+}
+
+/// A card that chose where it works.
+fn choosing(mut c: Card, use_worktree: bool) -> Card {
+    c.use_worktree = Some(use_worktree);
+    c
+}
+
+#[test]
+fn a_card_follows_its_own_choice_then_the_project() {
+    let (on, off) = (project("p", 4), without_worktrees("p", 4));
+    let unset = card("a", "p", Queued, None, 0);
+    assert!(!uses_folder(&on, &unset));
+    assert!(uses_folder(&off, &unset));
+    assert!(uses_folder(&on, &choosing(unset.clone(), false)));
+    assert!(!uses_folder(&off, &choosing(unset.clone(), true)));
+
+    // A started card keeps the place it started in, whatever it says now.
+    assert!(uses_folder(&on, &choosing(in_folder(unset.clone()), true)));
+    let mut in_worktree = choosing(unset, false);
+    in_worktree.worktree_path = Some("C:/data/worktrees/p/a".into());
+    assert!(!uses_folder(&off, &in_worktree));
+}
+
+#[test]
+fn worktree_cards_run_alongside_one_folder_card() {
+    let p = project("p", 3);
+    let cards = vec![
+        choosing(card("f1", "p", Queued, None, 0), false),
+        choosing(card("f2", "p", Queued, None, 1), false),
+        card("w1", "p", Queued, None, 2),
+        card("w2", "p", Queued, None, 3),
+    ];
+    // One folder card, and worktree cards up to the limit; the folder card counts.
+    assert_eq!(plan_starts(&input(vec![p.clone()], vec![], cards.clone(), 8, &[])), vec!["f1", "w1", "w2"]);
+
+    // f1 holds the folder (here in Review): f2 waits, worktree cards keep starting.
+    let mut cards = cards;
+    cards[0] = choosing(in_folder(card("f1", "p", Review, None, 0)), false);
+    assert!(!folder_free(&p, &cards[1], &cards));
+    assert!(folder_free(&p, &cards[2], &cards));
+    assert_eq!(plan_starts(&input(vec![p.clone()], vec![], cards.clone(), 8, &[])), vec!["w1", "w2"]);
+
+    // Approved: f2 may have the folder.
+    cards[0].status = Done;
+    assert_eq!(plan_starts(&input(vec![p], vec![], cards, 8, &[])), vec!["f2", "w1", "w2"]);
+}
+
+#[test]
+fn without_worktrees_a_worktree_card_runs_alongside_the_folder() {
+    let p = without_worktrees("p", 2);
+    let cards = vec![
+        in_folder(card("a", "p", Running, None, 0)),
+        card("b", "p", Queued, None, 1),
+        choosing(card("c", "p", Queued, None, 2), true),
+    ];
+    assert_eq!(plan_starts(&input(vec![p.clone()], vec![], cards.clone(), 8, &[("p", 1)])), vec!["c"]);
+    // The folder card counts toward the project's limit.
+    assert!(plan_starts(&input(vec![p], vec![], cards, 8, &[("p", 2)])).is_empty());
 }
 
 #[test]

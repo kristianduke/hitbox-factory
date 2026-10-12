@@ -429,7 +429,7 @@ pub fn start_card(app: AppHandle, state: State<AppState>, card_id: String) -> Ap
         let settings = run_store::get_settings(&db)?;
         let has_slot = crate::scheduler::has_slot(settings.max_concurrent, &project, &state.runner.running_by_project());
         let cards = store::list_cards(&db, &card.project_id)?;
-        // Without worktrees, a card still holding the project folder keeps the slot.
+        // A folder card waits while another card still holds the project folder.
         let holder = (!crate::scheduler::folder_free(&project, &card, &cards))
             .then(|| crate::scheduler::folder_holder(&project, &cards).map(|h| h.code.clone()))
             .flatten();
