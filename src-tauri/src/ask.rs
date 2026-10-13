@@ -7,14 +7,18 @@
 //! (`store::start_ask_turn`); the conversation keeps the agent's session, and
 //! the next question `--resume`s it, so the agent sees the thread. Each turn
 //! is saved once it settles, cancelled and failed ones included.
+//!
+//! The project's cards aren't in the prompt: each question gets a fresh
+//! snapshot of them as files (`cards_snapshot`) that the agent reads only
+//! when the question is about the cards.
 
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
-use crate::card_maker;
 use crate::commands::AppState;
 use crate::error::{AppError, AppResult};
 use crate::models::{AskTurn, Project};
+use crate::{card_maker, cards_snapshot};
 use crate::{prompt, store};
 
 /// Answer `question` in `conversation_id`, made if it's new, continuing its
@@ -78,17 +82,26 @@ fn answer(
     edit: bool,
 ) -> AppResult<(String, Option<String>)> {
     let text = prompt::ask_prompt(project, question);
+    // Fresh for each question, gone when it settles. Without one (temp folder
+    // unwritable) Ask still answers about the code.
+    let cards = {
+        let state = app.state::<AppState>();
+        let db = state.db()?;
+        cards_snapshot::write(&db, &project.id).ok()
+    };
+    let cards_dir = cards.as_ref().map(|c| c.dir());
     let session = card_maker::Session::Keep(session_id.filter(|s| !s.is_empty()));
     let result = card_maker::ask_in_session(
         app,
         project,
         None,
-        &prompt::ask_rules(edit),
+        &prompt::ask_rules(edit, cards_dir),
         &text,
         request_id,
         session,
         crate::run_store::SpendSource::Ask,
         edit,
+        cards_dir,
     )?;
     let answer = answer_or_why(&result).map_err(|why| AppError::Other(format!("Claude didn't answer: {why}.")))?;
     let session_id = result["session_id"].as_str().filter(|s| !s.is_empty()).map(str::to_string);

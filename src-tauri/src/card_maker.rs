@@ -135,7 +135,7 @@ pub(crate) fn ask(
     request_id: &str,
     source: SpendSource,
 ) -> AppResult<Value> {
-    ask_in_session(app, project, schema, rules, text, request_id, Session::None, source, false)
+    ask_in_session(app, project, schema, rules, text, request_id, Session::None, source, false, None)
 }
 
 /// Whether a `claude -p` keeps its session, and which one it picks up.
@@ -148,8 +148,9 @@ pub enum Session<'a> {
     Keep(Option<&'a str>),
 }
 
-/// `ask`, optionally keeping the session so the next call can resume it, and
-/// optionally letting the agent edit files (never the shell).
+/// `ask`, optionally keeping the session so the next call can resume it,
+/// optionally letting the agent edit files (never the shell), and optionally
+/// letting it read one folder outside the repository.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ask_in_session(
     app: &AppHandle,
@@ -161,6 +162,7 @@ pub(crate) fn ask_in_session(
     session: Session,
     source: SpendSource,
     allow_edits: bool,
+    read_only_dir: Option<&Path>,
 ) -> AppResult<Value> {
     let state = app.state::<AppState>();
     let settings = run_store::get_settings(&*state.db()?)?;
@@ -176,6 +178,7 @@ pub(crate) fn ask_in_session(
         budget_cap: remaining,
         allow_edits,
         git_reads: false,
+        read_only_dir,
     };
     let mut cmd = command_in(&claude, &call, session);
     runner::set_billing_env(&mut cmd, api_key.as_deref());
@@ -201,6 +204,9 @@ pub struct Call<'a> {
     /// The few git commands that only read history (`git log`, `git show`,
     /// `git diff`...) allowed, and no other shell.
     pub git_reads: bool,
+    /// A folder outside the repository it may read (`--add-dir`) but never
+    /// write, even with edits allowed: Ask's cards snapshot.
+    pub read_only_dir: Option<&'a Path>,
 }
 
 /// The `claude -p` that `ask` runs: in the repository, reading only. Whatever
@@ -233,6 +239,7 @@ pub fn read_only_command_in(
             budget_cap,
             allow_edits: false,
             git_reads: false,
+            read_only_dir: None,
         },
         session,
     )
@@ -261,6 +268,9 @@ pub fn command_in(claude: &Path, call: &Call, session: Session) -> Command {
         // Unwritable temp folder: inline still works for short rules.
         Err(_) => cmd.args(["--append-system-prompt", call.rules]),
     };
+    if let Some(dir) = call.read_only_dir {
+        cmd.arg("--add-dir").arg(dir);
+    }
     cmd.args(["--permission-mode", "dontAsk", "--strict-mcp-config"]);
     match session {
         Session::None => {
@@ -282,15 +292,19 @@ pub fn command_in(claude: &Path, call: &Call, session: Session) -> Command {
     } else {
         denied.insert(0, "Bash");
     }
+    // Deny rules beat allow rules, so the folder stays read-only with edits
+    // on. An `Edit(path)` rule covers every file-editing tool.
+    let mut guarded: Option<String> = None;
     if call.allow_edits {
         allowed.extend(EDITS);
+        guarded = call.read_only_dir.map(|dir| format!("Edit({})", crate::cards_snapshot::rule_path(dir)));
     } else {
         denied.extend(EDITS);
     }
     if !allowed.is_empty() {
         cmd.arg("--allowedTools").args(allowed);
     }
-    cmd.arg("--disallowedTools").args(denied);
+    cmd.arg("--disallowedTools").args(denied).args(guarded);
     cmd
 }
 
