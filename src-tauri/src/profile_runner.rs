@@ -216,6 +216,7 @@ impl Host for AppHandle {
             budget_cap: lower(budget_usd, remaining),
             allow_edits,
             git_reads: true,
+            read_only_dir: None,
         };
         let mut cmd = card_maker::command(&claude, &call);
         runner::set_billing_env(&mut cmd, api_key.as_deref());

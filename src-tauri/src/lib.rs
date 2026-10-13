@@ -2,6 +2,7 @@ mod commands;
 // Public for the integration tests in `tests/`.
 pub mod ask;
 pub mod card_maker;
+pub mod cards_snapshot;
 pub mod db;
 pub mod diff;
 pub mod docs;

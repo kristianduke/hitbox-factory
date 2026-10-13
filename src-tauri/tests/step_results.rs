@@ -61,6 +61,7 @@ fn a_claude_step_reads_only_unless_it_may_edit() {
         budget_cap: Some(0.75),
         allow_edits: false,
         git_reads: true,
+        read_only_dir: None,
     };
     let cmd = command(Path::new("claude"), &call);
     assert_eq!(cmd.get_current_dir(), Some(Path::new("C:/game/worktree")));
@@ -106,6 +107,7 @@ fn a_claude_step_is_told_how_its_git_calls_get_through() {
         budget_cap: None,
         allow_edits: false,
         git_reads: true,
+        read_only_dir: None,
     };
     let allowed = tools(&args(&call), "--allowedTools");
     let reads = ["log", "show", "diff", "status", "describe", "rev-parse"];

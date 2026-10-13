@@ -84,6 +84,7 @@ pub fn review(app: &AppHandle, card_id: &str) -> AppResult<CardReview> {
             budget_cap: remaining,
             allow_edits: false,
             git_reads: true,
+            read_only_dir: None,
         },
     );
     runner::set_billing_env(&mut cmd, api_key.as_deref());
