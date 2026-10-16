@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bot, ChevronRight, CircleAlert, Info, Send, User } from 'lucide-react'
+import { Bot, CircleAlert, Info, Send, User } from 'lucide-react'
 import type { ThreadEntry } from '../../bindings'
 import { cx } from '../../lib/cx'
 import { Button } from '../ui/Button'
 import { fieldClass } from '../ui/Field'
 import { Markdown } from '../ui/Markdown'
+import { TabPanel, Tabs } from '../ui/Tabs'
 import { AgentReport } from './AgentReport'
 import { formatAgo } from './format'
 import { isAsking, whyWaiting } from './waiting'
@@ -38,10 +39,14 @@ const composerCopy: Record<ComposerMode | 'resume', { label: string; placeholder
  * sending work back from Review. Clicking one of a question's options drops it
  * into the answer.
  *
- * In `answer` mode (a card in Needs input) what it waits on sits right above
- * the reply box, with older entries folded away: the agent's questions, or,
- * when the run ended without finishing, why. Then the box offers to resume
- * rather than answer.
+ * The thread is split into turns, one tab each: a turn starts with a prompt
+ * (an answer or review note; the first run has none) and holds the reports and
+ * app notes up to the next one. It opens on the latest turn and follows new
+ * ones unless an older one was picked. One turn shows no tabs.
+ *
+ * In `answer` mode (a card in Needs input) what it waits on sits in the latest
+ * turn: the agent's questions, or, when the run ended without finishing, why.
+ * Then the box offers to resume rather than answer.
  *
  * `composer.insert` adds text to the box from outside (AI review findings into
  * Request changes): each new `key` appends its `text` once.
@@ -62,7 +67,8 @@ export function Conversation({
   now?: number
 }) {
   const [text, setText] = useState('')
-  const [showEarlier, setShowEarlier] = useState(false)
+  // The turn the user picked; null follows the latest.
+  const [picked, setPicked] = useState<string | null>(null)
   const boxRef = useRef<HTMLTextAreaElement>(null)
   const insert = composer?.insert
   const [inserted, setInserted] = useState(insert?.key)
@@ -78,10 +84,11 @@ export function Conversation({
   const waiting = composer?.mode === 'answer' ? whyWaiting(thread) : null
   const asking = isAsking(waiting)
   const copy = composer ? composerCopy[composer.mode === 'answer' && !asking ? 'resume' : composer.mode] : null
-  const split = waiting ? thread.indexOf(waiting) : 0
-  const earlier = thread.slice(0, split)
+  const turns = groupTurns(thread)
+  const latest = turns[turns.length - 1]
+  const shown = turns.find((t) => t.id === picked) ?? latest
   // Options are only pickable on the latest report, and only while answering.
-  const lastReport = [...thread].reverse().find((e) => e.kind === 'report')
+  const lastReport = latest && [...latest.entries].reverse().find((e) => e.kind === 'report')
 
   // Agents ask long questions, so an answer refers to them by number, the
   // resumed agent sees its questions numbered the same way.
@@ -99,29 +106,31 @@ export function Conversation({
         <p className="text-xs text-fg-faint">Nothing yet. Start the card to see the agent’s reports.</p>
       )}
 
-      {earlier.length > 0 && (
-        <button
-          type="button"
-          aria-expanded={showEarlier}
-          onClick={() => setShowEarlier((v) => !v)}
-          className="flex items-center gap-1 self-start text-xs text-fg-faint transition-colors hover:text-fg-muted"
-        >
-          <ChevronRight size={13} strokeWidth={1.75} aria-hidden="true" className={cx('transition-transform', showEarlier && 'rotate-90')} />
-          {showEarlier ? 'Hide earlier' : `${earlier.length} earlier`}
-        </button>
+      {turns.length > 1 && (
+        <Tabs
+          id="conversation-turns"
+          label="Turns"
+          items={turns.map((t) => ({ id: t.id, label: t.label }))}
+          value={shown.id}
+          onChange={(id) => setPicked(id === latest.id ? null : id)}
+        />
       )}
 
-      {(showEarlier ? thread : thread.slice(split)).map((e) =>
-        e === waiting && !asking ? (
-          <Stopped key={e.id} entry={e} now={now} />
-        ) : (
-          <Entry
-            key={e.id}
-            entry={e}
-            now={now}
-            onPickOption={composer?.mode === 'answer' && e.id === lastReport?.id ? pick : undefined}
-          />
-        ),
+      {shown && (
+        <TabPanel tabs="conversation-turns" id={shown.id} selected className="flex flex-col gap-3">
+          {shown.entries.map((e) =>
+            e === waiting && !asking ? (
+              <Stopped key={e.id} entry={e} now={now} />
+            ) : (
+              <Entry
+                key={e.id}
+                entry={e}
+                now={now}
+                onPickOption={composer?.mode === 'answer' && e.id === lastReport?.id ? pick : undefined}
+              />
+            ),
+          )}
+        </TabPanel>
       )}
 
       {composer && copy && (
@@ -164,6 +173,27 @@ export function Conversation({
       )}
     </div>
   )
+}
+
+interface Turn {
+  id: string
+  label: string
+  entries: ThreadEntry[]
+}
+
+/** Splits a thread at each prompt (answer or review note) into turns. */
+function groupTurns(thread: ThreadEntry[]): Turn[] {
+  const groups: ThreadEntry[][] = []
+  for (const e of thread) {
+    const prompt = e.kind === 'answer' || e.kind === 'review'
+    if (prompt || groups.length === 0) groups.push([e])
+    else groups[groups.length - 1].push(e)
+  }
+  return groups.map((entries, i) => {
+    const first = entries[0]
+    const hint = first.kind === 'answer' ? ' answer' : first.kind === 'review' ? ' changes' : ''
+    return { id: first.id, label: `${i + 1}${hint}`, entries }
+  })
 }
 
 /** Why a run ended without finishing, on a card waiting on you. */
