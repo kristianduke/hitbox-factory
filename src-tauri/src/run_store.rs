@@ -392,6 +392,13 @@ pub fn finish_review(db: &Connection, id: &str, o: ReviewOutcome) -> AppResult<C
     get_review(db, id)
 }
 
+/// Say why an Auto-review that passed didn't merge after all (approving
+/// failed, say on uncommitted changes in the project folder).
+pub fn set_review_not_merged(db: &Connection, id: &str, not_merged: &str) -> AppResult<CardReview> {
+    db.execute("UPDATE card_reviews SET not_merged = ?1 WHERE id = ?2", params![not_merged, id])?;
+    get_review(db, id)
+}
+
 /// Reviews left running by a previous app session: their processes went with it.
 pub fn sweep_orphaned_reviews(db: &Connection) -> AppResult<()> {
     db.execute(

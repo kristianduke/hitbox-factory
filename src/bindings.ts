@@ -949,6 +949,11 @@ export type Project = {
 	 *  Off: it only ever drafts cards for the project default.
 	 */
 	cardMakerFolder: boolean,
+	/**
+	 *  A card whose run lands in Review is Auto-reviewed straight away: the
+	 *  AI review, then Approve & merge if it passes. Off: it waits.
+	 */
+	autoReview: boolean,
 	createdAt: number,
 	updatedAt: number,
 };
@@ -978,6 +983,7 @@ export type ProjectPatch_Deserialize = {
 	reviewInstructions?: string | null,
 	favourite?: boolean | null,
 	cardMakerFolder?: boolean | null,
+	autoReview?: boolean | null,
 };
 
 /**  A partial update: only the fields present change. */
@@ -1002,6 +1008,7 @@ export type ProjectPatch_Serialize = {
 	reviewInstructions: string | null,
 	favourite: boolean | null,
 	cardMakerFolder: boolean | null,
+	autoReview: boolean | null,
 };
 
 export type ProjectSummary = {

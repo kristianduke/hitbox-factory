@@ -339,6 +339,8 @@ pub fn migrations() -> Migrations<'static> {
         ),
         // Whether the Card Maker may suggest the project folder as a card's place.
         M::up("ALTER TABLE projects ADD COLUMN card_maker_folder INTEGER NOT NULL DEFAULT 0;"),
+        // Auto-review every card that lands in Review. Off: they wait for a person.
+        M::up("ALTER TABLE projects ADD COLUMN auto_review INTEGER NOT NULL DEFAULT 0;"),
     ])
 }
 

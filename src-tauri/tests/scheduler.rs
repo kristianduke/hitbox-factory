@@ -27,6 +27,7 @@ fn project(id: &str, max: i32) -> Project {
         review_instructions: String::new(),
         favourite: false,
         card_maker_folder: false,
+        auto_review: false,
         created_at: 0.0,
         updated_at: 0.0,
     }

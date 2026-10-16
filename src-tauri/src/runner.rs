@@ -825,7 +825,8 @@ fn finalize(app: &AppHandle, run: &Run, finished: Option<TranscriptItem>, exit: 
     let _ = run_store::finish_run(&db, &run.id, status, usage.as_ref(), report.as_ref(), error.as_deref());
     let _ = run_store::set_card_status(&db, &run.card_id, card_status);
     let _ = run_store::add_thread(&db, &run.card_id, Some(&run.id), thread.0, &thread.1, report.as_ref());
-    let project_name = store::get_project(&db, &run.project_id).map(|p| p.name).unwrap_or_default();
+    let project = store::get_project(&db, &run.project_id).ok();
+    let project_name = project.as_ref().map(|p| p.name.clone()).unwrap_or_default();
     drop(db);
 
     if finished.is_none() && !stop_requested {
@@ -836,6 +837,9 @@ fn finalize(app: &AppHandle, run: &Run, finished: Option<TranscriptItem>, exit: 
     if !stop_requested {
         notify_attention(app, run, status, report.as_ref(), &project_name);
         sound_attention(app, status);
+    }
+    if card_status == CardStatus::Review && project.is_some_and(|p| p.auto_review) {
+        crate::reviewer::auto_review_in_background(app, &run.card_id);
     }
     // A slot just freed up, and a card reaching Review can complete nothing,
     // but approval (which can) kicks too.
