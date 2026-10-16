@@ -16,6 +16,7 @@ pub mod plan_usage;
 pub mod profile_maker;
 pub mod profile_runner;
 pub mod profile_store;
+pub mod project_type;
 pub mod prompt;
 pub mod reviewer;
 pub mod run_store;

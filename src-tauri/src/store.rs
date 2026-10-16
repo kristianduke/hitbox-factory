@@ -5,9 +5,11 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::collections::HashMap;
+use std::path::Path;
 
 use crate::error::{AppError, AppResult};
 use crate::models::*;
+use crate::project_type::ProjectType;
 
 pub fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
@@ -98,7 +100,9 @@ pub fn get_project(db: &Connection, id: &str) -> AppResult<Project> {
 pub fn project_summaries(db: &Connection) -> AppResult<Vec<ProjectSummary>> {
     let mut by_project: HashMap<String, StatusCounts> = HashMap::new();
     let mut activity: HashMap<String, f64> = HashMap::new();
+    let mut types: HashMap<String, Option<ProjectType>> = HashMap::new();
     for p in list_projects(db)? {
+        types.insert(p.id.clone(), crate::project_type::detect(Path::new(&p.repo_path)));
         activity.insert(p.id.clone(), p.updated_at);
         by_project.insert(p.id, StatusCounts::default());
     }
@@ -133,7 +137,8 @@ pub fn project_summaries(db: &Connection) -> AppResult<Vec<ProjectSummary>> {
         .into_iter()
         .map(|(project_id, counts)| {
             let last_activity = activity.get(&project_id).copied().unwrap_or_default();
-            ProjectSummary { project_id, counts, last_activity }
+            let project_type = types.get(&project_id).copied().flatten();
+            ProjectSummary { project_id, counts, last_activity, project_type }
         })
         .collect())
 }

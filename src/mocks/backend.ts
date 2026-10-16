@@ -41,6 +41,7 @@ import type {
   RunEventRecord,
   Settings,
   StartOutcome,
+  ProjectType,
   StatusCounts,
   ThreadEntry,
   TranscriptItem,
@@ -74,6 +75,8 @@ export class MockBackend {
   github: GithubStatus = { installed: true, login: 'hitbox-dev' }
   githubRepos: GithubRepo[] = []
   remotes = new Map<string, RemoteInfo>()
+  /** The type the backend would detect in each project's folder; none if absent. */
+  projectTypes = new Map<string, ProjectType>()
   /** What the update feed offers; null = up to date. Updates are off unless `updates` is set. */
   update: UpdateInfo | null = null
   updates = false
@@ -293,7 +296,7 @@ export class MockBackend {
           counts[key]++
         }
         const lastActivity = Math.max(p.updatedAt, ...this.cards.filter((c) => c.projectId === p.id).map((c) => c.updatedAt))
-        return { projectId: p.id, counts, lastActivity }
+        return { projectId: p.id, counts, lastActivity, projectType: this.projectTypes.get(p.id) ?? null }
       }),
     open_in_terminal: ({ id }: Args) => {
       this.terminals.push(id as string)
@@ -1606,6 +1609,8 @@ export function seedDemo(b: MockBackend) {
   }
   const tools: Project = { ...project, id: 'tools', name: 'Level Tools', key: 'LVL', repoPath: 'C:\\Projects\\LevelTools', brief: '' }
   b.projects.push(project, tools)
+  b.projectTypes.set(project.id, 'unity')
+  b.projectTypes.set(tools.id, 'web')
   b.remotes.set(project.id, { url: 'https://github.com/hitbox-dev/fighter.git', github: 'hitbox-dev/fighter', unpushed: 2 })
   b.docs.set(project.id, {
     'README.md': [

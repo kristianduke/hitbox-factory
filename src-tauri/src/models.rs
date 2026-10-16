@@ -492,6 +492,8 @@ pub struct ProjectSummary {
     /// The newest card or run change, or the project's own `updated_at` if none is newer.
     #[specta(type = specta_typescript::Number)]
     pub last_activity: f64,
+    /// Read from the repository folder each time; `None` if unrecognised or the folder is gone.
+    pub project_type: Option<crate::project_type::ProjectType>,
 }
 
 // ------------------------------------------------------------------ runs

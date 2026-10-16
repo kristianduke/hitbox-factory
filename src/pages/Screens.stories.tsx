@@ -50,6 +50,9 @@ export const Projects: Story = {
     // One row per project, each with its last modified label.
     await expect(page().getAllByRole('heading', { level: 2 })).toHaveLength(2)
     await expect(page().getAllByRole('time')).toHaveLength(2)
+    // Fighter is Unity, Level Tools is Web.
+    await expect(page().getByText('Unity')).toBeInTheDocument()
+    await expect(page().getByText('Web')).toBeInTheDocument()
   },
 }
 
@@ -71,6 +74,8 @@ export const ProjectsRowStates: Story = {
     await expect(long).toHaveAttribute('title', expect.stringContaining('Fighting Game Experiments'))
     const quiet = page().getByText('Quiet Project').closest('a')!
     await expect(within(quiet).queryByRole('img')).toBeNull()
+    // No marker files, no badge.
+    await expect(within(quiet).queryByText(/^(Web|Unity)$/)).toBeNull()
   },
 }
 
