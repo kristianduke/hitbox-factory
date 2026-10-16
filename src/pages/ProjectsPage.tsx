@@ -184,13 +184,8 @@ function ProjectRow({
         e.preventDefault()
         onMenu(menuPoint(e))
       }}
-      className="fade-in group relative flex h-20 items-stretch border border-line bg-canvas/60 transition-colors duration-200 hover:border-line-strong hover:bg-raised/60"
+      className="fade-in flex h-20 items-stretch border border-line bg-canvas/60 transition-colors duration-200 hover:border-line-strong hover:bg-raised/60"
     >
-      {/* The house tile sweep: a sliver at rest, the full width on hover. */}
-      <span
-        aria-hidden="true"
-        className="absolute -top-px left-0 h-0.5 w-1 bg-accent transition-[width] duration-300 ease-out group-hover:w-full"
-      />
       <div className="flex w-12 shrink-0 items-center justify-center">
         <IconButton
           label={`Favourite ${project.name}`}
