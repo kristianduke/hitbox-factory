@@ -12,6 +12,11 @@ export const commands = {
 	getProject: (id: string) => typedError<Project, ErrorPayload>(__TAURI_INVOKE("get_project", { id })),
 	createProject: (input: NewProject) => typedError<Project, ErrorPayload>(__TAURI_INVOKE("create_project", { input })),
 	updateProject: (id: string, patch: ProjectPatch_Deserialize) => typedError<Project, ErrorPayload>(__TAURI_INVOKE("update_project", { id, patch })),
+	/**
+	 *  Open a terminal at the project's folder: Windows Terminal if it's
+	 *  installed, a plain console window if not.
+	 */
+	openInTerminal: (id: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("open_in_terminal", { id })),
 	deleteProject: (id: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("delete_project", { id })),
 	inspectRepo: (path: string) => typedError<RepoInfo, ErrorPayload>(__TAURI_INVOKE("inspect_repo", { path })),
 	/**  `git init` a folder for a new project, with a first commit. */
@@ -943,6 +948,8 @@ export type ProjectPatch_Serialize = {
 export type ProjectSummary = {
 	projectId: string,
 	counts: StatusCounts,
+	/**  The newest card or run change, or the project's own `updated_at` if none is newer. */
+	lastActivity: number,
 };
 
 export type RateLimit = {

@@ -15,7 +15,16 @@ If the folder is not a git repository, Factory offers to create one. The folder'
 - **Key**: a short prefix for card codes. A key of `HF` gives `HF-1`, `HF-2` and so on.
 - **Base branch**: cards branch from here and merge back into it on approval.
 
-Right click a project on the Projects screen to open or delete it. Deleting removes its cards and checkpoints. The repository is untouched.
+The Projects screen lists each project as a row: its name, the repository path, and on the right a last modified time (the newest card or run change). A spinner shows an agent is running, a question mark that a card needs your input, an eye that cards are in review, and a pause that the project is paused. Hover an icon for the count.
+
+The 3-dot button at the end of a row, or a right click on it, opens a menu:
+
+- **Open** the project.
+- **Show in File Explorer** selects the repository folder.
+- **Open in terminal** starts Windows Terminal (or a plain console) in the repository.
+- **Rename** changes the name shown in Factory.
+- **Settings** opens the project's settings.
+- **Delete** removes its cards and checkpoints. The repository is untouched.
 
 ## Where it lives
 

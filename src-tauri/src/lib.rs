@@ -45,6 +45,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_project,
             commands::create_project,
             commands::update_project,
+            commands::open_in_terminal,
             commands::delete_project,
             commands::inspect_repo,
             commands::init_repo,

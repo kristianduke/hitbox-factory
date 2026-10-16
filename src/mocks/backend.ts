@@ -106,6 +106,8 @@ export class MockBackend {
   private reviewing = new Map<string, () => void>()
   /** Folders that are git repositories; any path containing "nogit" isn't, until initialised. */
   initialised = new Set<string>()
+  /** Project ids Open in terminal was asked for. */
+  terminals: string[] = []
   /** How long Generate, Profile Maker and Ask take to answer, in ms. */
   draftDelay = 600
   /** How long Start now takes to answer, in ms. */
@@ -290,8 +292,13 @@ export class MockBackend {
           const key = ({ needs_input: 'needsInput' } as Record<string, keyof StatusCounts>)[c.status] ?? (c.status as keyof StatusCounts)
           counts[key]++
         }
-        return { projectId: p.id, counts }
+        const lastActivity = Math.max(p.updatedAt, ...this.cards.filter((c) => c.projectId === p.id).map((c) => c.updatedAt))
+        return { projectId: p.id, counts, lastActivity }
       }),
+    open_in_terminal: ({ id }: Args) => {
+      this.terminals.push(id as string)
+      return null
+    },
     update_project: ({ id, patch }: Args) => {
       const p = this.projects.find((x) => x.id === id)!
       Object.assign(p, stripUndefined(patch as object), { updatedAt: Date.now() })

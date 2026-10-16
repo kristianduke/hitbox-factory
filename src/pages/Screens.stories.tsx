@@ -45,8 +45,32 @@ export const Projects: Story = {
   args: { path: '/' },
   play: async () => {
     await expect(await page().findByText('Fighter')).toBeInTheDocument()
-    await expect(page().getByText('1 running')).toBeInTheDocument()
-    await expect(page().getByText('3 need you')).toBeInTheDocument()
+    await expect(page().getByRole('img', { name: '1 running' })).toBeInTheDocument()
+    await expect(page().getByRole('img', { name: /need input/ })).toBeInTheDocument()
+    // One row per project, each with its last modified label.
+    await expect(page().getAllByRole('heading', { level: 2 })).toHaveLength(2)
+    await expect(page().getAllByRole('time')).toHaveLength(2)
+  },
+}
+
+/** Rows for every state: running, needs input, paused with nothing else, and a path too long to fit. */
+export const ProjectsRowStates: Story = {
+  args: {
+    path: '/',
+    onBackend: (b) => {
+      const tools = b.projects.find((p) => p.id === 'tools')!
+      tools.active = false
+      tools.repoPath = 'C:\\Users\\someone\\Documents\\Work\\Unity Projects\\Prototypes\\2026\\Fighting Game Experiments\\LevelTools'
+      b.projects.push({ ...tools, id: 'quiet', name: 'Quiet Project', key: 'QUI', repoPath: 'C:\\Projects\\Quiet', active: true })
+    },
+  },
+  play: async () => {
+    await expect(await page().findByText('Quiet Project')).toBeInTheDocument()
+    await expect(page().getByRole('img', { name: 'Paused' })).toBeInTheDocument()
+    const long = page().getByText(/Fighting Game Experiments/)
+    await expect(long).toHaveAttribute('title', expect.stringContaining('Fighting Game Experiments'))
+    const quiet = page().getByText('Quiet Project').closest('a')!
+    await expect(within(quiet).queryByRole('img')).toBeNull()
   },
 }
 
@@ -2088,12 +2112,14 @@ async function rightClick(target: HTMLElement, name: string) {
 
 const projectTile = async (name: string) => (await page().findByText(name)).closest('a') as HTMLElement
 
-/** Right click a project tile: Open, Settings, Delete. Settings opens the project's settings. */
+const projectMenuItems = ['Open', 'Show in File Explorer', 'Open in terminal', 'Rename', 'Settings', 'Delete']
+
+/** Right click a project row: the full menu. Settings opens the project's settings. */
 export const ProjectsMenu: Story = {
   args: { path: '/' },
   play: async () => {
     const { menu, items } = await rightClick(await projectTile('Level Tools'), 'Project actions')
-    await expect(items).toEqual(['Open', 'Settings', 'Delete'])
+    await expect(items).toEqual(projectMenuItems)
     await userEvent.click(within(menu).getByRole('menuitem', { name: 'Settings' }))
     await expect(await page().findByRole('heading', { name: 'Project settings' })).toBeInTheDocument()
     await expect(page().getByDisplayValue('Level Tools')).toBeInTheDocument()
@@ -2117,6 +2143,49 @@ export const ProjectsMenuDelete: Story = {
     await expect(await page().findByText('Level Tools deleted.')).toBeInTheDocument()
     await waitFor(() => expect(page().queryByRole('link', { name: /Level Tools/ })).toBeNull())
     await expect(page().getByRole('link', { name: /Fighter/ })).toBeInTheDocument()
+  },
+}
+
+/** The 3-dot button opens the same menu without opening the project. */
+export const ProjectsMenuButton: Story = {
+  args: { path: '/' },
+  play: async () => {
+    await page().findByText('Level Tools')
+    await userEvent.click(page().getByRole('button', { name: 'Actions for Level Tools' }))
+    const menu = await page().findByRole('menu', { name: 'Project actions' })
+    await expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(projectMenuItems)
+    await expect(page().getByRole('heading', { name: 'Projects' })).toBeInTheDocument()
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Open' }))
+    await expect(await page().findByRole('link', { name: 'Back to projects' })).toBeInTheDocument()
+  },
+}
+
+/** Rename sets the project's display name. */
+export const ProjectsRename: Story = {
+  args: { path: '/' },
+  play: async () => {
+    await page().findByText('Level Tools')
+    await userEvent.click(page().getByRole('button', { name: 'Actions for Level Tools' }))
+    await userEvent.click(within(await page().findByRole('menu')).getByRole('menuitem', { name: 'Rename' }))
+    const dialog = await page().findByRole('dialog', { name: 'Rename project' })
+    const field = within(dialog).getByLabelText('Name')
+    await expect(field).toHaveValue('Level Tools')
+    await userEvent.clear(field)
+    await userEvent.type(field, 'Map Tools{Enter}')
+    await expect(await page().findByRole('heading', { name: 'Map Tools' })).toBeInTheDocument()
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+    await expect(page().queryByText('Level Tools')).toBeNull()
+  },
+}
+
+/** Open in terminal asks the backend to open one at the project. */
+export const ProjectsOpenInTerminal: Story = {
+  args: { path: '/', onBackend: (b) => (backend = b) },
+  play: async () => {
+    await page().findByText('Level Tools')
+    await userEvent.click(page().getByRole('button', { name: 'Actions for Level Tools' }))
+    await userEvent.click(within(await page().findByRole('menu')).getByRole('menuitem', { name: 'Open in terminal' }))
+    await waitFor(() => expect(backend!.terminals).toEqual(['tools']))
   },
 }
 

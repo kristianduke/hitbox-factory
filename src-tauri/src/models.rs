@@ -489,6 +489,9 @@ pub struct StatusCounts {
 pub struct ProjectSummary {
     pub project_id: String,
     pub counts: StatusCounts,
+    /// The newest card or run change, or the project's own `updated_at` if none is newer.
+    #[specta(type = specta_typescript::Number)]
+    pub last_activity: f64,
 }
 
 // ------------------------------------------------------------------ runs

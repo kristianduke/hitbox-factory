@@ -97,9 +97,24 @@ pub fn get_project(db: &Connection, id: &str) -> AppResult<Project> {
 /// Per-status card counts for every project, in one grouped query.
 pub fn project_summaries(db: &Connection) -> AppResult<Vec<ProjectSummary>> {
     let mut by_project: HashMap<String, StatusCounts> = HashMap::new();
+    let mut activity: HashMap<String, f64> = HashMap::new();
     for p in list_projects(db)? {
+        activity.insert(p.id.clone(), p.updated_at);
         by_project.insert(p.id, StatusCounts::default());
     }
+    let mut newest = |sql: &str| -> AppResult<()> {
+        let mut stmt = db.prepare(sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<f64>>(1)?)))?;
+        for row in rows {
+            let (project_id, at) = row?;
+            if let (Some(at), Some(last)) = (at, activity.get_mut(&project_id)) {
+                *last = last.max(at);
+            }
+        }
+        Ok(())
+    };
+    newest("SELECT project_id, MAX(updated_at) FROM cards GROUP BY project_id")?;
+    newest("SELECT project_id, MAX(MAX(started_at), COALESCE(MAX(ended_at), 0)) FROM runs GROUP BY project_id")?;
     let mut stmt = db.prepare("SELECT project_id, status, COUNT(*) FROM cards GROUP BY project_id, status")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i32>(2)?)))?;
     for row in rows {
@@ -114,7 +129,13 @@ pub fn project_summaries(db: &Connection) -> AppResult<Vec<ProjectSummary>> {
             CardStatus::Done => c.done = n,
         }
     }
-    Ok(by_project.into_iter().map(|(project_id, counts)| ProjectSummary { project_id, counts }).collect())
+    Ok(by_project
+        .into_iter()
+        .map(|(project_id, counts)| {
+            let last_activity = activity.get(&project_id).copied().unwrap_or_default();
+            ProjectSummary { project_id, counts, last_activity }
+        })
+        .collect())
 }
 
 /// Defaults that suit a Unity project: the usual CLIs pre-allowed.
