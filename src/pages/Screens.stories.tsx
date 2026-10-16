@@ -56,6 +56,25 @@ export const Projects: Story = {
   },
 }
 
+/** The star toggles without opening the project, and favourites list first. */
+export const ProjectsFavourite: Story = {
+  args: { path: '/' },
+  play: async () => {
+    const headings = () => page().getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    await expect(await page().findByText('Level Tools')).toBeInTheDocument()
+    await expect(headings()).toEqual(['Fighter', 'Level Tools'])
+    const star = page().getByRole('button', { name: 'Favourite Level Tools' })
+    await expect(star).not.toHaveAttribute('aria-pressed')
+    await userEvent.click(star)
+    await waitFor(() => expect(headings()).toEqual(['Level Tools', 'Fighter']))
+    await expect(page().getByRole('button', { name: 'Favourite Level Tools' })).toHaveAttribute('aria-pressed', 'true')
+    // Still the list: the click didn't open the project.
+    await expect(page().getByRole('heading', { name: 'Projects' })).toBeInTheDocument()
+    await userEvent.click(page().getByRole('button', { name: 'Favourite Level Tools' }))
+    await waitFor(() => expect(headings()).toEqual(['Fighter', 'Level Tools']))
+  },
+}
+
 /** Rows for every state: running, needs input, paused with nothing else, and a path too long to fit. */
 export const ProjectsRowStates: Story = {
   args: {

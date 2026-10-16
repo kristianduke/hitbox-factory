@@ -325,6 +325,8 @@ pub fn migrations() -> Migrations<'static> {
         // Where a card works: 1 its own worktree, 0 the project folder, NULL
         // the project's Use worktrees setting.
         M::up("ALTER TABLE cards ADD COLUMN use_worktree INTEGER;"),
+        // Starred on the Projects screen; favourites list first.
+        M::up("ALTER TABLE projects ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0;"),
     ])
 }
 
