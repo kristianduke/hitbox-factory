@@ -17,6 +17,8 @@ If the folder is not a git repository, Factory offers to create one. The folder'
 
 The Projects screen lists each project as a row: its name, the repository path, and on the right a last modified time (the newest card or run change). A spinner shows an agent is running, a question mark that a card needs your input, an eye that cards are in review, and a pause that the project is paused. Hover an icon for the count.
 
+A small badge by the name shows the project type, found from files in the repository root: **Unity** if `ProjectSettings/ProjectVersion.txt` exists, **Web** if there is a `package.json`. Unity wins if both match. Other repositories show no badge. Subfolders aren't searched.
+
 The 3-dot button at the end of a row, or a right click on it, opens a menu:
 
 - **Open** the project.

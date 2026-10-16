@@ -3,6 +3,8 @@ import {
   Ellipsis,
   Eye,
   FolderGit2,
+  Gamepad2,
+  Globe,
   FolderOpen,
   LoaderCircle,
   Maximize2,
@@ -20,8 +22,9 @@ import { errorMessage, unwrap } from '../api/client'
 import { useDeleteProject, useProjects, useProjectSummaries, useUpdateProject } from '../api/queries'
 import { useRouterLink } from '../app/routerLink'
 import { commands } from '../bindings'
-import type { Project, ProjectSummary, StatusCounts } from '../bindings'
+import type { Project, ProjectSummary, ProjectType, StatusCounts } from '../bindings'
 import { formatAgo } from '../components/agent/format'
+import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { ContextMenu, menuPoint } from '../components/ui/ContextMenu'
 import type { ContextMenuPoint } from '../components/ui/ContextMenu'
@@ -188,9 +191,9 @@ function ProjectRow({
         {/* Fixed slot for the favourite star. */}
         <div className="w-8 shrink-0" />
         <div className="min-w-0 flex-1">
-          {/* A project type badge goes beside the name. */}
           <div className="flex items-center gap-2">
             <h2 className="heading truncate text-lg text-fg">{project.name}</h2>
+            {summary?.projectType && <TypeBadge type={summary.projectType} />}
           </div>
           <p className="mt-0.5 truncate text-xs text-fg-faint" title={project.repoPath}>
             {project.repoPath}
@@ -220,6 +223,20 @@ function ProjectRow({
         />
       </div>
     </div>
+  )
+}
+
+const projectTypes: Record<ProjectType, { label: string; icon: typeof Globe }> = {
+  web: { label: 'Web', icon: Globe },
+  unity: { label: 'Unity', icon: Gamepad2 },
+}
+
+function TypeBadge({ type }: { type: ProjectType }) {
+  const { label, icon } = projectTypes[type]
+  return (
+    <Badge icon={icon} className="shrink-0">
+      {label}
+    </Badge>
   )
 }
 

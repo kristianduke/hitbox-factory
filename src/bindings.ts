@@ -950,7 +950,11 @@ export type ProjectSummary = {
 	counts: StatusCounts,
 	/**  The newest card or run change, or the project's own `updated_at` if none is newer. */
 	lastActivity: number,
+	/**  Read from the repository folder each time; `None` if unrecognised or the folder is gone. */
+	projectType: ProjectType | null,
 };
+
+export type ProjectType = "web" | "unity";
 
 export type RateLimit = {
 	status: string,

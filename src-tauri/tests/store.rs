@@ -312,3 +312,10 @@ fn where_a_card_works_round_trips_and_is_fixed_once_started() {
     let unset = CardPatch { use_worktree: Some(None), ..Default::default() };
     assert_eq!(update_card(&db, &c.id, unset).unwrap().use_worktree, None);
 }
+
+#[test]
+fn summaries_have_no_type_for_a_missing_folder() {
+    let db = open_in_memory().unwrap();
+    project(&db);
+    assert_eq!(project_summaries(&db).unwrap()[0].project_type, None);
+}
