@@ -70,6 +70,34 @@ pub fn update_project(state: State<AppState>, id: String, patch: ProjectPatch) -
     result
 }
 
+/// Open a terminal at the project's folder: Windows Terminal if it's
+/// installed, a plain console window if not.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn open_in_terminal(state: State<AppState>, id: String) -> AppResult<()> {
+    let project = store::get_project(&*state.db()?, &id)?;
+    let dir = Path::new(&project.repo_path);
+    if !dir.is_dir() {
+        return Err(AppError::Invalid("The project's folder no longer exists.".into()));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+        match std::process::Command::new("wt.exe").arg("-d").arg(dir).spawn() {
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(AppError::Io(e)),
+        }
+        std::process::Command::new("cmd.exe").current_dir(dir).creation_flags(CREATE_NEW_CONSOLE).spawn()?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err(AppError::Invalid("Opening a terminal is only supported on Windows.".into()))
+    }
+}
+
 #[tauri::command(async)]
 #[specta::specta]
 pub fn delete_project(app: AppHandle, state: State<AppState>, id: String) -> AppResult<()> {
