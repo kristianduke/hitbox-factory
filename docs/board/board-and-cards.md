@@ -62,7 +62,7 @@ Click a card to open it. The open card is in the URL as `?card=`, so other scree
 A card that has never run (a new card, or one in Backlog that hasn't started) has no tabs: the fields above, and an empty Agent section under the acceptance criteria. Once an agent has run on it, tabs show under the title:
 
 - **Card**: the prompt, details, acceptance criteria and attachments. Nothing else.
-- **Agent**: the conversation with the agent and its answer or Request changes box, the [AI review](../agents/review-and-merge.md) (Review cards), the Changes summary with View changes, and the [run profile](../run-profiles.md) runs.
+- **Agent**: the conversation with the agent, split into a tab per turn (the first run, then each answer or Request changes round; it opens on the latest) with its answer or Request changes box, the [AI review](../agents/review-and-merge.md) (Review cards), the Changes summary with View changes, and the [run profile](../run-profiles.md) runs.
 - **Runs**: the card's run history. See [Agent runs](../agents/agent-runs.md#run-history).
 
 A card that is Running, Needs input or in Review opens on Agent, so you can answer or review straight away. Others open on Card. The side column and the footer buttons stay on every tab. Text typed in the answer box is kept while you look at another tab.

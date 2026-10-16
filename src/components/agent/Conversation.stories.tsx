@@ -87,7 +87,7 @@ const stopped = entry(
 
 /**
  * Needs input after a run that ended early: the reason sits above the box,
- * older entries fold away, and the box offers to resume, not to answer.
+ * the box offers to resume, not to answer.
  */
 export const Resuming: Story = {
   args: { thread: [asked, answered, stopped], composer: { mode: 'answer', onSubmit: fn() } },
@@ -104,12 +104,14 @@ export const Resuming: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Resume' }))
     await expect(args.composer!.onSubmit).toHaveBeenCalledWith('Keep going, budget raised.')
 
-    await userEvent.click(canvas.getByRole('button', { name: '2 earlier' }))
+    // Two turns: the answer and the stop are in the latest, the questions in the first.
     await expect(canvas.getByText('Local JSON, 3 slots.')).toBeInTheDocument()
+    await userEvent.click(canvas.getByRole('tab', { name: '1' }))
+    await expect(canvas.getByText('Questions')).toBeInTheDocument()
   },
 }
 
-/** Asked again after an earlier round: the latest questions sit by the box, the rest fold away. */
+/** Asked again after an earlier round: the latest questions open on the latest turn. */
 export const AskingAgain: Story = {
   args: {
     thread: [
@@ -123,7 +125,7 @@ export const AskingAgain: Story = {
     const canvas = within(canvasElement)
     await expect(canvas.getByText('Questions')).toBeInTheDocument()
     await expect(canvas.queryByText('You stopped the agent.')).toBeNull()
-    await expect(canvas.getByRole('button', { name: '2 earlier' })).toBeInTheDocument()
+    await expect(canvas.getAllByRole('tab')).toHaveLength(2)
     await expect(canvas.getByRole('button', { name: 'Answer & resume' })).toBeInTheDocument()
   },
 }
@@ -144,5 +146,48 @@ export const History: Story = {
       entry({ kind: 'review', body: 'Loading slot 3 throws a NullReferenceException.' }, 8),
       entry({ kind: 'system', body: 'Approved and merged into `main`.' }, 1),
     ],
+  },
+}
+
+/** Several rounds: a tab per turn, opening on the latest; the box stays and keeps its text. */
+export const Turns: Story = {
+  args: {
+    thread: [
+      asked,
+      answered,
+      done,
+      entry({ kind: 'review', body: 'Loading slot 3 throws a NullReferenceException.' }, 8),
+      entry({ kind: 'system', body: 'The run ended without finishing.' }, 5),
+    ],
+    composer: { mode: 'review', onSubmit: fn() },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const tabs = canvas.getAllByRole('tab')
+    await expect(tabs.map((t) => t.textContent)).toEqual(['1', '2 answer', '3 changes'])
+    await expect(tabs[2]).toHaveAttribute('aria-selected', 'true')
+    await expect(canvas.getByText(/NullReferenceException/)).toBeInTheDocument()
+    await expect(canvas.queryByText('Questions')).toBeNull()
+
+    const box = canvas.getByLabelText('What needs fixing')
+    await userEvent.type(box, 'Also check slot 1.')
+    await userEvent.click(tabs[0])
+    await expect(canvas.getByText('Questions')).toBeInTheDocument()
+    await expect(canvas.queryByText(/NullReferenceException/)).toBeNull()
+    await expect(box).toBeVisible()
+    await expect(box).toHaveValue('Also check slot 1.')
+
+    await userEvent.click(tabs[1])
+    await expect(canvas.getByText('Local JSON, 3 slots.')).toBeInTheDocument()
+    await expect(canvas.getByText(/Added/)).toBeInTheDocument()
+    await expect(box).toHaveValue('Also check slot 1.')
+  },
+}
+
+/** One turn: no tab strip. */
+export const SingleTurn: Story = {
+  args: { thread: [asked, done] },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).queryByRole('tablist')).toBeNull()
   },
 }
