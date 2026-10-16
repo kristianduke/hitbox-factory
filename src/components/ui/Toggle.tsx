@@ -4,6 +4,7 @@ import { cx } from '../../lib/cx'
 /**
  * The switch: a 24×44 track with a square 16px knob, square because the house
  * rounds nothing except avatars and status dots. ThemeToggle uses the same one.
+ * `sm` is a 16×28 one, to sit on a line of small text such as a column header.
  */
 export function Toggle({
   checked,
@@ -11,6 +12,7 @@ export function Toggle({
   label,
   disabled,
   title,
+  size = 'md',
 }: {
   checked: boolean
   onChange: (checked: boolean) => void
@@ -18,6 +20,7 @@ export function Toggle({
   label: string
   disabled?: boolean
   title?: string
+  size?: 'md' | 'sm'
 }) {
   return (
     <button
@@ -29,14 +32,16 @@ export function Toggle({
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cx(
-        'flex h-6 w-11 shrink-0 items-center border p-0.5 transition disabled:opacity-50',
+        'flex shrink-0 items-center border p-0.5 transition disabled:opacity-50',
+        size === 'sm' ? 'h-4 w-7' : 'h-6 w-11',
         checked ? 'border-accent-line bg-accent-fill' : 'border-line bg-fill',
       )}
     >
       <span
         className={cx(
-          'h-4 w-4 transition-transform',
-          checked ? 'translate-x-5 bg-accent' : 'translate-x-0 bg-fg-faint',
+          'transition-transform',
+          size === 'sm' ? 'h-2.5 w-2.5' : 'h-4 w-4',
+          checked ? cx(size === 'sm' ? 'translate-x-3' : 'translate-x-5', 'bg-accent') : 'translate-x-0 bg-fg-faint',
         )}
       />
     </button>

@@ -16,6 +16,9 @@ type Story = StoryObj<typeof meta>
 export const Off: Story = {}
 export const On: Story = { args: { checked: true } }
 export const Disabled: Story = { args: { disabled: true } }
+/** The small one, for a column header. */
+export const Small: Story = { args: { size: 'sm' } }
+export const SmallOn: Story = { args: { size: 'sm', checked: true } }
 
 function SettingsCard() {
   const [tray, setTray] = useState(true)

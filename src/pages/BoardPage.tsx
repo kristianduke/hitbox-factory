@@ -26,7 +26,17 @@ import {
 } from 'lucide-react'
 import { useParams, useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
-import { useBatches, useCards, useCheckpoints, useDeleteCard, useMoveCard, useMoveCards, useMoveCardsTo, useProject } from '../api/queries'
+import {
+  useBatches,
+  useCards,
+  useCheckpoints,
+  useDeleteCard,
+  useMoveCard,
+  useMoveCards,
+  useMoveCardsTo,
+  useProject,
+  useUpdateProject,
+} from '../api/queries'
 import { cardRunsQuery, isMainDirty, useAttentionCards, useRunActions, useRuns, useStartingCards, useStopRun } from '../api/runs'
 import type { Card, CardStatus, Run, StartOutcome } from '../bindings'
 import { FollowUpsButton } from '../components/agent/FollowUpsButton'
@@ -42,6 +52,7 @@ import { Skeleton } from '../components/ui/Loading'
 import { Segmented } from '../components/ui/Segmented'
 import { Select } from '../components/ui/Select'
 import { useToast } from '../components/ui/Toast'
+import { Toggle } from '../components/ui/Toggle'
 import {
   BATCH,
   STATUSES,
@@ -107,6 +118,9 @@ export function BoardPage() {
   const blockedOn = (action: BlockedAction) => (card: Card) => setBlocked({ card, action })
   // Auto-review from a card's menu: the AI review, then the merge if it passes.
   const autoReview = useAutoReview(projectId, blockedOn('approve'))
+  const update = useUpdateProject(projectId)
+  // Cards already in Review when Auto-review was switched on, waiting on whether to review them too.
+  const [reviewWaiting, setReviewWaiting] = useState<Card[] | null>(null)
   // A Done card picked for Revert, waiting on the confirm.
   const [reverting, setReverting] = useState<Card | null>(null)
   // A started card picked for Discard changes, waiting on the confirm.
@@ -304,7 +318,27 @@ export function BoardPage() {
       addable: s.id === 'backlog',
       items,
       actions:
-        s.id === 'done' && items.length > 0 ? (
+        s.id === 'review' ? (
+          <label className="-my-1 flex items-center gap-1.5 text-[11px] text-fg-faint">
+            Auto-review
+            <Toggle
+              size="sm"
+              label="Auto-review"
+              title="Cards landing here get the AI review, then merge if it passes."
+              checked={project.data?.autoReview ?? false}
+              disabled={update.isPending}
+              onChange={(on) =>
+                update.mutate(
+                  { autoReview: on },
+                  {
+                    onSuccess: () => on && items.length > 0 && setReviewWaiting(items),
+                    onError: (e) => toast.error(`Couldn’t save: ${errorMessage(e)}`),
+                  },
+                )
+              }
+            />
+          </label>
+        ) : s.id === 'done' && items.length > 0 ? (
           <Button
             size="sm"
             variant="ghost"
@@ -704,6 +738,39 @@ export function BoardPage() {
             ))}
           </ul>
         )}
+      </Dialog>
+
+      <Dialog
+        open={reviewWaiting !== null}
+        onClose={() => setReviewWaiting(null)}
+        title="Auto-review cards already in Review?"
+        description="New cards landing in Review get it from now on. These are waiting already."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setReviewWaiting(null)}>
+              Just new ones
+            </Button>
+            <Button
+              variant="primary"
+              icon={GitMerge}
+              onClick={() => {
+                reviewWaiting?.forEach((c) => autoReview.mutate(c))
+                setReviewWaiting(null)
+              }}
+            >
+              Review them too
+            </Button>
+          </>
+        }
+      >
+        <ul aria-label="Cards in Review" className="flex flex-col divide-y divide-line border border-line bg-canvas/60 text-sm">
+          {reviewWaiting?.map((c) => (
+            <li key={c.id} className="flex items-baseline gap-2 px-3 py-2">
+              <span className="font-mono text-xs text-fg-muted">{c.code}</span>
+              <span className="min-w-0 flex-1 truncate">{c.title}</span>
+            </li>
+          ))}
+        </ul>
       </Dialog>
 
       <Dialog
