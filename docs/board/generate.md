@@ -8,7 +8,7 @@ On the Board, use the Generate action next to the add button in Backlog (or Gene
 
 An agent reads the project's repository and writes the card: title, kind, priority, model, prompt, details, acceptance criteria and tags. It only reads; it cannot change anything.
 
-It also suggests where the card works: **Project folder** when the work needs you to try it by hand in the running app or editor, **Worktree** when code, tests or a build can show it works. The suggestion is kept only when it differs from the project's **Use worktrees**, and the draft shows it next to the model. Change it in the card editor's **Works in** before the card starts.
+When the project's **Card Maker can pick the project folder** setting is on, it also suggests where the card works: **Project folder** when the work needs you to try it by hand in the running app or editor, **Worktree** when code, tests or a build can show it works. The suggestion is kept only when it differs from the project's **Use worktrees**, and the draft shows it next to the model. Change it in the card editor's **Works in** before the card starts.
 
 ## One card or a split
 

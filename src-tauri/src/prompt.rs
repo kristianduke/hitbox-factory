@@ -243,14 +243,27 @@ const DRAFT_CARD_SCHEMA: &str = r#"{
   "required": ["title", "kind", "priority", "model", "place", "prompt", "details", "acceptance", "tags", "dependsOn", "dependsOnSplit"]
 }"#;
 
+/// One card's schema; without `allow_folder` it has no `place`.
+fn draft_card_schema(allow_folder: bool) -> String {
+    if allow_folder {
+        return DRAFT_CARD_SCHEMA.to_string();
+    }
+    let mut v: serde_json::Value = serde_json::from_str(DRAFT_CARD_SCHEMA).expect("card schema is JSON");
+    v["properties"].as_object_mut().map(|p| p.remove("place"));
+    v["required"].as_array_mut().map(|r| r.retain(|k| k != "place"));
+    v.to_string()
+}
+
 /// The `--json-schema` for the Card Maker's answer. Mirrors `CardDrafts`.
-pub fn draft_schema() -> String {
+/// `allow_folder`: the project lets the Card Maker pick a card's place.
+pub fn draft_schema(allow_folder: bool) -> String {
+    let card = draft_card_schema(allow_folder);
     format!(
         r#"{{
   "type": "object",
   "properties": {{
-    "card": {DRAFT_CARD_SCHEMA},
-    "split": {{ "type": "array", "items": {DRAFT_CARD_SCHEMA}, "description": "Only when the request is really several separate pieces of work: 2 or more cards that cover it, in the order to do them. Otherwise empty." }},
+    "card": {card},
+    "split": {{ "type": "array", "items": {card}, "description": "Only when the request is really several separate pieces of work: 2 or more cards that cover it, in the order to do them. Otherwise empty." }},
     "splitReason": {{ "type": "string", "description": "When split: one sentence on why it's better as several cards." }}
   }},
   "required": ["card", "split"]
@@ -259,8 +272,9 @@ pub fn draft_schema() -> String {
 }
 
 /// Appended to Claude Code's system prompt when writing cards.
-pub fn card_maker_rules() -> String {
-    "You write cards for Hitbox Factory, an app that hands each card to a coding agent working alone on its own \
+/// `allow_folder`: the project lets the Card Maker pick a card's place.
+pub fn card_maker_rules(allow_folder: bool) -> String {
+    let rules = "You write cards for Hitbox Factory, an app that hands each card to a coding agent working alone on its own \
 git branch, then has a person test and merge the result. A person describes what they want in a sentence or two; \
 you turn it into a card the agent can work from without asking.
 
@@ -278,12 +292,16 @@ in the order to build them, that together cover the request; each must make sens
 - Pick each card's model: Haiku, Sonnet or Opus, nothing else. Haiku for copy or text tweaks (a label, a message, a \
 string) and very small, clear changes in a single spot. Sonnet is the default, and the pick whenever you're unsure. \
 Opus when the work is hard, wide or subtle.
-- Pick each card's place. `folder` when the person has to check the work by hand in the running app or editor (play testing, feel, visuals, anything that needs the project they have open). `worktree` when the code, tests or a build can show it works. The person can change it before the card starts.
-- A card can wait on other cards: a card starts only once every card it depends on is Done. Set `dependsOn` (codes from the existing cards list) only when the card truly needs that card's work first, such as code or data it builds on. Related or similar is not enough. Don't invent codes. In a split, set `dependsOnSplit` (positions counting from 1, only earlier ones) where the order matters, so the cards chain: each card depends on the card whose work it builds on, usually the one just before. Cards in a split that don't need each other have none.
+__PLACE__- A card can wait on other cards: a card starts only once every card it depends on is Done. Set `dependsOn` (codes from the existing cards list) only when the card truly needs that card's work first, such as code or data it builds on. Related or similar is not enough. Don't invent codes. In a split, set `dependsOnSplit` (positions counting from 1, only earlier ones) where the order matters, so the cards chain: each card depends on the card whose work it builds on, usually the one just before. Cards in a split that don't need each other have none.
 - Plain, concrete language. No em dashes.
 
-Answer with the structured output only."
-        .to_string()
+Answer with the structured output only.";
+    let place = if allow_folder {
+        "- Pick each card's place. `folder` when the person has to check the work by hand in the running app or editor (play testing, feel, visuals, anything that needs the project they have open). `worktree` when the code, tests or a build can show it works. The person can change it before the card starts.\n"
+    } else {
+        ""
+    };
+    rules.replace("__PLACE__", place)
 }
 
 /// What the Card Maker is asked: the request, with enough of the project

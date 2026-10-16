@@ -25,6 +25,7 @@ Free text added to every agent's prompt. Use it for the stack, where code lives 
   - a card won't start while the folder has uncommitted changes (tracked or untracked) that aren't its own. Starting it opens the Uncommitted changes dialog instead: commit, stash or discard them, or **Resolve with AI**, then Start in the dialog starts the card. See [Agent runs](../agents/agent-runs.md#in-the-project-folder).
 
   Changing it only affects cards that haven't started and don't choose for themselves: a card keeps the worktree, or the folder, it started in. See [Agent runs](../agents/agent-runs.md).
+- **Card Maker can pick the project folder** (off by default): whether [Generate](../board/generate.md) may suggest the project folder as a card's place. Off, generated cards never suggest a place and follow **Use worktrees**. You can still set **Works in** by hand on any card.
 - **Permissions**, how much agents may do without asking:
   - *Edits + allowlisted commands*: file edits are automatic, and only the commands in **Allowed commands** may run. Entries are Claude Code permission rules, such as `Bash(dotnet test:*)`. Anything else is refused.
   - *Automatic*: Claude Code decides. Anything needing approval is refused.

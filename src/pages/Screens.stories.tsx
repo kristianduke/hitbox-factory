@@ -3879,9 +3879,40 @@ export const BoardMixedPlaces: Story = {
   },
 }
 
-/** Generate: work to check by hand is suggested for the project folder, and the card keeps it. */
-export const GenerateSuggestsProjectFolder: Story = {
+/** Card Maker can pick the project folder: off by default, saves and reloads. */
+export const ProjectSettingsCardMakerFolder: Story = {
+  args: revertArgs('/projects/fighter/settings'),
+  play: async () => {
+    const toggle = await page().findByRole('switch', { name: 'Card Maker can pick the project folder' })
+    await expect(toggle).not.toBeChecked()
+    await userEvent.click(toggle)
+    await userEvent.click(page().getByRole('button', { name: 'Save changes' }))
+    await expect(await page().findByText('Project settings saved.')).toBeInTheDocument()
+    await waitFor(() => expect(page().getByRole('switch', { name: 'Card Maker can pick the project folder' })).toBeChecked())
+    await expect(backend!.projects.find((p) => p.id === 'fighter')!.cardMakerFolder).toBe(true)
+  },
+}
+
+/** Generate with the project folder off (the default): the same request gets no place. */
+export const GenerateNeverSuggestsProjectFolder: Story = {
   args: revertArgs('/projects/fighter'),
+  play: async () => {
+    await openGenerate()
+    const maker = await page().findByRole('dialog', { name: 'Generate' })
+    await userEvent.type(within(maker).getByLabelText('What should the card do?'), 'make the jump feel floatier')
+    await userEvent.click(within(maker).getByRole('button', { name: 'Write card' }))
+    await expect(await page().findByText('FGT-9 created.')).toBeInTheDocument()
+    const editor = await page().findByRole('dialog', { name: /Make the jump feel floatier/ })
+    await expect(worksIn(editor)).toHaveTextContent('Project default')
+    await expect(backend!.cards.find((c) => c.code === 'FGT-9')?.useWorktree).toBeNull()
+  },
+}
+
+/** Generate: with the setting on, work to check by hand is suggested for the project folder, and the card keeps it. */
+export const GenerateSuggestsProjectFolder: Story = {
+  args: revertArgs('/projects/fighter', (b) => {
+    b.projects.find((p) => p.id === 'fighter')!.cardMakerFolder = true
+  }),
   play: async () => {
     await openGenerate()
     const maker = await page().findByRole('dialog', { name: 'Generate' })

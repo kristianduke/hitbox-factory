@@ -386,12 +386,12 @@ export class MockBackend {
       const named = this.cards
         .filter((c) => c.projectId === projectId && new RegExp(`\\b${c.code}\\b`, 'i').test(text))
         .map((c) => ({ id: c.id, code: c.code }))
-      const { useWorktrees } = this.projects.find((p) => p.id === projectId)!
+      const { useWorktrees, cardMakerFolder } = this.projects.find((p) => p.id === projectId)!
       const drafts: CardDrafts = {
-        card: { ...draftCard(text, useWorktrees), dependsOn: named },
+        card: { ...draftCard(text, useWorktrees, cardMakerFolder), dependsOn: named },
         split:
           parts.length > 1
-            ? parts.map((p, i) => ({ ...draftCard(p, useWorktrees), dependsOn: i === 0 ? named : [], dependsOnSplit: i === 0 ? [] : [i - 1] }))
+            ? parts.map((p, i) => ({ ...draftCard(p, useWorktrees, cardMakerFolder), dependsOn: i === 0 ? named : [], dependsOnSplit: i === 0 ? [] : [i - 1] }))
             : [],
         splitReason: parts.length > 1 ? 'Each part can be built and tested on its own.' : null,
       }
@@ -1201,7 +1201,7 @@ export class MockBackend {
   }
 }
 
-function draftCard(request: string, useWorktrees: boolean): DraftCard {
+function draftCard(request: string, useWorktrees: boolean, allowFolder: boolean): DraftCard {
   // Copy changes get Haiku and wider work gets Opus, as the real Generate might pick.
   const model = /\b(rename|label|copy|wording|typo)\b/i.test(request) ? 'haiku' : /system|settings|save/i.test(request) ? 'opus' : 'sonnet'
   // Work to try by hand goes in the project folder, the rest in a worktree: kept only when it differs from the default.
@@ -1212,7 +1212,7 @@ function draftCard(request: string, useWorktrees: boolean): DraftCard {
     kind: 'feature',
     priority: 'normal',
     model,
-    useWorktree: worktree === useWorktrees ? null : worktree,
+    useWorktree: !allowFolder || worktree === useWorktrees ? null : worktree,
     prompt: `${title}.\n\nFollow the existing input and UI conventions in Assets/Scripts.`,
     details: '',
     acceptance: ['Works in Play mode', 'No new console errors'],
@@ -1661,6 +1661,7 @@ export function seedDemo(b: MockBackend) {
     useWorktrees: true,
     reviewInstructions: '',
     favourite: false,
+    cardMakerFolder: false,
     createdAt: now - 7 * 86_400_000,
     updatedAt: now - 86_400_000,
   }

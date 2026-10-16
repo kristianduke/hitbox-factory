@@ -9,7 +9,7 @@ use serde_json::json;
 
 /// The answer read with no cards in the project.
 fn parse(v: &serde_json::Value) -> Option<CardDrafts> {
-    parse_drafts(v, &[], true)
+    parse_drafts(v, &[], true, true)
 }
 
 fn card(title: &str, kind: &str) -> serde_json::Value {
@@ -125,6 +125,7 @@ fn codes_resolve_to_existing_cards_and_unknown_ones_go() {
         }),
         &cards,
         true,
+        true,
     )
     .unwrap();
     // By code (any case, trimmed), once each, in the order given; unknown codes and non-strings dropped.
@@ -143,7 +144,7 @@ fn codes_resolve_to_existing_cards_and_unknown_ones_go() {
     assert!(d.card.depends_on.is_empty());
 
     // No fields at all is fine.
-    let d = parse_drafts(&json!({ "card": card("Dash", "feature"), "split": [] }), &cards, true).unwrap();
+    let d = parse_drafts(&json!({ "card": card("Dash", "feature"), "split": [] }), &cards, true, true).unwrap();
     assert!(d.card.depends_on.is_empty() && d.card.depends_on_split.is_empty());
 }
 
@@ -218,7 +219,7 @@ fn a_place_is_kept_only_when_it_differs_from_the_default() {
     let place = |p: serde_json::Value, use_worktrees: bool| {
         let mut c = card("Thing", "task");
         c["place"] = p;
-        parse_drafts(&json!({ "card": c, "split": [] }), &[], use_worktrees).unwrap().card.use_worktree
+        parse_drafts(&json!({ "card": c, "split": [] }), &[], use_worktrees, true).unwrap().card.use_worktree
     };
     assert_eq!(place(json!("folder"), true), Some(false));
     assert_eq!(place(json!("worktree"), false), Some(true));
@@ -228,6 +229,49 @@ fn a_place_is_kept_only_when_it_differs_from_the_default() {
     for p in [json!("elsewhere"), json!(""), json!(1), json!(null)] {
         assert!(place(p.clone(), true).is_none(), "{p} should be dropped");
     }
+}
+
+#[test]
+fn a_place_is_ignored_when_the_project_does_not_allow_the_folder() {
+    let mut c = card("Thing", "task");
+    c["place"] = json!("folder");
+    let d = parse_drafts(&json!({ "card": c.clone(), "split": [c] }), &[], true, false).unwrap();
+    assert_eq!(d.card.use_worktree, None);
+    // A worktree place is dropped too, even where the project default is the folder.
+    c["place"] = json!("worktree");
+    let d = parse_drafts(&json!({ "card": c, "split": [] }), &[], false, false).unwrap();
+    assert_eq!(d.card.use_worktree, None);
+}
+
+#[test]
+fn the_place_rule_and_field_follow_the_project_setting() {
+    for allow in [true, false] {
+        let schema: serde_json::Value = serde_json::from_str(&prompt::draft_schema(allow)).unwrap();
+        for card in [&schema["properties"]["card"], &schema["properties"]["split"]["items"]] {
+            assert_eq!(card["properties"]["place"].is_object(), allow);
+            assert_eq!(card["required"].as_array().unwrap().contains(&json!("place")), allow);
+            // Everything else stays.
+            assert!(card["properties"]["title"].is_object());
+        }
+        let rules = prompt::card_maker_rules(allow);
+        assert_eq!(rules.contains("Pick each card's place"), allow);
+        assert!(rules.contains("A card can wait on other cards"));
+    }
+}
+
+#[test]
+fn the_card_maker_folder_setting_is_saved_and_off_by_default() {
+    let db = open_in_memory().unwrap();
+    let p = create_project(
+        &db,
+        NewProject { name: "Fighter".into(), key: "FGT".into(), repo_path: "C:/game".into(), base_branch: "main".into() },
+        true,
+    )
+    .unwrap();
+    assert!(!p.card_maker_folder);
+    let p = update_project(&db, &p.id, ProjectPatch { card_maker_folder: Some(true), ..Default::default() }).unwrap();
+    assert!(p.card_maker_folder);
+    assert!(get_project(&db, &p.id).unwrap().card_maker_folder);
 }
 
 #[test]
@@ -286,13 +330,13 @@ fn the_request_comes_with_the_project_around_it() {
     assert!(p.find("FGT-2").unwrap() < p.find("FGT-1").unwrap());
 
     // The schema is valid JSON with the fields parse_drafts reads.
-    let schema: serde_json::Value = serde_json::from_str(&prompt::draft_schema()).unwrap();
+    let schema: serde_json::Value = serde_json::from_str(&prompt::draft_schema(true)).unwrap();
     for f in ["title", "kind", "priority", "model", "prompt", "details", "acceptance", "tags", "dependsOn", "dependsOnSplit"] {
         assert!(schema["properties"]["card"]["properties"][f].is_object(), "card schema lacks {f}");
         assert!(schema["properties"]["split"]["items"]["properties"][f].is_object(), "split schema lacks {f}");
     }
     assert_eq!(schema["properties"]["card"]["properties"]["model"]["enum"], json!(["sonnet", "opus", "haiku"]));
-    let rules = prompt::card_maker_rules();
+    let rules = prompt::card_maker_rules(true);
     assert!(rules.contains("Haiku"));
     assert!(rules.contains("dependsOnSplit"));
     assert!(!rules.contains('—'));

@@ -26,6 +26,7 @@ fn project(id: &str, max: i32) -> Project {
         use_worktrees: true,
         review_instructions: String::new(),
         favourite: false,
+        card_maker_folder: false,
         created_at: 0.0,
         updated_at: 0.0,
     }

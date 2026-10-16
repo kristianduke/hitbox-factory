@@ -115,7 +115,7 @@ fn card_agents_are_told_about_the_docs() {
     assert!(without.contains("If the card asks for docs"), "{without}");
     assert!(!without.contains("update or add pages there"), "{without}");
 
-    for rules in [with, without, prompt::ask_rules(false, None), prompt::card_maker_rules()] {
+    for rules in [with, without, prompt::ask_rules(false, None), prompt::card_maker_rules(true), prompt::card_maker_rules(false)] {
         assert!(!rules.contains('—'));
     }
 }

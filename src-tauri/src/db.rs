@@ -337,6 +337,8 @@ pub fn migrations() -> Migrations<'static> {
         ALTER TABLE card_reviews ADD COLUMN not_merged TEXT;
         "#,
         ),
+        // Whether the Card Maker may suggest the project folder as a card's place.
+        M::up("ALTER TABLE projects ADD COLUMN card_maker_folder INTEGER NOT NULL DEFAULT 0;"),
     ])
 }
 

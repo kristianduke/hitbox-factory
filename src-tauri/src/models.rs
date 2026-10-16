@@ -116,6 +116,9 @@ pub struct Project {
     pub review_instructions: String,
     /// Starred on the Projects screen.
     pub favourite: bool,
+    /// The Card Maker may suggest the project folder as a card's place.
+    /// Off: it only ever drafts cards for the project default.
+    pub card_maker_folder: bool,
     #[specta(type = specta_typescript::Number)]
     pub created_at: f64,
     #[specta(type = specta_typescript::Number)]
@@ -175,6 +178,8 @@ pub struct ProjectPatch {
     pub review_instructions: Option<String>,
     #[serde(default)]
     pub favourite: Option<bool>,
+    #[serde(default)]
+    pub card_maker_folder: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Type, Clone, Debug)]
