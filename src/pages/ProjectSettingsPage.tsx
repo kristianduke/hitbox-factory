@@ -68,6 +68,7 @@ function Form({ project }: { project: Project }) {
         active: d.active,
         pushAfterMerge: d.pushAfterMerge,
         useWorktrees: d.useWorktrees,
+        cardMakerFolder: d.cardMakerFolder,
         reviewInstructions: d.reviewInstructions,
       },
       {
@@ -182,6 +183,16 @@ function Form({ project }: { project: Project }) {
               hint="The default for new cards: each gets its own copy of the repository. Off: they work in the repository folder itself. Each card can override it."
             >
               <Toggle checked={d.useWorktrees} onChange={(v) => set('useWorktrees', v)} label="Use worktrees" />
+            </SettingRow>
+            <SettingRow
+              label="Card Maker can pick the project folder"
+              hint="Off: generated cards never suggest the folder. You can still set it on a card."
+            >
+              <Toggle
+                checked={d.cardMakerFolder}
+                onChange={(v) => set('cardMakerFolder', v)}
+                label="Card Maker can pick the project folder"
+              />
             </SettingRow>
             <SelectField
               label="Permissions"

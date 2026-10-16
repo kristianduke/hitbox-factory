@@ -112,13 +112,13 @@ fn write(
     let result = ask(
         app,
         &project,
-        Some(&prompt::draft_schema()),
-        &prompt::card_maker_rules(),
+        Some(&prompt::draft_schema(project.card_maker_folder)),
+        &prompt::card_maker_rules(project.card_maker_folder),
         &text,
         request_id,
         SpendSource::CardMaker,
     )?;
-    parse_drafts(&result["structured_output"], &cards, project.use_worktrees)
+    parse_drafts(&result["structured_output"], &cards, project.use_worktrees, project.card_maker_folder)
         .ok_or_else(|| AppError::Other(format!("Generate didn't write a card: {}.", failure(&result))))
 }
 
@@ -509,11 +509,12 @@ struct RawCard {
 /// defaults, a model other than Haiku, Sonnet or Opus is dropped (the project
 /// default stands), so is a place that matches the project's default
 /// (`use_worktrees`), blanks go, and a "split" of fewer than two cards isn't
-/// one. Dependencies on `cards` are looked up by code (unknown codes go); a
-/// split card keeps only those on earlier cards of the split.
-pub fn parse_drafts(v: &Value, cards: &[Card], use_worktrees: bool) -> Option<CardDrafts> {
+/// one. Without `allow_folder` any place is dropped. Dependencies on `cards`
+/// are looked up by code (unknown codes go); a split card keeps only those on
+/// earlier cards of the split.
+pub fn parse_drafts(v: &Value, cards: &[Card], use_worktrees: bool, allow_folder: bool) -> Option<CardDrafts> {
     let raw: RawDrafts = serde_json::from_value(v.clone()).ok()?;
-    let tidy = |c: RawCard| tidy(c, cards, use_worktrees);
+    let tidy = |c: RawCard| tidy(c, cards, use_worktrees, allow_folder);
     let mut card = tidy(raw.card)?;
     // One card on its own has no split to depend on.
     card.depends_on_split.clear();
@@ -545,7 +546,7 @@ pub fn parse_drafts(v: &Value, cards: &[Card], use_worktrees: bool) -> Option<Ca
 }
 
 /// The card, with its `depends_on_split` still as the agent counted it (from 1).
-fn tidy(c: RawCard, cards: &[Card], use_worktrees: bool) -> Option<DraftCard> {
+fn tidy(c: RawCard, cards: &[Card], use_worktrees: bool, allow_folder: bool) -> Option<DraftCard> {
     let title = c.title.trim().to_string();
     if title.is_empty() {
         return None;
@@ -570,7 +571,7 @@ fn tidy(c: RawCard, cards: &[Card], use_worktrees: bool) -> Option<DraftCard> {
         kind: serde_json::from_value(c.kind).unwrap_or(CardKind::Feature),
         priority: serde_json::from_value(c.priority).unwrap_or(CardPriority::Normal),
         model: c.model.as_str().filter(|m| matches!(*m, "sonnet" | "opus" | "haiku")).map(str::to_string),
-        use_worktree: match c.place.as_str() {
+        use_worktree: match c.place.as_str().filter(|_| allow_folder) {
             Some("worktree") => Some(true),
             Some("folder") => Some(false),
             _ => None,

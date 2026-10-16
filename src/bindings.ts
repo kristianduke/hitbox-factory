@@ -944,6 +944,11 @@ export type Project = {
 	reviewInstructions: string,
 	/**  Starred on the Projects screen. */
 	favourite: boolean,
+	/**
+	 *  The Card Maker may suggest the project folder as a card's place.
+	 *  Off: it only ever drafts cards for the project default.
+	 */
+	cardMakerFolder: boolean,
 	createdAt: number,
 	updatedAt: number,
 };
@@ -972,6 +977,7 @@ export type ProjectPatch_Deserialize = {
 	useWorktrees?: boolean | null,
 	reviewInstructions?: string | null,
 	favourite?: boolean | null,
+	cardMakerFolder?: boolean | null,
 };
 
 /**  A partial update: only the fields present change. */
@@ -995,6 +1001,7 @@ export type ProjectPatch_Serialize = {
 	useWorktrees: boolean | null,
 	reviewInstructions: string | null,
 	favourite: boolean | null,
+	cardMakerFolder: boolean | null,
 };
 
 export type ProjectSummary = {
