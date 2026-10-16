@@ -9,6 +9,7 @@ import {
   Copy,
   Eraser,
   FolderLock,
+  GitMerge,
   HelpCircle,
   ListPlus,
   LoaderCircle,
@@ -61,6 +62,7 @@ import {
 } from '../domain'
 import { useCardDensity } from '../lib/cardDensity'
 import { cx } from '../lib/cx'
+import { useAutoReview } from './AiReviewSection'
 import { BatchForm } from './BatchForm'
 import type { BatchFormFor } from './BatchForm'
 import { CardEditor } from './CardEditor'
@@ -103,6 +105,8 @@ export function BoardPage() {
   // A card whose approve (or revert, or start) was blocked by uncommitted changes in the project folder.
   const [blocked, setBlocked] = useState<{ card: Card; action: BlockedAction } | null>(null)
   const blockedOn = (action: BlockedAction) => (card: Card) => setBlocked({ card, action })
+  // Auto-review from a card's menu: the AI review, then the merge if it passes.
+  const autoReview = useAutoReview(projectId, blockedOn('approve'))
   // A Done card picked for Revert, waiting on the confirm.
   const [reverting, setReverting] = useState<Card | null>(null)
   // A started card picked for Discard changes, waiting on the confirm.
@@ -385,7 +389,11 @@ export function BoardPage() {
         ]
       case 'review':
         // The same confirm as a drop on Done.
-        return [{ label: 'Approve & merge', icon: CheckCheck, onSelect: () => setMerging([card]) }]
+        return [
+          { label: 'Approve & merge', icon: CheckCheck, onSelect: () => setMerging([card]) },
+          // Pressing it is the consent: no confirm.
+          { label: 'Auto-review', icon: GitMerge, onSelect: () => autoReview.mutate(card) },
+        ]
       case 'running':
         return [{ label: 'Stop run', icon: Square, onSelect: () => stopRun(card) }]
       default:

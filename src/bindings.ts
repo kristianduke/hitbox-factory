@@ -133,6 +133,13 @@ export const commands = {
 	 *  until it's done; answers with the saved review, cancelled or failed too.
 	 */
 	reviewCard: (cardId: string) => typedError<CardReview, ErrorPayload>(__TAURI_INVOKE("review_card", { cardId })),
+	/**
+	 *  Review a card in Review, then approve and merge it when every acceptance
+	 *  item passed and nothing blocking was found. Blocks like `review_card`.
+	 *  Approving's blockers are Approve & merge's: uncommitted changes in the
+	 *  project folder are a `main_dirty` error, a conflict starts a rebase.
+	 */
+	autoReviewCard: (cardId: string) => typedError<AutoReview, ErrorPayload>(__TAURI_INVOKE("auto_review_card", { cardId })),
 	cancelCardReview: (cardId: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("cancel_card_review", { cardId })),
 	/**  The card's latest AI review, if it has had one. */
 	cardReview: (cardId: string) => typedError<{
@@ -143,6 +150,18 @@ export const commands = {
 	summary: string,
 	/**  Empty when done: nothing found. */
 	findings: ReviewFinding[],
+	/**
+	 *  A verdict per acceptance item, in the card's order. Empty for a card
+	 *  without any, or a review that didn't finish.
+	 */
+	checks: ReviewCheck[],
+	/**  An Auto-review: it approves and merges the card when it passes. */
+	auto: boolean,
+	/**
+	 *  Why an Auto-review didn't merge, as a short line. None for a plain
+	 *  review, or one that passed.
+	 */
+	notMerged: string | null,
 	model: string,
 	usage: RunUsage | null,
 	error: string | null,
@@ -334,6 +353,23 @@ export type AttentionCard = {
 	waiting: ThreadEntry | null,
 };
 
+export type AutoReview = {
+	review: CardReview,
+	outcome: AutoReviewOutcome,
+};
+
+/**  What an Auto-review did with the card once the review was in. */
+export type AutoReviewOutcome = 
+/**  Everything passed: approved, merged and Done. */
+"merged" | 
+/**
+ *  Everything passed, but the merge conflicted: the agent is rebasing,
+ *  as after Approve & merge.
+ */
+"rebasing" | 
+/**  It stays in Review: see the review's `not_merged`. */
+"not_merged";
+
 export type BadgeTone = "neutral" | "accent" | "warn" | "danger";
 
 /**  Finished cards grouped out of the Done column: a release, or just a tidy-up. */
@@ -478,8 +514,8 @@ export type CardPatch_Serialize = {
 export type CardPriority = "low" | "normal" | "high" | "urgent";
 
 /**
- *  An AI review of a card's changes: advice for the person reviewing, never a
- *  gate on approving.
+ *  An AI review of a card's changes: advice for the person reviewing. A plain
+ *  review never gates approving; an Auto-review approves when it passes.
  */
 export type CardReview = {
 	id: string,
@@ -489,6 +525,18 @@ export type CardReview = {
 	summary: string,
 	/**  Empty when done: nothing found. */
 	findings: ReviewFinding[],
+	/**
+	 *  A verdict per acceptance item, in the card's order. Empty for a card
+	 *  without any, or a review that didn't finish.
+	 */
+	checks: ReviewCheck[],
+	/**  An Auto-review: it approves and merges the card when it passes. */
+	auto: boolean,
+	/**
+	 *  Why an Auto-review didn't merge, as a short line. None for a plain
+	 *  review, or one that passed.
+	 */
+	notMerged: string | null,
 	model: string,
 	usage: RunUsage | null,
 	error: string | null,
@@ -993,12 +1041,27 @@ export type RepoInfo = {
 
 export type ReportStatus = "complete" | "needs_input";
 
+/**  The AI reviewer's verdict on one of the card's acceptance items. */
+export type ReviewCheck = {
+	/**  The `ChecklistItem` it judges. */
+	itemId: string,
+	/**  The item's text when it was judged. */
+	text: string,
+	passed: boolean,
+	reason: string,
+};
+
 /**  One problem the AI reviewer found in a card's changes. */
 export type ReviewFinding = {
 	/**  Relative to the repository root. Empty for a finding about the whole change. */
 	file: string,
 	line: number | null,
 	issue: string,
+	/**
+	 *  Serious enough to stop an Auto-review merging: a bug, data loss, a
+	 *  security hole. Cleanups (style, dead code) aren't.
+	 */
+	blocking?: boolean,
 };
 
 export type ReviewStatus = "running" | "done" | 

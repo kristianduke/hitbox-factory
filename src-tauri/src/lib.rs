@@ -96,6 +96,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::resolve_main_changes,
             commands::cancel_main_resolution,
             commands::review_card,
+            commands::auto_review_card,
             commands::cancel_card_review,
             commands::card_review,
             commands::usage_records,

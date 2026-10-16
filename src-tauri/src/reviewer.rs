@@ -6,8 +6,11 @@
 //! and cancelled the way the Card Maker's are (`card_maker::tracked`,
 //! `cancel`, `run`), keyed on the card. It reads only: files, and the git
 //! commands that read history. It doesn't keep a session, so the card's own
-//! agent session is untouched. Its answer is advice, never a gate: approving
-//! and requesting changes don't look at it.
+//! agent session is untouched. It also judges each acceptance item. A plain
+//! review is advice, never a gate: approving and requesting changes don't
+//! look at it. An Auto-review acts on it: it ticks the items that passed and,
+//! when every one did and nothing blocking was found, approves the card the
+//! way Approve & merge does.
 //!
 //! Every review is saved (`run_store`), with what it cost, so it counts
 //! toward the project's spend; the card shows its latest.
@@ -37,6 +40,26 @@ fn request_id(card_id: &str) -> String {
 /// so); `cancel` from another call stops it. Answers with the saved review,
 /// whatever its outcome; an error only when it couldn't start.
 pub fn review(app: &AppHandle, card_id: &str) -> AppResult<CardReview> {
+    run_review(app, card_id, false)
+}
+
+/// Review the card's changes, then act on it: tick the acceptance items that
+/// passed and, when nothing holds it back (`not_merged`), approve the card
+/// with `runner::approve`. Its blockers are its own: uncommitted changes in
+/// the project folder are an error, a conflict starts a rebase. A review
+/// that's cancelled, fails or is cut short by the app closing never merges.
+pub fn auto_review(app: &AppHandle, card_id: &str) -> AppResult<AutoReview> {
+    let review = run_review(app, card_id, true)?;
+    if review.status != ReviewStatus::Done || review.not_merged.is_some() {
+        return Ok(AutoReview { review, outcome: AutoReviewOutcome::NotMerged });
+    }
+    runner::approve(app, card_id)?;
+    let status = store::get_card(&*app.state::<AppState>().db()?, card_id)?.status;
+    let outcome = if status == CardStatus::Done { AutoReviewOutcome::Merged } else { AutoReviewOutcome::Rebasing };
+    Ok(AutoReview { review, outcome })
+}
+
+fn run_review(app: &AppHandle, card_id: &str, auto: bool) -> AppResult<CardReview> {
     let state = app.state::<AppState>();
     let (card, project, settings) = {
         let db = state.db()?;
@@ -69,7 +92,7 @@ pub fn review(app: &AppHandle, card_id: &str) -> AppResult<CardReview> {
         if run_store::latest_review(&db, card_id)?.is_some_and(|r| r.status == ReviewStatus::Running) {
             return Err(AppError::Invalid("A review is already running on this card.".into()));
         }
-        run_store::insert_review(&db, card_id, MODEL)?
+        run_store::insert_review(&db, card_id, MODEL, auto)?
     };
     changed(app, &card);
 
@@ -110,20 +133,38 @@ pub fn review(app: &AppHandle, card_id: &str) -> AppResult<CardReview> {
             let summary = answer["summary"].as_str().map(str::trim).unwrap_or_default();
             if result["is_error"].as_bool().unwrap_or(false) || summary.is_empty() {
                 let reason = format!("The review didn't finish: {}.", card_maker::failure(result));
-                (ReviewStatus::Failed, String::new(), vec![], Some(reason))
+                (ReviewStatus::Failed, String::new(), vec![], vec![], Some(reason))
             } else {
-                (ReviewStatus::Done, summary.to_string(), parse_findings(answer), None)
+                let checks = parse_checks(answer, &prompt::acceptance_items(&card));
+                (ReviewStatus::Done, summary.to_string(), parse_findings(answer), checks, None)
             }
         }
-        Err(AppError::Invalid(m)) if m == "Cancelled." => (ReviewStatus::Cancelled, String::new(), vec![], None),
-        Err(e) => (ReviewStatus::Failed, String::new(), vec![], Some(e.to_string())),
+        Err(AppError::Invalid(m)) if m == "Cancelled." => {
+            (ReviewStatus::Cancelled, String::new(), vec![], vec![], None)
+        }
+        Err(e) => (ReviewStatus::Failed, String::new(), vec![], vec![], Some(e.to_string())),
     };
-    let (status, summary, findings, error) = outcome;
-    let saved = run_store::finish_review(
-        &*state.db()?,
-        &saved.id,
-        ReviewOutcome { status, summary: &summary, findings: &findings, usage: usage.as_ref(), error: error.as_deref() },
-    )?;
+    let (status, summary, findings, checks, error) = outcome;
+    let not_merged = if auto { not_merged(status, &checks, &findings) } else { None };
+    let saved = {
+        let db = state.db()?;
+        if auto {
+            tick_passed(&db, card_id, &checks)?;
+        }
+        run_store::finish_review(
+            &db,
+            &saved.id,
+            ReviewOutcome {
+                status,
+                summary: &summary,
+                findings: &findings,
+                checks: &checks,
+                not_merged: not_merged.as_deref(),
+                usage: usage.as_ref(),
+                error: error.as_deref(),
+            },
+        )?
+    };
     changed(app, &card);
     Ok(saved)
 }
@@ -145,9 +186,72 @@ pub fn parse_findings(answer: &serde_json::Value) -> Vec<ReviewFinding> {
                 file: f["file"].as_str().unwrap_or_default().trim().replace('\\', "/"),
                 line: f["line"].as_i64().filter(|&n| n >= 1).and_then(|n| i32::try_from(n).ok()),
                 issue: issue.to_string(),
+                blocking: f["blocking"].as_bool().unwrap_or(false),
             })
         })
         .collect()
+}
+
+/// A verdict for each of `items` (the acceptance items the prompt numbered
+/// from 1), in order. One the reviewer skipped is a fail; a repeat of a
+/// number is ignored.
+pub fn parse_checks(answer: &serde_json::Value, items: &[&ChecklistItem]) -> Vec<ReviewCheck> {
+    let given = answer["checks"].as_array().map(Vec::as_slice).unwrap_or_default();
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let verdict = given.iter().find(|c| c["item"].as_u64() == Some(i as u64 + 1));
+            ReviewCheck {
+                item_id: item.id.clone(),
+                text: item.text.trim().to_string(),
+                passed: verdict.and_then(|c| c["passed"].as_bool()).unwrap_or(false),
+                reason: match verdict {
+                    Some(c) => c["reason"].as_str().unwrap_or_default().trim().to_string(),
+                    None => "The reviewer didn't judge this one.".into(),
+                },
+            }
+        })
+        .collect()
+}
+
+/// Why an Auto-review that ended this way doesn't merge, as a short line;
+/// None when it does. It merges only a finished review of a card with
+/// acceptance items, every one passed, and no blocking finding. Findings
+/// that aren't blocking (cleanups) don't hold it back.
+pub fn not_merged(status: ReviewStatus, checks: &[ReviewCheck], findings: &[ReviewFinding]) -> Option<String> {
+    match status {
+        ReviewStatus::Done => {}
+        ReviewStatus::Cancelled => return Some("Not merged: cancelled.".into()),
+        ReviewStatus::Running | ReviewStatus::Failed => return Some("Not merged: the review didn't finish.".into()),
+    }
+    if checks.is_empty() {
+        return Some("Not merged: this card has no checks to verify.".into());
+    }
+    let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let failed = checks.iter().filter(|c| !c.passed).count();
+    let blocking = findings.iter().filter(|f| f.blocking).count();
+    let mut why = vec![];
+    if failed > 0 {
+        why.push(count(failed, "check failed", "checks failed"));
+    }
+    if blocking > 0 {
+        why.push(count(blocking, "serious problem found", "serious problems found"));
+    }
+    (!why.is_empty()).then(|| format!("Not merged: {}.", why.join(", ")))
+}
+
+/// Tick the card's acceptance items that passed. Ones that failed are left
+/// as they were.
+pub fn tick_passed(db: &rusqlite::Connection, card_id: &str, checks: &[ReviewCheck]) -> AppResult<()> {
+    let card = store::get_card(db, card_id)?;
+    let passed = |a: &ChecklistItem| checks.iter().any(|c| c.passed && c.item_id == a.id);
+    if !card.acceptance.iter().any(|a| !a.done && passed(a)) {
+        return Ok(());
+    }
+    let acceptance = card.acceptance.iter().map(|a| ChecklistItem { done: a.done || passed(a), ..a.clone() }).collect();
+    store::update_card(db, card_id, CardPatch { acceptance: Some(acceptance), ..Default::default() })?;
+    Ok(())
 }
 
 fn changed(app: &AppHandle, card: &Card) {

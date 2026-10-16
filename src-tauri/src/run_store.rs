@@ -18,6 +18,9 @@ fn dec<T: serde::de::DeserializeOwned>(s: String) -> rusqlite::Result<T> {
     serde_json::from_value(serde_json::Value::String(s))
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
 }
+fn dec_json<T: serde::de::DeserializeOwned>(s: String) -> rusqlite::Result<T> {
+    serde_json::from_str(&s).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
+}
 fn dec_json_opt<T: serde::de::DeserializeOwned>(s: Option<String>) -> rusqlite::Result<Option<T>> {
     s.map(|s| serde_json::from_str(&s))
         .transpose()
@@ -308,17 +311,19 @@ pub fn merged_commit(db: &Connection, card_id: &str) -> AppResult<Option<String>
 
 // ------------------------------------------------------------- AI reviews
 
-const REVIEW_COLS: &str = "id, card_id, status, summary, findings, model, usage, error, started_at, ended_at";
+const REVIEW_COLS: &str =
+    "id, card_id, status, summary, findings, model, usage, error, started_at, ended_at, checks, auto, not_merged";
 
 fn review_row(r: &Row) -> rusqlite::Result<CardReview> {
-    let findings: String = r.get(4)?;
     Ok(CardReview {
         id: r.get(0)?,
         card_id: r.get(1)?,
         status: dec(r.get(2)?)?,
         summary: r.get(3)?,
-        findings: serde_json::from_str(&findings)
-            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e)))?,
+        findings: dec_json(r.get(4)?)?,
+        checks: dec_json(r.get(10)?)?,
+        auto: r.get(11)?,
+        not_merged: r.get(12)?,
         model: r.get(5)?,
         usage: dec_json_opt(r.get(6)?)?,
         error: r.get(7)?,
@@ -327,13 +332,14 @@ fn review_row(r: &Row) -> rusqlite::Result<CardReview> {
     })
 }
 
-/// A new review, running.
-pub fn insert_review(db: &Connection, card_id: &str, model: &str) -> AppResult<CardReview> {
+/// A new review, running. `auto`: an Auto-review.
+pub fn insert_review(db: &Connection, card_id: &str, model: &str, auto: bool) -> AppResult<CardReview> {
     let card = get_card(db, card_id)?;
     let id = new_id();
     db.execute(
-        "INSERT INTO card_reviews (id, card_id, project_id, status, model, started_at) VALUES (?1, ?2, ?3, 'running', ?4, ?5)",
-        params![id, card_id, card.project_id, model, now()],
+        "INSERT INTO card_reviews (id, card_id, project_id, status, model, started_at, auto)
+         VALUES (?1, ?2, ?3, 'running', ?4, ?5, ?6)",
+        params![id, card_id, card.project_id, model, now(), auto],
     )?;
     get_review(db, &id)
 }
@@ -355,11 +361,14 @@ pub fn latest_review(db: &Connection, card_id: &str) -> AppResult<Option<CardRev
         .optional()?)
 }
 
-/// How a review ended. `summary` and `findings` only for a finished one.
+/// How a review ended. `summary`, `findings` and `checks` only for a
+/// finished one; `not_merged` only for an Auto-review that didn't merge.
 pub struct ReviewOutcome<'a> {
     pub status: ReviewStatus,
     pub summary: &'a str,
     pub findings: &'a [ReviewFinding],
+    pub checks: &'a [ReviewCheck],
+    pub not_merged: Option<&'a str>,
     pub usage: Option<&'a RunUsage>,
     pub error: Option<&'a str>,
 }
@@ -367,7 +376,7 @@ pub struct ReviewOutcome<'a> {
 pub fn finish_review(db: &Connection, id: &str, o: ReviewOutcome) -> AppResult<CardReview> {
     db.execute(
         "UPDATE card_reviews SET status = ?1, summary = ?2, findings = ?3, usage = COALESCE(?4, usage), error = ?5,
-         ended_at = ?6 WHERE id = ?7",
+         ended_at = ?6, checks = ?7, not_merged = ?8 WHERE id = ?9",
         params![
             enc(&o.status),
             o.summary,
@@ -375,6 +384,8 @@ pub fn finish_review(db: &Connection, id: &str, o: ReviewOutcome) -> AppResult<C
             o.usage.map(serde_json::to_string).transpose()?,
             o.error,
             now(),
+            serde_json::to_string(o.checks)?,
+            o.not_merged,
             id
         ],
     )?;

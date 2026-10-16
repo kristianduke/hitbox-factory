@@ -942,10 +942,26 @@ pub struct ReviewFinding {
     pub file: String,
     pub line: Option<i32>,
     pub issue: String,
+    /// Serious enough to stop an Auto-review merging: a bug, data loss, a
+    /// security hole. Cleanups (style, dead code) aren't.
+    #[serde(default)]
+    pub blocking: bool,
 }
 
-/// An AI review of a card's changes: advice for the person reviewing, never a
-/// gate on approving.
+/// The AI reviewer's verdict on one of the card's acceptance items.
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCheck {
+    /// The `ChecklistItem` it judges.
+    pub item_id: String,
+    /// The item's text when it was judged.
+    pub text: String,
+    pub passed: bool,
+    pub reason: String,
+}
+
+/// An AI review of a card's changes: advice for the person reviewing. A plain
+/// review never gates approving; an Auto-review approves when it passes.
 #[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CardReview {
@@ -956,12 +972,40 @@ pub struct CardReview {
     pub summary: String,
     /// Empty when done: nothing found.
     pub findings: Vec<ReviewFinding>,
+    /// A verdict per acceptance item, in the card's order. Empty for a card
+    /// without any, or a review that didn't finish.
+    pub checks: Vec<ReviewCheck>,
+    /// An Auto-review: it approves and merges the card when it passes.
+    pub auto: bool,
+    /// Why an Auto-review didn't merge, as a short line. None for a plain
+    /// review, or one that passed.
+    pub not_merged: Option<String>,
     pub model: String,
     pub usage: Option<RunUsage>,
     pub error: Option<String>,
     #[specta(type = specta_typescript::Number)]
     pub started_at: f64,
     pub ended_at: Option<f64>,
+}
+
+/// What an Auto-review did with the card once the review was in.
+#[derive(Serialize, Deserialize, Type, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoReviewOutcome {
+    /// Everything passed: approved, merged and Done.
+    Merged,
+    /// Everything passed, but the merge conflicted: the agent is rebasing,
+    /// as after Approve & merge.
+    Rebasing,
+    /// It stays in Review: see the review's `not_merged`.
+    NotMerged,
+}
+
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoReview {
+    pub review: CardReview,
+    pub outcome: AutoReviewOutcome,
 }
 
 /// A step the AI resolution is taking (`Bash: git commit -m …`), as it goes.

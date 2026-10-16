@@ -327,6 +327,16 @@ pub fn migrations() -> Migrations<'static> {
         M::up("ALTER TABLE cards ADD COLUMN use_worktree INTEGER;"),
         // Starred on the Projects screen; favourites list first.
         M::up("ALTER TABLE projects ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0;"),
+        // An AI review's verdict per acceptance item, and Auto-reviews: they
+        // merge the card when it passes, or say why they didn't.
+        M::up(
+            r#"
+        -- JSON: [{ itemId, text, passed, reason }]
+        ALTER TABLE card_reviews ADD COLUMN checks TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE card_reviews ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE card_reviews ADD COLUMN not_merged TEXT;
+        "#,
+        ),
     ])
 }
 

@@ -1,7 +1,7 @@
 //! What an agent is told. Pure text assembly; the runner gathers the data.
 
 use crate::docs::DOCS_DIR;
-use crate::models::{AgentQuestion, Card, CardDiff, Checkpoint, CleanFor, FileChange, ProfileStep, Project, RunProfile};
+use crate::models::{AgentQuestion, Card, CardDiff, Checkpoint, ChecklistItem, CleanFor, FileChange, ProfileStep, Project, RunProfile};
 
 /// The `--json-schema` for the agent's final report. Mirrors `AgentReport`.
 pub const REPORT_SCHEMA: &str = r#"{
@@ -563,7 +563,8 @@ fn change_word(change: FileChange) -> &'static str {
 
 // -------------------------------------------------------------- AI review
 
-/// The `--json-schema` for the AI reviewer's answer. Mirrors `ReviewFinding`.
+/// The `--json-schema` for the AI reviewer's answer. Mirrors `ReviewFinding`,
+/// and `ReviewCheck` keyed on the criterion's number in the prompt.
 pub const REVIEW_SCHEMA: &str = r#"{
   "type": "object",
   "properties": {
@@ -576,13 +577,27 @@ pub const REVIEW_SCHEMA: &str = r#"{
         "properties": {
           "file": { "type": "string", "description": "Path relative to the repository root. Empty for a problem with the change as a whole." },
           "line": { "type": "integer", "description": "The line in the file as it is now, if the problem has one." },
-          "issue": { "type": "string", "description": "The problem in one or two short sentences, and what to do about it. No em dashes." }
+          "issue": { "type": "string", "description": "The problem in one or two short sentences, and what to do about it. No em dashes." },
+          "blocking": { "type": "boolean", "description": "True only for a serious problem that should stop this change merging: a bug, data loss, a security hole, a crash. False for style, naming, dead code, duplication and other cleanups." }
         },
-        "required": ["file", "issue"]
+        "required": ["file", "issue", "blocking"]
+      }
+    },
+    "checks": {
+      "type": "array",
+      "description": "A verdict on each numbered acceptance criterion, one per criterion. Empty when the card has none.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "item": { "type": "integer", "description": "The criterion's number." },
+          "passed": { "type": "boolean", "description": "True only if the changes clearly meet it." },
+          "reason": { "type": "string", "description": "Why, in one short sentence. No em dashes." }
+        },
+        "required": ["item", "passed", "reason"]
       }
     }
   },
-  "required": ["summary", "findings"]
+  "required": ["summary", "findings", "checks"]
 }"#;
 
 /// Appended to Claude Code's system prompt for the AI reviewer. `extra` is
@@ -612,6 +627,10 @@ redirects. Anything else is refused.
 out of scope.
 - Keep each finding short and concrete: the file, the line, the problem, and what to do about it.
 - If you found nothing worth fixing, say so plainly and leave the findings empty.
+- Mark a finding blocking only when it's serious enough to stop the change merging: a bug, data loss, a security \
+hole, a crash. Cleanups are never blocking.
+- Judge each numbered acceptance criterion against the changes: passed only when the changes clearly meet it, with \
+a short reason either way. Unsure, or you can't tell from the code, is a fail.
 - Plain, concrete language. No em dashes.",
     );
     let extra = extra.trim();
@@ -631,10 +650,11 @@ pub fn reviewer_prompt(card: &Card, base: &str, merge_base: &str, changes: &Card
         p.push_str(card.prompt.trim());
         p.push_str("\n\n");
     }
-    if !card.acceptance.is_empty() {
+    let criteria = acceptance_items(card);
+    if !criteria.is_empty() {
         p.push_str("Acceptance criteria:\n");
-        for a in &card.acceptance {
-            p.push_str(&format!("- {}\n", a.text.trim()));
+        for (n, a) in criteria.iter().enumerate() {
+            p.push_str(&format!("{}. {}\n", n + 1, a.text.trim()));
         }
         p.push('\n');
     }
@@ -646,7 +666,16 @@ everything it changed since, committed or not. Files git doesn't track yet don't
         p.push_str(&format!("- {} ({}, +{} -{})\n", f.path, change_word(f.change), f.additions, f.deletions));
     }
     p.push_str("\nReview these changes and report what you find.");
+    if !criteria.is_empty() {
+        p.push_str(" Judge each acceptance criterion too.");
+    }
     p
+}
+
+/// The acceptance items the reviewer judges, in order: the ones with text.
+/// The prompt numbers them from 1.
+pub fn acceptance_items(card: &Card) -> Vec<&ChecklistItem> {
+    card.acceptance.iter().filter(|a| !a.text.trim().is_empty()).collect()
 }
 
 // ------------------------------------------------------------- claude steps

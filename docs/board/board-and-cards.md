@@ -32,7 +32,7 @@ The board header also has a checkpoint filter and a Compact or Detailed card siz
 
 ## Right click menu
 
-Open, then what the status allows: Start now (Backlog, Queued), Approve & merge (Review), Stop run (Running), Add to batch and Revert (Done; Revert only once merged, see [Review and merge](../agents/review-and-merge.md)), Discard changes (a card that has started and isn't merged, see below). Then Move to each allowed column, Copy code and Delete.
+Open, then what the status allows: Start now (Backlog, Queued), Approve & merge and [Auto-review](../agents/review-and-merge.md#auto-review) (Review), Stop run (Running), Add to batch and Revert (Done; Revert only once merged, see [Review and merge](../agents/review-and-merge.md)), Discard changes (a card that has started and isn't merged, see below). Then Move to each allowed column, Copy code and Delete.
 
 ## Discard changes
 

@@ -419,6 +419,115 @@ export const CardAiReviewFails: Story = {
   },
 }
 
+/** Hello file with two acceptance items, for Auto-review. */
+const withChecks = (b: MockBackend) => {
+  backend = b
+  b.cards.find((c) => c.id === 'c6')!.acceptance = [
+    { id: 'h1', text: 'hello.txt exists', done: false },
+    { id: 'h2', text: 'It contains exactly hi', done: false },
+  ]
+}
+
+/** Auto-review, everything passes: the items are ticked and the card merges, no confirm. */
+export const CardAutoReviewPasses: Story = {
+  args: { path: '/projects/fighter?card=c6', onBackend: withChecks },
+  play: async () => {
+    const { dialog, section } = await aiReview()
+    await expect(section.getByRole('button', { name: 'Run review' })).toBeInTheDocument()
+    await userEvent.click(section.getByRole('button', { name: 'Auto-review' }))
+    await expect(await section.findByText('Reviewing, then merging if it passes…')).toBeInTheDocument()
+    await expect(await page().findByText('FGT-6 passed review and merged.')).toBeInTheDocument()
+    const card = backend!.cards.find((c) => c.id === 'c6')!
+    await expect(card.status).toBe('done')
+    await expect(card.acceptance.map((a) => a.done)).toEqual([true, true])
+    await expect(backend!.reviews[0].auto).toBe(true)
+    await waitFor(() => expect(within(dialog).getByText('Approved and merged into', { exact: false })).toBeInTheDocument())
+  },
+}
+
+/** Auto-review with a failing item: it stays in Review, says why, and ticks only what passed. */
+export const CardAutoReviewFailingItems: Story = {
+  args: {
+    path: '/projects/fighter?card=c6',
+    onBackend: (b) => {
+      withChecks(b)
+      b.failChecks = ['h2']
+    },
+  },
+  play: async () => {
+    const { section } = await aiReview()
+    await userEvent.click(section.getByRole('button', { name: 'Auto-review' }))
+    await expect(await section.findByText('Not merged: 1 check failed.')).toBeInTheDocument()
+    const checks = section.getByRole('list', { name: 'Checks' })
+    await expect(within(checks).getByRole('listitem', { name: 'Passed: hello.txt exists' })).toBeInTheDocument()
+    const failed = within(checks).getByRole('listitem', { name: 'Failed: It contains exactly hi' })
+    await expect(within(failed).getByText('Not in the changes.')).toBeInTheDocument()
+    // Cleanups are listed, but they don't block.
+    await expect(section.getByRole('list', { name: 'Findings' })).toBeInTheDocument()
+    await expect(section.queryByText('Blocking')).toBeNull()
+    const card = backend!.cards.find((c) => c.id === 'c6')!
+    await expect(card.status).toBe('review')
+    await expect(card.acceptance.map((a) => a.done)).toEqual([true, false])
+  },
+}
+
+/** Auto-review with a blocking finding: every item passes, but it doesn't merge. */
+export const CardAutoReviewBlockingFinding: Story = {
+  args: {
+    path: '/projects/fighter?card=c6',
+    onBackend: (b) => {
+      withChecks(b)
+      b.reviewOutcome = 'blocking'
+    },
+  },
+  play: async () => {
+    const { section } = await aiReview()
+    await userEvent.click(section.getByRole('button', { name: 'Auto-review' }))
+    await expect(await section.findByText('Not merged: 1 serious problem found.')).toBeInTheDocument()
+    await expect(section.getByText('Blocking')).toBeInTheDocument()
+    await expect(backend!.cards.find((c) => c.id === 'c6')!.status).toBe('review')
+  },
+}
+
+/** Auto-review on a card with no acceptance items: nothing to verify, so it never merges. */
+export const CardAutoReviewNoChecks: Story = {
+  args: {
+    path: '/projects/fighter?card=c6',
+    onBackend: (b) => {
+      backend = b
+      b.reviewOutcome = 'clean'
+    },
+  },
+  play: async () => {
+    const { section } = await aiReview()
+    await userEvent.click(section.getByRole('button', { name: 'Auto-review' }))
+    await expect(await section.findByText('Not merged: this card has no checks to verify.')).toBeInTheDocument()
+    await expect(section.queryByRole('list', { name: 'Checks' })).toBeNull()
+    await expect(backend!.cards.find((c) => c.id === 'c6')!.status).toBe('review')
+  },
+}
+
+/** Cancelling an Auto-review never merges. */
+export const CardAutoReviewCancelled: Story = {
+  args: {
+    path: '/projects/fighter?card=c6',
+    onBackend: (b) => {
+      withChecks(b)
+      b.reviewDelay = 60_000
+    },
+  },
+  play: async () => {
+    const { section } = await aiReview()
+    await userEvent.click(section.getByRole('button', { name: 'Auto-review' }))
+    await expect(await section.findByText('Reviewing, then merging if it passes…')).toBeInTheDocument()
+    await userEvent.click(section.getByRole('button', { name: 'Cancel' }))
+    await expect(await section.findByText('Cancelled.')).toBeInTheDocument()
+    const card = backend!.cards.find((c) => c.id === 'c6')!
+    await expect(card.status).toBe('review')
+    await expect(card.acceptance.every((a) => !a.done)).toBe(true)
+  },
+}
+
 export const CardRunning: Story = {
   args: { path: '/projects/fighter?card=c4' },
   play: async () => {
@@ -1744,6 +1853,20 @@ export const CardApproveBlockedCommit: Story = {
   },
 }
 
+/** Auto-review passes with a dirty folder: the same resolver as Approve & merge, then it merges. */
+export const CardAutoReviewBlockedStash: Story = {
+  args: blockedByMain('/projects/fighter?card=c6', (b) => {
+    b.cards.find((c) => c.id === 'c6')!.acceptance = [{ id: 'h1', text: 'hello.txt exists', done: false }]
+  }),
+  play: async () => {
+    const { section } = await aiReview()
+    await userEvent.click(section.getByRole('button', { name: 'Auto-review' }))
+    const dialog = await resolver()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stash' }))
+    await approvedAfter('stash')
+  },
+}
+
 /** Discard asks first: "Keep them" touches nothing; a yes clears the folder and the merge goes through. */
 export const CardApproveBlockedDiscard: Story = {
   args: blockedByMain('/projects/fighter?card=c6'),
@@ -2066,11 +2189,31 @@ export const BoardMenuApprove: Story = {
   args: { path: '/projects/fighter' },
   play: async () => {
     const { menu, items } = await cardMenu('Hello file')
-    await expect(items).toEqual(['Open', 'Approve & merge', 'Discard changes…', 'Move to Backlog', 'Copy codeFGT-6', 'Delete'])
+    await expect(items).toEqual([
+      'Open',
+      'Approve & merge',
+      'Auto-review',
+      'Discard changes…',
+      'Move to Backlog',
+      'Copy codeFGT-6',
+      'Delete',
+    ])
     await userEvent.click(within(menu).getByRole('menuitem', { name: 'Approve & merge' }))
     const dialog = await page().findByRole('dialog', { name: 'Merge FGT-6?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Approve & merge' }))
     await expect(await page().findByText('FGT-6 approved and merged.')).toBeInTheDocument()
+    const done = page().getByRole('region', { name: 'Done' })
+    await waitFor(() => expect(within(done).getByText('Hello file')).toBeInTheDocument())
+  },
+}
+
+/** Review: Auto-review runs straight away, no confirm, and merges when everything passes. */
+export const BoardMenuAutoReview: Story = {
+  args: { path: '/projects/fighter', onBackend: withChecks },
+  play: async () => {
+    const { menu } = await cardMenu('Hello file')
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Auto-review' }))
+    await expect(await page().findByText('FGT-6 passed review and merged.')).toBeInTheDocument()
     const done = page().getByRole('region', { name: 'Done' })
     await waitFor(() => expect(within(done).getByText('Hello file')).toBeInTheDocument())
   },
