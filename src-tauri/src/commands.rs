@@ -868,6 +868,16 @@ pub fn review_card(app: AppHandle, card_id: String) -> AppResult<CardReview> {
     crate::reviewer::review(&app, &card_id)
 }
 
+/// Review a card in Review, then approve and merge it when every acceptance
+/// item passed and nothing blocking was found. Blocks like `review_card`.
+/// Approving's blockers are Approve & merge's: uncommitted changes in the
+/// project folder are a `main_dirty` error, a conflict starts a rebase.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn auto_review_card(app: AppHandle, card_id: String) -> AppResult<AutoReview> {
+    crate::reviewer::auto_review(&app, &card_id)
+}
+
 #[tauri::command(async)]
 #[specta::specta]
 pub fn cancel_card_review(card_id: String) -> AppResult<()> {
