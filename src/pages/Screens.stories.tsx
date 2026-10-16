@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { emit } from '@tauri-apps/api/event'
 import { expect, spyOn, userEvent, waitFor, within } from 'storybook/test'
-import type { TranscriptItem } from '../bindings'
+import type { CardReview, TranscriptItem } from '../bindings'
 import completeJson from '../fixtures/transcripts/complete.json'
 import { CARD_DENSITY_KEY } from '../lib/cardDensity'
 import { AppStory } from '../mocks/AppStory'
@@ -2216,6 +2216,102 @@ export const BoardMenuAutoReview: Story = {
     await expect(await page().findByText('FGT-6 passed review and merged.')).toBeInTheDocument()
     const done = page().getByRole('region', { name: 'Done' })
     await waitFor(() => expect(within(done).getByText('Hello file')).toBeInTheDocument())
+  },
+}
+
+/** The Review column's Auto-review switch, off by default. On asks about the cards already waiting; off just saves. */
+export const BoardAutoReviewToggle: Story = {
+  args: { path: '/projects/fighter', onBackend: withChecks },
+  play: async () => {
+    const review = await page().findByRole('region', { name: 'Review' })
+    const toggle = within(review).getByRole('switch', { name: 'Auto-review' })
+    await expect(toggle).toHaveAttribute('aria-checked', 'false')
+    await userEvent.click(toggle)
+    const dialog = await page().findByRole('dialog', { name: 'Auto-review cards already in Review?' })
+    await expect(within(dialog).getByText('Hello file')).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Just new ones' }))
+    await expect(backend!.projects.find((p) => p.id === 'fighter')!.autoReview).toBe(true)
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'))
+    // Nothing was reviewed.
+    await expect(backend!.reviews).toHaveLength(0)
+    await expect(within(review).getByText('Hello file')).toBeInTheDocument()
+    await userEvent.click(toggle)
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
+    await expect(backend!.projects.find((p) => p.id === 'fighter')!.autoReview).toBe(false)
+    await expect(page().queryByRole('dialog')).toBeNull()
+  },
+}
+
+/** Switching it on can Auto-review the cards already in Review too. */
+export const BoardAutoReviewWaiting: Story = {
+  args: { path: '/projects/fighter', onBackend: withChecks },
+  play: async () => {
+    const review = await page().findByRole('region', { name: 'Review' })
+    await userEvent.click(within(review).getByRole('switch', { name: 'Auto-review' }))
+    const dialog = await page().findByRole('dialog', { name: 'Auto-review cards already in Review?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Review them too' }))
+    await expect(await page().findByText('FGT-6 passed review and merged.')).toBeInTheDocument()
+    const done = page().getByRole('region', { name: 'Done' })
+    await waitFor(() => expect(within(done).getByText('Hello file')).toBeInTheDocument())
+  },
+}
+
+const lastReview = () => backend!.reviews[backend!.reviews.length - 1] as CardReview | undefined
+
+/** Pause menu, with acceptance items and Auto-review on: its run is about to finish. */
+const autoReviewOn = (b: MockBackend) => {
+  backend = b
+  b.projects.find((p) => p.id === 'fighter')!.autoReview = true
+  b.cards.find((c) => c.id === 'c4')!.acceptance = [{ id: 'p1', text: 'Escape opens the menu', done: false }]
+}
+
+/** Auto-review on: a run that lands its card in Review is reviewed and merged with no click. */
+export const BoardAutoReviewOn: Story = {
+  args: { path: '/projects/fighter', onBackend: autoReviewOn },
+  play: async () => {
+    const review = await page().findByRole('region', { name: 'Review' })
+    await expect(within(review).getByRole('switch', { name: 'Auto-review' })).toHaveAttribute('aria-checked', 'true')
+    backend!.finishRun('run-live')
+    const done = page().getByRole('region', { name: 'Done' })
+    await waitFor(() => expect(within(done).getByText('Pause menu')).toBeInTheDocument())
+    await expect(lastReview()!.auto).toBe(true)
+  },
+}
+
+/** Auto-review on, and the review fails a check: the card stays in Review and says why. */
+export const BoardAutoReviewNotMerged: Story = {
+  args: {
+    path: '/projects/fighter',
+    onBackend: (b) => {
+      autoReviewOn(b)
+      b.failChecks = ['p1']
+    },
+  },
+  play: async () => {
+    await page().findByRole('region', { name: 'Review' })
+    backend!.finishRun('run-live')
+    await waitFor(() => expect(lastReview()?.notMerged).toBe('Not merged: 1 check failed.'))
+    const review = page().getByRole('region', { name: 'Review' })
+    await userEvent.click(await within(review).findByText('Pause menu'))
+    const dialog = await page().findByRole('dialog', { name: /Pause menu/ })
+    await expect(await within(dialog).findByText('Not merged: 1 check failed.')).toBeInTheDocument()
+  },
+}
+
+/** Auto-review on with a dirty folder: the review passes, the merge can't, and the review says why. */
+export const BoardAutoReviewBlocked: Story = {
+  args: {
+    path: '/projects/fighter',
+    onBackend: (b) => {
+      autoReviewOn(b)
+      dirtyMain(b, 'fighter')
+    },
+  },
+  play: async () => {
+    await page().findByRole('region', { name: 'Review' })
+    backend!.finishRun('run-live')
+    await waitFor(() => expect(lastReview()?.notMerged).toMatch(/^Not merged\. The project folder has uncommitted changes/))
+    await expect(backend!.cards.find((c) => c.id === 'c4')!.status).toBe('review')
   },
 }
 

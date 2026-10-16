@@ -30,6 +30,14 @@ It also judges each of the card's acceptance criteria against the changes: passe
 
 A card with no acceptance criteria never auto-merges: there is nothing to verify. Cancelling, a failed review, or closing the app while it runs never merges either. Uncommitted changes on main and merge conflicts are handled as for Approve & merge. Its cost counts toward spend like any review.
 
+#### Auto-review every card
+
+The **Auto-review** switch in the Review column's header does it for you. While it's on, every card whose run finishes and lands in Review is Auto-reviewed straight away, with no click, in the background. It is per project, saved with the project, and off by default.
+
+Switching it on while cards are already waiting in Review asks whether to Auto-review them too (**Review them too**) or only cards that land from now on (**Just new ones**).
+
+What it does is the same as pressing Auto-review: a card that passes merges to Done, one that doesn't stays in Review and its AI review section says why. If the review passes but the merge can't go ahead, say on uncommitted changes in the project folder, nothing opens to fix it: the section says "Not merged." with the reason, and the card waits. Clear the folder and press Auto-review or Approve & merge yourself. If it can't start at all (no budget left, say), the reason goes in the card's thread. Merges from Auto-reviews go one at a time.
+
 Add your own checks, like "Flag any new dependency", in **AI review** in [Project settings](../projects/settings.md). They are added to the reviewer's prompt.
 
 ## Approving
@@ -83,4 +91,4 @@ Leaving Done works like moving a card to Backlog by hand: cards that depend on i
 
 ## Where it lives
 
-`src/pages/CardEditor.tsx`, `MainChangesDialog.tsx`, `RevertDialog.tsx`, `AiReviewSection.tsx`; `src/components/agent/DiffView.tsx`; `src-tauri/src/runner.rs` (`approve`, `finish_approval`, `revert`, `revert_merged`), `git.rs` (`merge_into_base`, `revert_merge`, `main_is_clean`, `stash_main`, `discard_main`), `diff.rs`, `reviewer.rs` (the AI review and Auto-review: `auto_review`, `parse_checks`, `not_merged`), `prompt.rs` (`reviewer_rules`, `reviewer_prompt`), `run_store.rs` (saved reviews).
+`src/pages/CardEditor.tsx`, `BoardPage.tsx` (the Review column's Auto-review switch), `MainChangesDialog.tsx`, `RevertDialog.tsx`, `AiReviewSection.tsx`; `src/components/agent/DiffView.tsx`; `src-tauri/src/runner.rs` (`approve`, `finalize`, which starts the background Auto-review, `finish_approval`, `revert`, `revert_merged`), `git.rs` (`merge_into_base`, `revert_merge`, `main_is_clean`, `stash_main`, `discard_main`), `diff.rs`, `reviewer.rs` (the AI review and Auto-review: `auto_review`, `auto_review_in_background`, `parse_checks`, `not_merged`), `prompt.rs` (`reviewer_rules`, `reviewer_prompt`), `run_store.rs` (saved reviews).

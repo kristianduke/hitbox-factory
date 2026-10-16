@@ -233,6 +233,28 @@ fn an_auto_review_saves_its_checks_and_why_it_did_not_merge() {
 }
 
 #[test]
+fn the_auto_review_setting_is_saved_and_off_by_default() {
+    let db = open_in_memory().unwrap();
+    let (p, _) = setup(&db);
+    assert!(!p.auto_review);
+    let p = update_project(&db, &p.id, ProjectPatch { auto_review: Some(true), ..Default::default() }).unwrap();
+    assert!(p.auto_review);
+    assert!(get_project(&db, &p.id).unwrap().auto_review);
+    // Other changes leave it be.
+    let p = update_project(&db, &p.id, ProjectPatch { favourite: Some(true), ..Default::default() }).unwrap();
+    assert!(p.auto_review);
+}
+
+#[test]
+fn a_passed_auto_review_that_could_not_merge_says_why() {
+    let db = open_in_memory().unwrap();
+    let (_, card) = setup(&db);
+    let r = run_store::insert_review(&db, &card.id, "sonnet", true).unwrap();
+    let saved = run_store::set_review_not_merged(&db, &r.id, "Not merged. The project folder has uncommitted changes.").unwrap();
+    assert_eq!(saved.not_merged.as_deref(), Some("Not merged. The project folder has uncommitted changes."));
+}
+
+#[test]
 fn findings_saved_before_blocking_existed_still_load() {
     let db = open_in_memory().unwrap();
     let (_, card) = setup(&db);

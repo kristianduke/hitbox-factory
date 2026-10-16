@@ -16,6 +16,7 @@
 //! toward the project's spend; the card shows its latest.
 
 use std::path::Path;
+use std::sync::Mutex;
 
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
@@ -30,6 +31,10 @@ use crate::{diff, git, prompt, run_store, runner, store};
 
 /// Reading a diff for smells doesn't need the biggest model.
 pub const MODEL: &str = "sonnet";
+
+/// Auto-reviews merge one at a time: with Auto-review on for the project,
+/// several can pass at once.
+static MERGING: Mutex<()> = Mutex::new(());
 
 /// The id a card's review is tracked under, for `cancel`.
 fn request_id(card_id: &str) -> String {
@@ -53,10 +58,42 @@ pub fn auto_review(app: &AppHandle, card_id: &str) -> AppResult<AutoReview> {
     if review.status != ReviewStatus::Done || review.not_merged.is_some() {
         return Ok(AutoReview { review, outcome: AutoReviewOutcome::NotMerged });
     }
+    let _one_at_a_time = MERGING.lock().unwrap_or_else(|e| e.into_inner());
     runner::approve(app, card_id)?;
     let status = store::get_card(&*app.state::<AppState>().db()?, card_id)?.status;
     let outcome = if status == CardStatus::Done { AutoReviewOutcome::Merged } else { AutoReviewOutcome::Rebasing };
     Ok(AutoReview { review, outcome })
+}
+
+/// Auto-review a card that just landed in Review, on its own thread, for a
+/// project with Auto-review on. What stops it shows where a manual one's
+/// would: a review that didn't pass says why itself; one that passed but
+/// couldn't merge says why on the review; one that couldn't start says why
+/// in the card's thread.
+pub fn auto_review_in_background(app: &AppHandle, card_id: &str) {
+    let (app, card_id) = (app.clone(), card_id.to_string());
+    std::thread::spawn(move || {
+        if let Err(e) = auto_review(&app, &card_id) {
+            note_blocked(&app, &card_id, &e);
+        }
+    });
+}
+
+fn note_blocked(app: &AppHandle, card_id: &str, e: &AppError) {
+    let state = app.state::<AppState>();
+    let Ok(db) = state.db() else { return };
+    let Ok(card) = store::get_card(&db, card_id) else { return };
+    let passed = run_store::latest_review(&db, card_id)
+        .ok()
+        .flatten()
+        .filter(|r| r.auto && r.status == ReviewStatus::Done && r.not_merged.is_none());
+    let _ = match passed {
+        Some(r) => run_store::set_review_not_merged(&db, &r.id, &format!("Not merged. {e}")).map(drop),
+        None => run_store::add_thread(&db, card_id, None, ThreadKind::System, &format!("Auto-review didn't run. {e}"), None)
+            .map(drop),
+    };
+    drop(db);
+    changed(app, &card);
 }
 
 fn run_review(app: &AppHandle, card_id: &str, auto: bool) -> AppResult<CardReview> {

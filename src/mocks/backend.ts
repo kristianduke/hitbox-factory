@@ -1186,6 +1186,25 @@ export class MockBackend {
     return run
   }
 
+  /**
+   * A run finishes its card: Complete, the card in Review. With Auto-review
+   * on for the project, it's Auto-reviewed at once, as the real runner does;
+   * what stops it is saved on the review, or in the thread if it never ran.
+   */
+  finishRun(runId: string) {
+    const run = this.runs.find((r) => r.id === runId)!
+    const card = this.card(run.cardId)
+    Object.assign(run, { status: 'complete', endedAt: Date.now() })
+    this.setStatus(card, 'review')
+    if (!this.projects.find((p) => p.id === card.projectId)!.autoReview) return
+    void this.commands.auto_review_card({ cardId: card.id }).catch((e: ErrorPayload) => {
+      const latest = this.commands.card_review({ cardId: card.id })
+      if (latest?.auto && latest.status === 'done' && !latest.notMerged) latest.notMerged = `Not merged. ${e.message}`
+      else this.addThread(card.id, 'system', `Auto-review didn't run. ${e.message}`)
+      setTimeout(() => void emit('card-changed', { projectId: card.projectId, cardId: card.id }), 0)
+    })
+  }
+
   appendEvent(runId: string, item: TranscriptItem) {
     const list = this.events.get(runId) ?? []
     const record: RunEventRecord = { runId, seq: list.length, at: Date.now(), item }
@@ -1662,6 +1681,7 @@ export function seedDemo(b: MockBackend) {
     reviewInstructions: '',
     favourite: false,
     cardMakerFolder: false,
+    autoReview: false,
     createdAt: now - 7 * 86_400_000,
     updatedAt: now - 86_400_000,
   }

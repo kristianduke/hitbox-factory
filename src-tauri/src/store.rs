@@ -58,7 +58,7 @@ fn project_key(value: &str) -> AppResult<String> {
 const PROJECT_COLS: &str = "id, name, key, repo_path, base_branch, billing, permission_mode, allowed_tools, \
      default_model, default_effort, max_concurrent, mcp_config_path, brief, budget_usd, active, \
      created_at, updated_at, push_after_merge, use_worktrees, review_instructions, favourite, \
-     card_maker_folder";
+     card_maker_folder, auto_review";
 
 fn project_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -84,6 +84,7 @@ fn project_row(r: &Row) -> rusqlite::Result<Project> {
         review_instructions: r.get(19)?,
         favourite: r.get(20)?,
         card_maker_folder: r.get(21)?,
+        auto_review: r.get(22)?,
     })
 }
 
@@ -239,6 +240,9 @@ pub fn update_project(db: &Connection, id: &str, p: ProjectPatch) -> AppResult<P
     }
     if let Some(v) = p.card_maker_folder {
         sets.push(("card_maker_folder", V::Integer(v as i64)))
+    }
+    if let Some(v) = p.auto_review {
+        sets.push(("auto_review", V::Integer(v as i64)))
     }
     if let Some(v) = p.favourite {
         sets.push(("favourite", V::Integer(v as i64)))

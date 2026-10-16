@@ -119,6 +119,9 @@ pub struct Project {
     /// The Card Maker may suggest the project folder as a card's place.
     /// Off: it only ever drafts cards for the project default.
     pub card_maker_folder: bool,
+    /// A card whose run lands in Review is Auto-reviewed straight away: the
+    /// AI review, then Approve & merge if it passes. Off: it waits.
+    pub auto_review: bool,
     #[specta(type = specta_typescript::Number)]
     pub created_at: f64,
     #[specta(type = specta_typescript::Number)]
@@ -180,6 +183,8 @@ pub struct ProjectPatch {
     pub favourite: Option<bool>,
     #[serde(default)]
     pub card_maker_folder: Option<bool>,
+    #[serde(default)]
+    pub auto_review: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Type, Clone, Debug)]
