@@ -273,7 +273,11 @@ export function CardEditor({
   ) : null
   const reviewSection =
     card?.status === 'review' ? (
-      <AiReviewSection card={card} onUseFindings={(text) => setToRequest((t) => ({ text, key: (t?.key ?? 0) + 1 }))} />
+      <AiReviewSection
+        card={card}
+        onUseFindings={(text) => setToRequest((t) => ({ text, key: (t?.key ?? 0) + 1 }))}
+        onApproveBlocked={onApproveBlocked}
+      />
     ) : null
   const changesSection =
     hasWork && diff.data && diff.data.source !== 'none' ? (

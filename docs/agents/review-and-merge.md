@@ -8,7 +8,9 @@ Open the card. The agent's report gives a summary and testing notes: what to ope
 
 ## AI review
 
-The **AI review** section on a card in Review runs an independent agent over the card's changes. It is not the card's own agent: it starts fresh, reads the diff against the base branch, and lists problems such as obvious bugs, missing error handling, dead code, duplication, leftover debug output, unclear naming and code that doesn't match the surrounding style. Each finding names the file, the line and the problem. If it finds nothing, it says so.
+The **AI review** section on a card in Review runs an independent agent over the card's changes. It is not the card's own agent: it starts fresh, reads the diff against the base branch, and lists problems such as obvious bugs, missing error handling, dead code, duplication, leftover debug output, unclear naming and code that doesn't match the surrounding style. Each finding names the file, the line and the problem, and serious ones (a bug, data loss, a security hole, a crash) are marked **Blocking**. If it finds nothing, it says so.
+
+It also judges each of the card's acceptance criteria against the changes: passed or failed, with a short reason. Unsure counts as failed. Blank criteria are skipped.
 
 - **Run review** starts it; it takes a minute or so. **Cancel** stops it.
 - The reviewer only reads. It can't edit, commit, stash or switch branches, and it leaves the card's agent session alone.
@@ -16,13 +18,23 @@ The **AI review** section on a card in Review runs an independent agent over the
 - **Add to request** copies the findings into the Request changes box, to edit and send.
 - The latest review stays on the card, across closing it and restarting the app. **Review again** replaces what's shown.
 - Its cost counts toward the project's spend and budget, and shows in [Usage](../tabs/usage.md).
-- It is advice only. Approve & merge and Request changes work the same whether or not a review ran.
+- **Run review** is advice only. Approve & merge and Request changes work the same whether or not a review ran.
+
+### Auto-review
+
+**Auto-review**, beside Run review and in a Review card's right click menu, runs the same review and then acts on it. There is no confirm: pressing it is the consent.
+
+1. It ticks the acceptance criteria that passed. Failed ones are left as they were.
+2. If the card has acceptance criteria, every one passed and no finding is Blocking, it approves the card exactly as Approve & merge does (see [Approving](#approving)). Findings that aren't Blocking, like style or dead code, don't stop it.
+3. Otherwise the card stays in Review and the section says why, like "Not merged: 2 checks failed", with each criterion's verdict and the findings.
+
+A card with no acceptance criteria never auto-merges: there is nothing to verify. Cancelling, a failed review, or closing the app while it runs never merges either. Uncommitted changes on main and merge conflicts are handled as for Approve & merge. Its cost counts toward spend like any review.
 
 Add your own checks, like "Flag any new dependency", in **AI review** in [Project settings](../projects/settings.md). They are added to the reviewer's prompt.
 
 ## Approving
 
-Use **Approve & merge** from the card editor or its right click menu, or drag the card from Review onto Done. Factory asks to confirm. Choices: Not yet, Review first, Approve & merge.
+Use **Approve & merge** from the card editor or its right click menu, or drag the card from Review onto Done. Factory asks to confirm. Choices: Not yet, Review first, Approve & merge. A passing [Auto-review](#auto-review) approves the same way, without the confirm.
 
 Approving:
 1. stops any run profile running from the card's worktree,
@@ -71,4 +83,4 @@ Leaving Done works like moving a card to Backlog by hand: cards that depend on i
 
 ## Where it lives
 
-`src/pages/CardEditor.tsx`, `MainChangesDialog.tsx`, `RevertDialog.tsx`, `AiReviewSection.tsx`; `src/components/agent/DiffView.tsx`; `src-tauri/src/runner.rs` (`approve`, `finish_approval`, `revert`, `revert_merged`), `git.rs` (`merge_into_base`, `revert_merge`, `main_is_clean`, `stash_main`, `discard_main`), `diff.rs`, `reviewer.rs` (the AI review), `prompt.rs` (`reviewer_rules`, `reviewer_prompt`), `run_store.rs` (saved reviews).
+`src/pages/CardEditor.tsx`, `MainChangesDialog.tsx`, `RevertDialog.tsx`, `AiReviewSection.tsx`; `src/components/agent/DiffView.tsx`; `src-tauri/src/runner.rs` (`approve`, `finish_approval`, `revert`, `revert_merged`), `git.rs` (`merge_into_base`, `revert_merge`, `main_is_clean`, `stash_main`, `discard_main`), `diff.rs`, `reviewer.rs` (the AI review and Auto-review: `auto_review`, `parse_checks`, `not_merged`), `prompt.rs` (`reviewer_rules`, `reviewer_prompt`), `run_store.rs` (saved reviews).

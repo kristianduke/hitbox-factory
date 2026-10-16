@@ -99,8 +99,10 @@ export class MockBackend {
   private resolutions = new Map<string, () => void>()
   /** Every AI review, oldest first; a card shows its latest. */
   reviews: CardReview[] = []
-  /** How the AI review goes: some findings, nothing found, or fails. */
-  reviewOutcome: 'findings' | 'clean' | 'error' = 'findings'
+  /** How the AI review goes: some findings, one of them blocking, nothing found, or fails. */
+  reviewOutcome: 'findings' | 'blocking' | 'clean' | 'error' = 'findings'
+  /** Acceptance item ids the AI review fails; the rest pass. */
+  failChecks: string[] = []
   /** How long the AI review takes, in ms. */
   reviewDelay = 600
   /** The project's review instructions each review ran with, in order. */
@@ -458,7 +460,13 @@ export class MockBackend {
       this.resolutions.delete(requestId as string)
       return null
     },
-    review_card: ({ cardId }: Args) => this.review(this.card(cardId)),
+    review_card: ({ cardId }: Args) => this.review(this.card(cardId), false),
+    auto_review_card: async ({ cardId }: Args) => {
+      const review = await this.review(this.card(cardId), true)
+      if (review.status !== 'done' || review.notMerged) return { review, outcome: 'not_merged' }
+      this.commands.approve_card({ cardId })
+      return { review, outcome: 'merged' }
+    },
     cancel_card_review: ({ cardId }: Args) => {
       this.reviewing.get(cardId as string)?.()
       return null
@@ -1067,8 +1075,12 @@ export class MockBackend {
     })
   }
 
-  /** The AI review: running at once, then the outcome `reviewOutcome` says, after `reviewDelay`. */
-  private review(card: Card) {
+  /**
+   * The AI review: running at once, then the outcome `reviewOutcome` says,
+   * after `reviewDelay`, with every acceptance item passed but `failChecks`.
+   * An Auto-review (`auto`) ticks the ones that passed and says why it won't merge.
+   */
+  private review(card: Card, auto: boolean) {
     if (card.status !== 'review') this.fail('Only a card in Review can be reviewed.')
     if (this.reviewing.has(card.id)) this.fail('A review is already running on this card.')
     const project = this.projects.find((p) => p.id === card.projectId)!
@@ -1079,6 +1091,9 @@ export class MockBackend {
       status: 'running',
       summary: '',
       findings: [],
+      checks: [],
+      auto,
+      notMerged: null,
       model: 'sonnet',
       usage: null,
       error: null,
@@ -1091,6 +1106,16 @@ export class MockBackend {
       const end = (patch: Partial<CardReview>) => {
         this.reviewing.delete(card.id)
         Object.assign(review, { endedAt: Date.now() }, patch)
+        if (review.status === 'done') {
+          review.checks = card.acceptance
+            .filter((a) => a.text.trim())
+            .map((a) => {
+              const passed = !this.failChecks.includes(a.id)
+              return { itemId: a.id, text: a.text, passed, reason: passed ? 'The changes do this.' : 'Not in the changes.' }
+            })
+          if (auto) for (const a of card.acceptance) a.done ||= review.checks.some((c) => c.passed && c.itemId === a.id)
+        }
+        if (auto) review.notMerged = notMerged(review)
         if (review.usage) {
           this.usage.push({
             runId: review.id,
@@ -1116,7 +1141,9 @@ export class MockBackend {
               ? { status: 'failed', error: 'The review didn’t finish: Claude Code exited with code 1.' }
               : outcome === 'clean'
                 ? { status: 'done', summary: 'Nothing found: the changes look clean.', usage }
-                : { status: 'done', summary: 'Two problems worth fixing.', findings: reviewFindings, usage },
+                : outcome === 'blocking'
+                  ? { status: 'done', summary: 'A crash to fix.', findings: [blockingFinding, ...reviewFindings], usage }
+                  : { status: 'done', summary: 'Two problems worth fixing.', findings: reviewFindings, usage },
           ),
         this.reviewDelay,
       )
@@ -1349,9 +1376,32 @@ const finished = (items: TranscriptItem[]) => items.find((i) => i.type === 'fini
 /** Leave uncommitted edits in a project's folder, so approving its cards is blocked until they're cleared. */
 /** What the mock AI reviewer finds, when it finds something. */
 export const reviewFindings: CardReview['findings'] = [
-  { file: 'Assets/Scripts/Gameplay/Dash.cs', line: 42, issue: 'Debug.Log left in the dash loop. Remove it.' },
-  { file: 'Assets/Scripts/Gameplay/Dash.cs', line: 18, issue: '`cd` is unclear. Call it `cooldown`.' },
+  { file: 'Assets/Scripts/Gameplay/Dash.cs', line: 42, issue: 'Debug.Log left in the dash loop. Remove it.', blocking: false },
+  { file: 'Assets/Scripts/Gameplay/Dash.cs', line: 18, issue: '`cd` is unclear. Call it `cooldown`.', blocking: false },
 ]
+
+/** A finding serious enough to stop an Auto-review merging. */
+export const blockingFinding: CardReview['findings'][number] = {
+  file: 'Assets/Scripts/Gameplay/Dash.cs',
+  line: 30,
+  issue: 'Null reference when dashing with no Rigidbody. Check for it.',
+  blocking: true,
+}
+
+/** As `reviewer::not_merged`: why an Auto-review that ended this way doesn't merge, or null. */
+function notMerged(r: CardReview): string | null {
+  if (r.status === 'cancelled') return 'Not merged: cancelled.'
+  if (r.status !== 'done') return 'Not merged: the review didn’t finish.'
+  if (!r.checks.length) return 'Not merged: this card has no checks to verify.'
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+  const failed = r.checks.filter((c) => !c.passed).length
+  const blocking = r.findings.filter((f) => f.blocking).length
+  const why = [
+    ...(failed ? [count(failed, 'check failed', 'checks failed')] : []),
+    ...(blocking ? [count(blocking, 'serious problem found', 'serious problems found')] : []),
+  ]
+  return why.length ? `Not merged: ${why.join(', ')}.` : null
+}
 
 /** A finished AI review on `cardId`: `findings` or nothing found. */
 export function seedReview(b: MockBackend, cardId: string, findings = reviewFindings) {
@@ -1361,6 +1411,9 @@ export function seedReview(b: MockBackend, cardId: string, findings = reviewFind
     status: 'done',
     summary: findings.length ? 'Two problems worth fixing.' : 'Nothing found: the changes look clean.',
     findings,
+    checks: [],
+    auto: false,
+    notMerged: null,
     model: 'sonnet',
     usage: { costUsd: 0.08, inputTokens: 24_000, outputTokens: 900, cacheReadTokens: 0, cacheWriteTokens: 0, numTurns: 6, durationMs: 40_000 },
     error: null,

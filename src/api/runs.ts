@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { commands, events } from '../bindings'
-import type { CardDiff, CleanFor, RateLimit, RunEventRecord, SettingsPatch } from '../bindings'
+import type { AutoReview, Card, CardDiff, CleanFor, RateLimit, RunEventRecord, SettingsPatch } from '../bindings'
 import { ApiError, unwrap } from './client'
 import { keys } from './queries'
 
@@ -229,6 +229,30 @@ export function useReviewCard() {
       // A finished review has a cost now.
       qc.invalidateQueries({ queryKey: ['usage'] })
     },
+  })
+}
+
+/**
+ * Auto-review a card in Review: the AI review, then Approve & merge when
+ * every acceptance item passed and nothing blocking was found. Answers with
+ * the saved review and what it did; a `main_dirty` error when uncommitted
+ * changes in the project folder stopped the merge. `on` runs even if the
+ * caller has unmounted (a merged card leaves Review).
+ */
+export function useAutoReviewCard(
+  projectId: string,
+  on?: { onSuccess?: (r: AutoReview, card: Card) => void; onError?: (e: unknown, card: Card) => void },
+) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (card: Card) => unwrap(commands.autoReviewCard(card.id)),
+    onSuccess: (r, card) => {
+      qc.setQueryData(runKeys.review(card.id), r.review)
+      on?.onSuccess?.(r, card)
+    },
+    onError: (e, card) => on?.onError?.(e, card),
+    // Ticked items, and maybe a merge: everything about the card.
+    onSettled: (_r, _e, card) => refreshCard(qc, projectId, card.id),
   })
 }
 
