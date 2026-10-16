@@ -894,6 +894,8 @@ export type Project = {
 	useWorktrees: boolean,
 	/**  Extra checks for the AI reviewer, appended to its prompt. Empty: none. */
 	reviewInstructions: string,
+	/**  Starred on the Projects screen. */
+	favourite: boolean,
 	createdAt: number,
 	updatedAt: number,
 };
@@ -921,6 +923,7 @@ export type ProjectPatch_Deserialize = {
 	pushAfterMerge?: boolean | null,
 	useWorktrees?: boolean | null,
 	reviewInstructions?: string | null,
+	favourite?: boolean | null,
 };
 
 /**  A partial update: only the fields present change. */
@@ -943,6 +946,7 @@ export type ProjectPatch_Serialize = {
 	pushAfterMerge: boolean | null,
 	useWorktrees: boolean | null,
 	reviewInstructions: string | null,
+	favourite: boolean | null,
 };
 
 export type ProjectSummary = {

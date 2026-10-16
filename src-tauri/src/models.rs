@@ -114,6 +114,8 @@ pub struct Project {
     pub use_worktrees: bool,
     /// Extra checks for the AI reviewer, appended to its prompt. Empty: none.
     pub review_instructions: String,
+    /// Starred on the Projects screen.
+    pub favourite: bool,
     #[specta(type = specta_typescript::Number)]
     pub created_at: f64,
     #[specta(type = specta_typescript::Number)]
@@ -171,6 +173,8 @@ pub struct ProjectPatch {
     pub use_worktrees: Option<bool>,
     #[serde(default)]
     pub review_instructions: Option<String>,
+    #[serde(default)]
+    pub favourite: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Type, Clone, Debug)]

@@ -55,7 +55,7 @@ fn project_key(value: &str) -> AppResult<String> {
 
 const PROJECT_COLS: &str = "id, name, key, repo_path, base_branch, billing, permission_mode, allowed_tools, \
      default_model, default_effort, max_concurrent, mcp_config_path, brief, budget_usd, active, \
-     created_at, updated_at, push_after_merge, use_worktrees, review_instructions";
+     created_at, updated_at, push_after_merge, use_worktrees, review_instructions, favourite";
 
 fn project_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -79,6 +79,7 @@ fn project_row(r: &Row) -> rusqlite::Result<Project> {
         push_after_merge: r.get(17)?,
         use_worktrees: r.get(18)?,
         review_instructions: r.get(19)?,
+        favourite: r.get(20)?,
     })
 }
 
@@ -229,6 +230,9 @@ pub fn update_project(db: &Connection, id: &str, p: ProjectPatch) -> AppResult<P
     if let Some(v) = p.review_instructions {
         sets.push(("review_instructions", V::Text(v.trim().to_string())))
     }
+    if let Some(v) = p.favourite {
+        sets.push(("favourite", V::Integer(v as i64)))
+    }
     apply_patch(db, "projects", id, sets)?;
     get_project(db, id)
 }
@@ -240,7 +244,9 @@ pub fn delete_project(db: &Connection, id: &str) -> AppResult<()> {
 
 /// `UPDATE <table> SET a = ?, b = ?, updated_at = ? WHERE id = ?`, for patches.
 fn apply_patch(db: &Connection, table: &str, id: &str, mut sets: Vec<(&str, rusqlite::types::Value)>) -> AppResult<()> {
-    if !matches!(table, "checkpoints" | "batches") {
+    // Starring a project isn't an edit: its last modified time stays.
+    let star_only = sets.len() == 1 && sets[0].0 == "favourite";
+    if !matches!(table, "checkpoints" | "batches") && !star_only {
         sets.push(("updated_at", rusqlite::types::Value::Real(now())));
     }
     if sets.is_empty() {

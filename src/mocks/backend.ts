@@ -301,7 +301,10 @@ export class MockBackend {
     },
     update_project: ({ id, patch }: Args) => {
       const p = this.projects.find((x) => x.id === id)!
-      Object.assign(p, stripUndefined(patch as object), { updatedAt: Date.now() })
+      const changes = stripUndefined(patch as object)
+      // Starring isn't an edit, as in the real store.
+      const starOnly = Object.keys(changes).join() === 'favourite'
+      Object.assign(p, changes, starOnly ? {} : { updatedAt: Date.now() })
       return p
     },
     delete_project: ({ id }: Args) => {
@@ -1601,6 +1604,7 @@ export function seedDemo(b: MockBackend) {
     pushAfterMerge: false,
     useWorktrees: true,
     reviewInstructions: '',
+    favourite: false,
     createdAt: now - 7 * 86_400_000,
     updatedAt: now - 86_400_000,
   }

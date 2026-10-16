@@ -12,6 +12,7 @@ import {
   Plus,
   Settings,
   SquareTerminal,
+  Star,
   Trash2,
 } from 'lucide-react'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
@@ -71,7 +72,8 @@ export function ProjectsPage() {
         <EmptyProjects onCreate={() => setCreating(true)} />
       ) : (
         <div className="flex flex-col gap-2">
-          {projects.data?.map((p, i) => (
+          {/* Favourites first; the rest keep the backend's order. */}
+          {[...(projects.data ?? [])].sort((a, b) => Number(b.favourite) - Number(a.favourite)).map((p, i) => (
             <ProjectRow
               key={p.id}
               project={p}
@@ -167,6 +169,8 @@ function ProjectRow({
   /** Right click, the menu key or the 3-dot button: open the row's menu here. */
   onMenu: (at: ContextMenuPoint) => void
 }) {
+  const update = useUpdateProject(project.id)
+  const toast = useToast()
   const counts = summary?.counts
   const lastActivity = Math.max(project.updatedAt, summary?.lastActivity ?? 0)
 
@@ -184,9 +188,20 @@ function ProjectRow({
         aria-hidden="true"
         className="absolute -top-px left-0 h-0.5 w-1 bg-accent transition-[width] duration-300 ease-out group-hover:w-full"
       />
-      <a {...useRouterLink(`/projects/${project.id}`)} className="flex min-w-0 flex-1 items-center gap-3 pl-3">
-        {/* Fixed slot for the favourite star. */}
-        <div className="w-8 shrink-0" />
+      <div className="flex w-12 shrink-0 items-center justify-center">
+        <IconButton
+          label={`Favourite ${project.name}`}
+          icon={Star}
+          variant="bare"
+          size="sm"
+          active={project.favourite}
+          className={project.favourite ? '[&_svg]:fill-current' : undefined}
+          onClick={() =>
+            update.mutate({ favourite: !project.favourite }, { onError: (e) => toast.error(errorMessage(e)) })
+          }
+        />
+      </div>
+      <a {...useRouterLink(`/projects/${project.id}`)} className="flex min-w-0 flex-1 items-center gap-3">
         <div className="min-w-0 flex-1">
           {/* A project type badge goes beside the name. */}
           <div className="flex items-center gap-2">

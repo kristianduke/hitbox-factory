@@ -15,7 +15,7 @@ If the folder is not a git repository, Factory offers to create one. The folder'
 - **Key**: a short prefix for card codes. A key of `HF` gives `HF-1`, `HF-2` and so on.
 - **Base branch**: cards branch from here and merge back into it on approval.
 
-The Projects screen lists each project as a row: its name, the repository path, and on the right a last modified time (the newest card or run change). A spinner shows an agent is running, a question mark that a card needs your input, an eye that cards are in review, and a pause that the project is paused. Hover an icon for the count.
+The Projects screen lists each project as a row: its name, the repository path, and on the right a last modified time (the newest card or run change). A spinner shows an agent is running, a question mark that a card needs your input, an eye that cards are in review, and a pause that the project is paused. Hover an icon for the count. The star at the start of a row marks a favourite; favourites are listed first.
 
 The 3-dot button at the end of a row, or a right click on it, opens a menu:
 
