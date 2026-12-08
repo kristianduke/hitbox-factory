@@ -2,11 +2,13 @@ import { useEffect, useReducer } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { commands, events } from '../bindings'
-import type { OutputLine, ProfileRun, ProfileStep, RunProfile, RunProfileInput } from '../bindings'
+import type { OutputLine, ProfileRun, ProfileStep, RunProfile, RunProfileInput, RunProfilesFile } from '../bindings'
 import { unwrap } from './client'
 
 export const profileKeys = {
   list: (projectId: string) => ['projects', projectId, 'run-profiles'] as const,
+  /** The repository file, `.hitbox/run-profiles.json`, and how it stands. */
+  file: (projectId: string) => ['projects', projectId, 'run-profiles-file'] as const,
   runs: (cardId: string) => ['card', cardId, 'profile-runs'] as const,
   /** Runs in the project's own folder, from the project bar. */
   projectRuns: (projectId: string) => ['projects', projectId, 'profile-runs'] as const,
@@ -20,13 +22,22 @@ export function useRunProfiles(projectId: string) {
   return useQuery({ queryKey: profileKeys.list(projectId), queryFn: () => unwrap(commands.listRunProfiles(projectId)) })
 }
 
-/** Create (no `id`) or replace a profile. */
+/** The profiles and their repository file, both read again (the file may have changed by hand). */
+function refreshProfiles(qc: QueryClient, projectId: string) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: profileKeys.list(projectId) }),
+    qc.invalidateQueries({ queryKey: profileKeys.file(projectId) }),
+  ])
+}
+
+/** Create (no `id`) or replace a profile. Kept in the repository, the file is written too. */
 export function useSaveRunProfile(projectId: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ id, input }: { id?: string; input: RunProfileInput }) =>
       unwrap(id ? commands.updateRunProfile(id, input) : commands.createRunProfile(projectId, input)),
-    onSuccess: () => qc.invalidateQueries({ queryKey: profileKeys.list(projectId) }),
+    // A refused edit may still have loaded the file first.
+    onSettled: () => refreshProfiles(qc, projectId),
   })
 }
 
@@ -34,8 +45,50 @@ export function useDeleteRunProfile(projectId: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => unwrap(commands.deleteRunProfile(id)),
-    onSuccess: () => qc.invalidateQueries({ queryKey: profileKeys.list(projectId) }),
+    onSettled: () => refreshProfiles(qc, projectId),
   })
+}
+
+// ------------------------------------------------------ the repository file
+
+/**
+ * The project's run profiles file in its repository and how it stands. Kept
+ * there, reading it also loads it into the app's profiles.
+ */
+export function useRunProfilesFile(projectId: string) {
+  return useQuery({ queryKey: profileKeys.file(projectId), queryFn: () => unwrap(commands.runProfilesFile(projectId)) })
+}
+
+/** Read the file again, as after editing it by hand. */
+export function useReloadRunProfiles(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: () => refreshProfiles(qc, projectId) })
+}
+
+function useFileAction(projectId: string, action: (projectId: string) => Promise<RunProfilesFile>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => action(projectId),
+    onSuccess: (file) => {
+      qc.setQueryData(profileKeys.file(projectId), file)
+      return qc.invalidateQueries({ queryKey: profileKeys.list(projectId) })
+    },
+  })
+}
+
+/** Write the profiles to the file and keep them there. Nothing is committed. */
+export function useSaveRunProfilesFile(projectId: string) {
+  return useFileAction(projectId, (id) => unwrap(commands.saveRunProfilesFile(id)))
+}
+
+/** Replace the profiles with the file's and keep them there. */
+export function useLoadRunProfilesFile(projectId: string) {
+  return useFileAction(projectId, (id) => unwrap(commands.loadRunProfilesFile(id)))
+}
+
+/** Stop keeping the profiles in the repository. The file stays. */
+export function useUnlinkRunProfilesFile(projectId: string) {
+  return useFileAction(projectId, (id) => unwrap(commands.unlinkRunProfilesFile(id)))
 }
 
 /**

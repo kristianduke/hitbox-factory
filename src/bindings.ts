@@ -201,6 +201,23 @@ export const commands = {
 	updateRunProfile: (id: string, input: RunProfileInput) => typedError<RunProfile, ErrorPayload>(__TAURI_INVOKE("update_run_profile", { id, input })),
 	deleteRunProfile: (id: string) => typedError<null, ErrorPayload>(__TAURI_INVOKE("delete_run_profile", { id })),
 	/**
+	 *  The project's run profiles file (`.hitbox/run-profiles.json`) and how it
+	 *  stands. Kept in the repository, the profiles are loaded from it first.
+	 */
+	runProfilesFile: (projectId: string) => typedError<RunProfilesFile, ErrorPayload>(__TAURI_INVOKE("run_profiles_file", { projectId })),
+	/**
+	 *  Write the project's profiles to its repository file and keep them there.
+	 *  Nothing is committed.
+	 */
+	saveRunProfilesFile: (projectId: string) => typedError<RunProfilesFile, ErrorPayload>(__TAURI_INVOKE("save_run_profiles_file", { projectId })),
+	/**
+	 *  Replace the project's profiles with its repository file's and keep them
+	 *  there. Runs of profiles that went are stopped.
+	 */
+	loadRunProfilesFile: (projectId: string) => typedError<RunProfilesFile, ErrorPayload>(__TAURI_INVOKE("load_run_profiles_file", { projectId })),
+	/**  Stop keeping the project's profiles in its repository. The file stays. */
+	unlinkRunProfilesFile: (projectId: string) => typedError<RunProfilesFile, ErrorPayload>(__TAURI_INVOKE("unlink_run_profiles_file", { projectId })),
+	/**
 	 *  Run a profile in a card's worktree. `rerun_setup` runs its setup command
 	 *  (and copies its local files) again first.
 	 */
@@ -1163,6 +1180,28 @@ export type RunProfileInput = {
 	url?: string | null,
 	setupCommand?: string | null,
 	copyFiles?: string[],
+};
+
+/**
+ *  A project's run profiles file in its repository, and how it stands
+ *  against the app's profiles.
+ */
+export type RunProfilesFile = {
+	/**  From the repository root: `.hitbox/run-profiles.json`. */
+	path: string,
+	/**
+	 *  The project keeps its profiles in the file: it's read whenever they're
+	 *  listed, and every edit is written to it. Off: the app's own only.
+	 */
+	inRepo: boolean,
+	/**  The file is in the project folder. */
+	exists: boolean,
+	/**  How many profiles it holds, when it loads. */
+	count: number | null,
+	/**  Why it doesn't load: the first problem, naming the profile. */
+	error: string | null,
+	/**  It holds exactly the app's profiles, in the same order. */
+	inSync: boolean,
 };
 
 export type RunStatus = "running" | 

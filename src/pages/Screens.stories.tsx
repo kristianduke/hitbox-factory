@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { emit } from '@tauri-apps/api/event'
 import { expect, spyOn, userEvent, waitFor, within } from 'storybook/test'
-import type { CardReview, TranscriptItem } from '../bindings'
+import type { CardReview, RunProfileInput, TranscriptItem } from '../bindings'
 import completeJson from '../fixtures/transcripts/complete.json'
 import { CARD_DENSITY_KEY } from '../lib/cardDensity'
 import { AppStory } from '../mocks/AppStory'
@@ -3218,6 +3218,102 @@ export const ProjectSettingsRunProfiles: Story = {
     await userEvent.click(within(confirm).getByRole('button', { name: 'Delete profile' }))
     await waitFor(() => expect(within(list).queryByText('Docs')).toBeNull())
     await expect(within(list).getByText('Web preview')).toBeInTheDocument()
+  },
+}
+
+/** The repository file's state, at the top of the Run profiles card. */
+const repoFile = () => page().findByRole('region', { name: 'Repository file' })
+
+/**
+ * Keep run profiles in the repository: Save to repository warns that
+ * environment variables get committed, then the card says they're kept
+ * there, the editor warns again, and an added profile lands in the file.
+ */
+export const ProjectSettingsRunProfilesToRepository: Story = {
+  args: {
+    path: '/projects/fighter/settings',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    const file = await repoFile()
+    await expect(within(file).getByText(/Only in this app/)).toBeInTheDocument()
+    await userEvent.click(within(file).getByRole('button', { name: 'Save to repository' }))
+    const dialog = await page().findByRole('dialog', { name: /to \.hitbox\/run-profiles\.json\?/ })
+    await expect(within(dialog).getByText(/Environment variables are written to the file/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save to file' }))
+    await expect(await within(file).findByText(/Kept in the repository/)).toBeInTheDocument()
+    await expect(backend!.profileFiles.get('fighter')).toHaveLength(backend!.runProfiles.filter((p) => p.projectId === 'fighter').length)
+
+    await userEvent.click(page().getByRole('button', { name: 'Add profile' }))
+    const editor = await page().findByRole('dialog', { name: 'New run profile' })
+    await expect(within(editor).getByText(/committed with it/)).toBeInTheDocument()
+    await userEvent.type(within(editor).getByLabelText('Name'), 'Storybook')
+    await userEvent.type(within(editor).getByLabelText('Command'), 'npm run storybook')
+    await userEvent.click(within(editor).getByRole('button', { name: 'Add profile' }))
+    await expect(await page().findByText('Storybook added.')).toBeInTheDocument()
+    const saved = backend!.profileFiles.get('fighter') as RunProfileInput[]
+    await expect(saved.map((p) => p.name)).toContain('Storybook')
+
+    // Stop keeping them there: the file stays, edits no longer go to it.
+    await userEvent.click(within(file).getByRole('button', { name: 'Stop keeping in repository' }))
+    const stop = await page().findByRole('dialog', { name: /Stop keeping/ })
+    await userEvent.click(within(stop).getByRole('button', { name: 'Stop keeping' }))
+    await expect(await within(file).findByText(/The repository has/)).toBeInTheDocument()
+    await expect(within(file).getByRole('button', { name: 'Load from file' })).toBeInTheDocument()
+  },
+}
+
+/** A file from the repository, made elsewhere: Load from file replaces the app's profiles with it. */
+export const ProjectSettingsRunProfilesLoadFile: Story = {
+  args: {
+    path: '/projects/fighter/settings',
+    onBackend: (b) => {
+      b.profileFiles.set('fighter', [
+        {
+          name: 'From the repo',
+          steps: [{ kind: 'command', name: 'run', command: 'npm start' }],
+          workingDir: '',
+          env: [],
+          url: null,
+          setupCommand: null,
+          copyFiles: [],
+        },
+      ])
+    },
+  },
+  play: async () => {
+    const file = await repoFile()
+    await expect(within(file).getByText(/with 1 profile, not the same as these/)).toBeInTheDocument()
+    await userEvent.click(within(file).getByRole('button', { name: 'Load from file' }))
+    const dialog = await page().findByRole('dialog', { name: /Load 1 profile/ })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Load from file' }))
+    const list = await page().findByRole('list', { name: 'Run profiles' })
+    await expect(await within(list).findByText('From the repo')).toBeInTheDocument()
+    await waitFor(() => expect(within(list).queryByText('Web preview')).toBeNull())
+    await expect(await within(file).findByText(/Kept in the repository/)).toBeInTheDocument()
+  },
+}
+
+/** A broken file: the card says what's wrong, and edits wait until it's fixed. */
+export const ProjectSettingsRunProfilesBrokenFile: Story = {
+  args: {
+    path: '/projects/fighter/settings',
+    onBackend: (b) => {
+      b.profilesInRepo.add('fighter')
+      b.profileFiles.set('fighter', 'Profile 2 (“Tests”) in .hitbox/run-profiles.json: Step 1 needs a command.')
+    },
+  },
+  play: async () => {
+    const file = await repoFile()
+    await expect(within(file).getByText(/Step 1 needs a command/)).toBeInTheDocument()
+    await expect(within(file).getByRole('button', { name: 'Reload' })).toBeInTheDocument()
+    const list = await page().findByRole('list', { name: 'Run profiles' })
+    await userEvent.click(within(list).getByRole('button', { name: 'Edit Web preview' }))
+    const edit = await page().findByRole('dialog', { name: 'Edit Web preview' })
+    await userEvent.click(within(edit).getByRole('button', { name: 'Save profile' }))
+    await expect(await page().findByText(/Fix the file, then try again/)).toBeInTheDocument()
   },
 }
 

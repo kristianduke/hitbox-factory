@@ -34,6 +34,7 @@ import type {
   RemoteInfo,
   RunProfile,
   RunProfileInput,
+  RunProfilesFile,
   StepRun,
   UpdateInfo,
   RateLimit,
@@ -142,6 +143,10 @@ export class MockBackend {
   /** When set, listing docs fails with this. */
   docsError: string | null = null
   runProfiles: RunProfile[] = []
+  /** Each project's `.hitbox/run-profiles.json`: its profiles, or why it doesn't load. No entry: no file. */
+  profileFiles = new Map<string, RunProfileInput[] | string>()
+  /** Projects that keep their run profiles in the repository file. */
+  profilesInRepo = new Set<string>()
   profileRuns: ProfileRun[] = []
   profileOutput = new Map<string, OutputLine[]>()
   /** `cardId:profileId` for every setup that has run. */
@@ -597,18 +602,45 @@ export class MockBackend {
       this.appendEvent(runId as string, { type: 'user_message', text: text as string })
       return null
     },
-    list_run_profiles: ({ projectId }: Args) =>
-      this.runProfiles.filter((p) => p.projectId === projectId).sort((a, b) => a.sortOrder - b.sortOrder),
+    list_run_profiles: ({ projectId }: Args) => {
+      this.syncProfileFile(projectId as string)
+      return this.profilesOf(projectId as string)
+    },
     create_run_profile: ({ projectId, input }: Args) => {
-      const profile = makeProfile({ ...this.checkProfile(input as RunProfileInput), id: this.id('profile'), projectId: projectId as string })
-      profile.sortOrder = this.runProfiles.filter((p) => p.projectId === projectId).length
-      this.runProfiles.push(profile)
-      return profile
+      const clean = this.checkProfile(input as RunProfileInput)
+      return this.writeThrough(projectId as string, () => {
+        const profile = makeProfile({ ...clean, id: this.id('profile'), projectId: projectId as string })
+        profile.sortOrder = this.runProfiles.filter((p) => p.projectId === projectId).length
+        this.runProfiles.push(profile)
+        return profile
+      })
     },
     update_run_profile: ({ id, input }: Args) => {
       const p = this.runProfiles.find((x) => x.id === id) ?? this.fail('That run profile no longer exists.', 'not_found')
-      Object.assign(p, this.checkProfile(input as RunProfileInput), { updatedAt: Date.now() })
-      return p
+      const clean = this.checkProfile(input as RunProfileInput)
+      return this.writeThrough(p.projectId, () => Object.assign(p, clean, { updatedAt: Date.now() }))
+    },
+    run_profiles_file: ({ projectId }: Args) => this.profileFileStatus(projectId as string),
+    save_run_profiles_file: ({ projectId }: Args) => {
+      const id = projectId as string
+      const list = this.profilesOf(id).map(portableProfile)
+      const twice = list.find((p, i) => list.findIndex((o) => o.name.toLowerCase() === p.name.toLowerCase()) !== i)
+      if (twice) this.fail(`Two profiles are named “${twice.name}”. Names must differ to keep profiles in the repository.`)
+      this.profileFiles.set(id, list)
+      this.profilesInRepo.add(id)
+      return this.profileFileStatus(id)
+    },
+    load_run_profiles_file: ({ projectId }: Args) => {
+      const id = projectId as string
+      const file = this.profileFiles.get(id) ?? this.fail(`There's no ${PROFILES_FILE} in the project folder.`, 'not_found')
+      if (typeof file === 'string') this.fail(file)
+      this.applyProfileFile(id, file)
+      this.profilesInRepo.add(id)
+      return this.profileFileStatus(id)
+    },
+    unlink_run_profiles_file: ({ projectId }: Args) => {
+      this.profilesInRepo.delete(projectId as string)
+      return this.profileFileStatus(projectId as string)
     },
     // The Profile Maker: a dev server for the web launcher, named after the hint if there is one.
     draft_run_profile: ({ hint, requestId }: Args) =>
@@ -706,8 +738,12 @@ export class MockBackend {
     },
     delete_run_profile: ({ id }: Args) => {
       for (const r of this.profileRuns.filter((r) => r.profileId === id && r.endedAt === null)) this.endProfileRun(r, 'stopped')
-      this.runProfiles = this.runProfiles.filter((p) => p.id !== id)
-      return null
+      const profile = this.runProfiles.find((p) => p.id === id)
+      if (!profile) return null
+      return this.writeThrough(profile.projectId, () => {
+        this.runProfiles = this.runProfiles.filter((p) => p.id !== id)
+        return null
+      })
     },
     start_profile_run: ({ cardId, profileId, rerunSetup }: Args) =>
       this.startProfileRun(this.card(cardId), profileId as string, rerunSetup as boolean),
@@ -770,6 +806,56 @@ export class MockBackend {
     profile_run_output: ({ runId }: Args) => this.profileOutput.get(runId as string) ?? [],
     card_profile_setups: ({ cardId }: Args) =>
       [...this.setups].filter((k) => k.startsWith(`${cardId}:`)).map((k) => k.slice(String(cardId).length + 1)),
+  }
+
+  private profilesOf(projectId: string) {
+    return this.runProfiles.filter((p) => p.projectId === projectId).sort((a, b) => a.sortOrder - b.sortOrder)
+  }
+
+  /** The repository file, as `run_profiles_file` reports it. */
+  private profileFileStatus(projectId: string): RunProfilesFile {
+    this.syncProfileFile(projectId)
+    const file = this.profileFiles.get(projectId)
+    const loads = Array.isArray(file) ? file : null
+    return {
+      path: PROFILES_FILE,
+      inRepo: this.profilesInRepo.has(projectId),
+      exists: file !== undefined,
+      count: loads?.length ?? null,
+      error: typeof file === 'string' ? file : null,
+      inSync: !!loads && JSON.stringify(loads) === JSON.stringify(this.profilesOf(projectId).map(portableProfile)),
+    }
+  }
+
+  /** Kept in the repository and loading: the profiles become the file's. */
+  private syncProfileFile(projectId: string) {
+    const file = this.profileFiles.get(projectId)
+    if (this.profilesInRepo.has(projectId) && Array.isArray(file)) this.applyProfileFile(projectId, file)
+  }
+
+  /** The project's profiles become `file`'s, matched by name. */
+  private applyProfileFile(projectId: string, file: RunProfileInput[]) {
+    const rows = this.profilesOf(projectId)
+    const kept: RunProfile[] = file.map((want, i) => {
+      const at = rows.findIndex((r) => r.name.toLowerCase() === want.name.toLowerCase())
+      const row = at < 0 ? makeProfile({ id: this.id('profile'), projectId, name: want.name }) : rows.splice(at, 1)[0]
+      return Object.assign(row, want, { sortOrder: i })
+    })
+    for (const gone of rows) {
+      for (const r of this.profileRuns.filter((r) => r.profileId === gone.id && r.endedAt === null)) this.endProfileRun(r, 'stopped')
+    }
+    this.runProfiles = [...this.runProfiles.filter((p) => p.projectId !== projectId), ...kept]
+  }
+
+  /** An edit, written to the repository file too when the project keeps its profiles there. */
+  private writeThrough<T>(projectId: string, edit: () => T): T {
+    if (!this.profilesInRepo.has(projectId)) return edit()
+    const file = this.profileFiles.get(projectId)
+    if (typeof file === 'string') this.fail(`${file} Fix the file, then try again.`)
+    this.syncProfileFile(projectId)
+    const out = edit()
+    this.profileFiles.set(projectId, this.profilesOf(projectId).map(portableProfile))
+    return out
   }
 
   private checkProfile(i: RunProfileInput) {
@@ -1349,6 +1435,22 @@ export function makeCard(c: Partial<Card> & Pick<Card, 'id' | 'projectId' | 'num
     createdAt: Date.now() - 3 * 86_400_000,
     updatedAt: Date.now() - 60 * MIN,
     ...c,
+  }
+}
+
+/** Where a project keeps its run profiles in its repository. */
+const PROFILES_FILE = '.hitbox/run-profiles.json'
+
+/** A profile's portable fields, as the repository file holds them. */
+function portableProfile(p: RunProfile): RunProfileInput {
+  return {
+    name: p.name,
+    steps: p.steps,
+    workingDir: p.workingDir,
+    env: p.env,
+    url: p.url,
+    setupCommand: p.setupCommand,
+    copyFiles: p.copyFiles,
   }
 }
 

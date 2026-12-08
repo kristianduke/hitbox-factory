@@ -341,6 +341,9 @@ pub fn migrations() -> Migrations<'static> {
         M::up("ALTER TABLE projects ADD COLUMN card_maker_folder INTEGER NOT NULL DEFAULT 0;"),
         // Auto-review every card that lands in Review. Off: they wait for a person.
         M::up("ALTER TABLE projects ADD COLUMN auto_review INTEGER NOT NULL DEFAULT 0;"),
+        // The project keeps its run profiles in its repository, in
+        // `.hitbox/run-profiles.json` (profile_store.rs). Off: the app's own only.
+        M::up("ALTER TABLE projects ADD COLUMN run_profiles_in_repo INTEGER NOT NULL DEFAULT 0;"),
     ])
 }
 

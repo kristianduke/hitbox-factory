@@ -4,7 +4,7 @@ A run profile is a saved way to run the project, such as a dev server, the game 
 
 ## Managing profiles
 
-In project Settings, the Run profiles card lists them. Add profile opens the editor. Edit and delete are on each row or its right click menu. Deleting stops anything running from it. Each profile saves on its own, apart from the settings form's Save.
+In project Settings, the Run profiles card lists them. Add profile opens the editor. Edit and delete are on each row or its right click menu. Deleting stops anything running from it. Each profile saves on its own, apart from the settings form's Save. They can be kept in the repository too, see [Keeping profiles in the repository](#keeping-profiles-in-the-repository).
 
 Fields:
 - **Name**.
@@ -53,10 +53,76 @@ Results live in the app's data folder and go when the run ends.
 
 Output is kept per step, the last few thousand lines, and is not saved once the app closes. Processes end when the run ends, on Stop, or when the app exits. Approving a card also stops its profile runs.
 
+## Keeping profiles in the repository
+
+Profiles live in the app on each machine until you keep them in the repository. Then they live in `.hitbox/run-profiles.json` at the repository root, and travel with it: a fresh clone, or the same repository added as a project on another machine, brings them along.
+
+The top of the Run profiles card says where the profiles stand and what you can do:
+
+- **Only in this app**: **Save to repository** writes the file and keeps the profiles there from now on.
+- **Kept in the repository**: every add, edit and delete in the app is written to the file straight away, and changes to the file (a hand edit, a pull, another branch) are loaded whenever the profiles are listed. **Reload** reads it again now. **Stop keeping in repository** goes back to the app's own profiles; they stay as they are and the file is left alone.
+- **The repository has the file, but the profiles aren't kept there** (they were made before it arrived): **Load from file** replaces the app's profiles with the file's and keeps them there; **Save to file** writes the app's over it.
+- **The file is missing** while profiles are kept there, say on a branch without it: the app keeps the profiles it loaded last, and **Save to file** writes them again.
+- **The file can't be loaded**: the card shows the first problem and which profile it's in, for example `Profile 2 (“Tests”) in .hitbox/run-profiles.json: Step 1 needs a command.` The profiles loaded last stay usable, but can't be edited in the app until the file is fixed (so your edit isn't written over). Fix it and press Reload.
+
+Adding a project whose repository already has the file keeps its profiles there from the start.
+
+The app never commits or pushes the file. It shows up as a change in `git status` like any other; commit it with the rest of your work. A change to it also counts as an uncommitted change in the project folder (see [Agent runs](agents/agent-runs.md#in-the-project-folder)).
+
+**Environment variables are written to the file and committed.** Keep secrets out of them: put them in a file git ignores, such as `.env.local`, and list it under Local files to copy.
+
+### Matching
+
+Profiles are matched to the file by name, ignoring case, so a profile keeps its identity across edits: which profile the project bar runs, and whether its setup has run, carry over. Renaming one in the file makes it a new profile (its setup runs again). Names must differ while profiles are kept in the repository.
+
+There is no merging to do: while profiles are kept in the repository the file is the source of truth. An edit in the app loads the file first, then writes the result back.
+
+### What stays on this machine
+
+Only what describes the profiles goes in the file. These stay in the app: ids and timestamps, which worktrees and folders have run each profile's setup, the active profile in the project bar, and run output.
+
+Runs in a card's worktree use the profiles the app has loaded, from the project folder's file, not the copy of the file on the card's branch. To try a card's change to the file, approve the card, or check its branch out in the project folder, and Reload.
+
+### File format
+
+Pretty-printed JSON, so diffs read well. `version` is `1`. Each profile has a `name` and `steps` (as in the app); the rest are left out when empty. Paths are relative to the repository root, with forward slashes. Order in the file is the order in the app.
+
+```json
+{
+  "version": 1,
+  "profiles": [
+    {
+      "name": "Dev server",
+      "steps": [
+        { "kind": "command", "name": "dev", "command": "npm run dev -- --port $PORT" }
+      ],
+      "workingDir": "web",
+      "url": "http://localhost:$PORT",
+      "setupCommand": "npm install",
+      "env": [{ "key": "NODE_ENV", "value": "development" }],
+      "copyFiles": ["web/.env.local"]
+    },
+    {
+      "name": "Release",
+      "steps": [
+        { "kind": "choice", "name": "bump", "options": ["patch", "minor", "major"] },
+        { "kind": "claude", "name": "notes", "prompt": "Write release notes.", "model": "sonnet", "budgetUsd": null, "allowEdits": false },
+        { "kind": "approve", "name": "check" },
+        { "kind": "command", "name": "tag", "command": "npm version {{bump}}" }
+      ]
+    }
+  ]
+}
+```
+
+Every profile is checked by the same rules as the editor's. Unknown fields are an error, so a typo such as `setupComand` is caught rather than ignored.
+
 ## Run Profile Maker
 
 **Draft profile** asks an agent to read the repository and draft a profile, from a short hint or none. It only reads. The draft opens in the editor for you to check and add. Nothing is saved until you do.
 
 ## Where it lives
 
-`src/pages/RunProfilesCard.tsx`, `ProfileRunPanel.tsx`, `ProfileMakerDialog.tsx`; `src/components/run/` (`StepEditor`, `RunControl`, `RunOutput`); `src-tauri/src/profile_runner.rs`, `profile_store.rs`, `profile_maker.rs`.
+`src/pages/RunProfilesCard.tsx` (the repository file's state and actions too), `ProfileRunPanel.tsx`, `ProfileMakerDialog.tsx`; `src/components/run/` (`StepEditor`, `RunControl`, `RunOutput`); `src-tauri/src/profile_runner.rs`, `profile_store.rs` (the rules, and reading and writing `.hitbox/run-profiles.json`), `profile_maker.rs`.
+
+The app keeps profiles in its database (`run_profiles`), setup state in `run_profile_setups` and `run_profile_main_setups`, and whether a project keeps its profiles in the repository in `projects.run_profiles_in_repo`. The active profile is kept in the browser's local storage.

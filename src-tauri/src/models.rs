@@ -1128,6 +1128,26 @@ pub struct RunProfileInput {
     pub copy_files: Vec<String>,
 }
 
+/// A project's run profiles file in its repository, and how it stands
+/// against the app's profiles.
+#[derive(Serialize, Deserialize, Type, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunProfilesFile {
+    /// From the repository root: `.hitbox/run-profiles.json`.
+    pub path: String,
+    /// The project keeps its profiles in the file: it's read whenever they're
+    /// listed, and every edit is written to it. Off: the app's own only.
+    pub in_repo: bool,
+    /// The file is in the project folder.
+    pub exists: bool,
+    /// How many profiles it holds, when it loads.
+    pub count: Option<u32>,
+    /// Why it doesn't load: the first problem, naming the profile.
+    pub error: Option<String>,
+    /// It holds exactly the app's profiles, in the same order.
+    pub in_sync: bool,
+}
+
 #[derive(Serialize, Deserialize, Type, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileRunStatus {

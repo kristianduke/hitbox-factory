@@ -69,7 +69,7 @@ Shows the repository's origin and how many commits on the base branch are not pu
 
 ## Run profiles
 
-See [Run profiles](../run-profiles.md).
+See [Run profiles](../run-profiles.md). The top of the card shows whether the profiles are kept in the repository, in `.hitbox/run-profiles.json`, with Save to repository, Load from file, Reload and Stop keeping in repository; see [Keeping profiles in the repository](../run-profiles.md#keeping-profiles-in-the-repository).
 
 ## Danger zone
 

@@ -59,7 +59,11 @@ pub fn get_project(state: State<AppState>, id: String) -> AppResult<Project> {
 pub fn create_project(state: State<AppState>, input: NewProject) -> AppResult<Project> {
     let repo = git::inspect_repo(&input.repo_path)?;
     let input = NewProject { repo_path: repo.path, ..input };
-    store::create_project(&*state.db()?, input, repo.is_unity)
+    let db = state.db()?;
+    let project = store::create_project(&db, input, repo.is_unity)?;
+    // A repository that brings its run profiles keeps them there.
+    profile_store::adopt_profiles_file(&db, &project.id)?;
+    Ok(project)
 }
 
 #[tauri::command(async)]
@@ -610,19 +614,73 @@ pub fn get_rate_limit(state: State<AppState>) -> AppResult<Option<RateLimit>> {
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn list_run_profiles(state: State<AppState>, project_id: String) -> AppResult<Vec<RunProfile>> {
+pub fn list_run_profiles(app: AppHandle, state: State<AppState>, project_id: String) -> AppResult<Vec<RunProfile>> {
+    sync_profiles(&app, &state, &project_id)?;
     profile_store::list_run_profiles(&*state.db()?, &project_id)
+}
+
+/// Bring the project's profiles up to date with its repository file, when it
+/// keeps them there, stopping runs of profiles the file no longer has.
+fn sync_profiles(app: &AppHandle, state: &AppState, project_id: &str) -> AppResult<RunProfilesFile> {
+    let synced = profile_store::sync_profiles_file(&*state.db()?, project_id)?;
+    for id in &synced.removed {
+        profile_runner::stop_profile(app, id);
+    }
+    Ok(synced.file)
+}
+
+/// The project's run profiles file (`.hitbox/run-profiles.json`) and how it
+/// stands. Kept in the repository, the profiles are loaded from it first.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn run_profiles_file(app: AppHandle, state: State<AppState>, project_id: String) -> AppResult<RunProfilesFile> {
+    sync_profiles(&app, &state, &project_id)
+}
+
+/// Write the project's profiles to its repository file and keep them there.
+/// Nothing is committed.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn save_run_profiles_file(state: State<AppState>, project_id: String) -> AppResult<RunProfilesFile> {
+    profile_store::save_profiles_file(&*state.db()?, &project_id)
+}
+
+/// Replace the project's profiles with its repository file's and keep them
+/// there. Runs of profiles that went are stopped.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn load_run_profiles_file(app: AppHandle, state: State<AppState>, project_id: String) -> AppResult<RunProfilesFile> {
+    let synced = profile_store::load_profiles_file(&*state.db()?, &project_id)?;
+    for id in &synced.removed {
+        profile_runner::stop_profile(&app, id);
+    }
+    Ok(synced.file)
+}
+
+/// Stop keeping the project's profiles in its repository. The file stays.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn unlink_run_profiles_file(state: State<AppState>, project_id: String) -> AppResult<RunProfilesFile> {
+    profile_store::unlink_profiles_file(&*state.db()?, &project_id)
 }
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn create_run_profile(state: State<AppState>, project_id: String, input: RunProfileInput) -> AppResult<RunProfile> {
+pub fn create_run_profile(
+    app: AppHandle,
+    state: State<AppState>,
+    project_id: String,
+    input: RunProfileInput,
+) -> AppResult<RunProfile> {
+    sync_profiles(&app, &state, &project_id)?;
     profile_store::create_run_profile(&*state.db()?, &project_id, input)
 }
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn update_run_profile(state: State<AppState>, id: String, input: RunProfileInput) -> AppResult<RunProfile> {
+pub fn update_run_profile(app: AppHandle, state: State<AppState>, id: String, input: RunProfileInput) -> AppResult<RunProfile> {
+    let project_id = profile_store::get_run_profile(&*state.db()?, &id)?.project_id;
+    sync_profiles(&app, &state, &project_id)?;
     profile_store::update_run_profile(&*state.db()?, &id, input)
 }
 
@@ -630,6 +688,10 @@ pub fn update_run_profile(state: State<AppState>, id: String, input: RunProfileI
 #[specta::specta]
 pub fn delete_run_profile(app: AppHandle, state: State<AppState>, id: String) -> AppResult<()> {
     profile_runner::stop_profile(&app, &id);
+    let project_id = profile_store::get_run_profile(&*state.db()?, &id).ok().map(|p| p.project_id);
+    if let Some(project_id) = project_id {
+        sync_profiles(&app, &state, &project_id)?;
+    }
     profile_store::delete_run_profile(&*state.db()?, &id)
 }
 
