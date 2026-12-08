@@ -2,8 +2,8 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { clearMocks, mockConvertFileSrc, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
-import { MemoryRouter } from 'react-router'
-import { AppRoutes } from '../App'
+import { createMemoryRouter, RouterProvider } from 'react-router'
+import { appRoutes } from '../App'
 import { ToastProvider } from '../components/ui/Toast'
 import { MockBackend, seedDemo } from './backend'
 
@@ -35,15 +35,14 @@ export function AppStory({
   const [client] = useState(
     () => new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } }),
   )
+  const [router] = useState(() => createMemoryRouter(appRoutes, { initialEntries: [path] }))
   if (!ready) return null
   return (
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <MemoryRouter initialEntries={[path]}>
-          <Frame>
-            <AppRoutes />
-          </Frame>
-        </MemoryRouter>
+        <Frame>
+          <RouterProvider router={router} />
+        </Frame>
       </ToastProvider>
     </QueryClientProvider>
   )

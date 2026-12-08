@@ -1,4 +1,6 @@
-import { HashRouter, Navigate, Route, Routes } from 'react-router'
+import { useState } from 'react'
+import { createHashRouter, Navigate, Outlet, RouterProvider, useRouteError } from 'react-router'
+import type { RouteObject } from 'react-router'
 import { Shell } from './app/Shell'
 import { AgentsPage } from './pages/AgentsPage'
 import { AskPage } from './pages/AskPage'
@@ -17,37 +19,54 @@ import { UsagePage } from './pages/UsagePage'
 /**
  * Hash routing: the app is served from a fixed file in the Tauri webview, so
  * there's no server to resolve deep paths; `#/projects/…` always loads.
+ *
+ * A data router (not `<HashRouter>`) so pages can hold navigation back with
+ * `useBlocker`: the settings pages ask before leaving unsaved changes.
  */
 export default function App() {
-  return (
-    <HashRouter>
-      <AppRoutes />
-    </HashRouter>
-  )
+  const [router] = useState(() => createHashRouter(appRoutes))
+  return <RouterProvider router={router} />
 }
 
-/** The route tree, router-agnostic; Storybook mounts it in a MemoryRouter. */
-export function AppRoutes() {
-  return (
-    <AskThreadsProvider>
-      <Routes>
-        <Route element={<Shell />}>
-          <Route index element={<ProjectsPage />} />
-          <Route path="projects/:projectId" element={<ProjectLayout />}>
-            <Route index element={<BoardPage />} />
-            <Route path="checkpoints" element={<CheckpointsPage />} />
-            <Route path="batches" element={<BatchesPage />} />
-            <Route path="docs" element={<DocsPage />} />
-            <Route path="ask" element={<AskPage />} />
-            <Route path="settings" element={<ProjectSettingsPage />} />
-          </Route>
-          <Route path="agents" element={<AgentsPage />} />
-          <Route path="inbox" element={<InboxPage />} />
-          <Route path="usage" element={<UsagePage />} />
-          <Route path="settings" element={<SettingsPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Route>
-      </Routes>
-    </AskThreadsProvider>
-  )
+/** The route tree, router-agnostic; Storybook mounts it in a memory router. */
+export const appRoutes: RouteObject[] = [
+  {
+    // A data router catches render errors itself; pass them on to the app's
+    // own ErrorBoundary (main.tsx) so a crash still shows the crash screen.
+    ErrorBoundary: RethrowError,
+    element: (
+      <AskThreadsProvider>
+        <Outlet />
+      </AskThreadsProvider>
+    ),
+    children: [
+      {
+        element: <Shell />,
+        children: [
+          { index: true, element: <ProjectsPage /> },
+          {
+            path: 'projects/:projectId',
+            element: <ProjectLayout />,
+            children: [
+              { index: true, element: <BoardPage /> },
+              { path: 'checkpoints', element: <CheckpointsPage /> },
+              { path: 'batches', element: <BatchesPage /> },
+              { path: 'docs', element: <DocsPage /> },
+              { path: 'ask', element: <AskPage /> },
+              { path: 'settings', element: <ProjectSettingsPage /> },
+            ],
+          },
+          { path: 'agents', element: <AgentsPage /> },
+          { path: 'inbox', element: <InboxPage /> },
+          { path: 'usage', element: <UsagePage /> },
+          { path: 'settings', element: <SettingsPage /> },
+          { path: '*', element: <Navigate to="/" replace /> },
+        ],
+      },
+    ],
+  },
+]
+
+function RethrowError(): never {
+  throw useRouteError()
 }

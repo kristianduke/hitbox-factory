@@ -6,6 +6,11 @@ export interface TabItem {
   label: string
   /** A small count after the label (runs, findings). */
   count?: number
+  /**
+   * A small warn dot after the label, for something the tab holds that needs
+   * noticing (unsaved changes). The text is what screen readers hear for it.
+   */
+  mark?: string
 }
 
 /**
@@ -72,6 +77,12 @@ export function Tabs({
           >
             {t.label}
             {t.count !== undefined && <span className="font-mono text-[11px] text-fg-faint">{t.count}</span>}
+            {t.mark && (
+              <>
+                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-warn" />
+                <span className="sr-only">({t.mark})</span>
+              </>
+            )}
           </button>
         )
       })}
