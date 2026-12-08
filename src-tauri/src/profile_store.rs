@@ -57,11 +57,11 @@ pub fn create_run_profile(db: &Connection, project_id: &str, input: RunProfileIn
 fn insert(db: &Connection, project_id: &str, p: &RunProfileInput, order: Option<i32>) -> AppResult<RunProfile> {
     let order: i32 = match order {
         Some(o) => o,
-        None => db.query_row(
-            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM run_profiles WHERE project_id = ?1",
-            [project_id],
-            |r| r.get(0),
-        )?,
+        None => {
+            db.query_row("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM run_profiles WHERE project_id = ?1", [project_id], |r| {
+                r.get(0)
+            })?
+        }
     };
     let id = new_id();
     db.execute(
@@ -262,8 +262,7 @@ struct FileOut {
 /// The file's profiles, each cleaned as the editor's are. The first problem
 /// is the error, saying which profile it's in.
 pub fn parse_profiles_file(text: &str) -> AppResult<Vec<RunProfileInput>> {
-    let raw: RawFile =
-        serde_json::from_str(text).map_err(|e| AppError::Invalid(format!("{PROFILES_FILE} isn't valid: {e}.")))?;
+    let raw: RawFile = serde_json::from_str(text).map_err(|e| AppError::Invalid(format!("{PROFILES_FILE} isn't valid: {e}.")))?;
     if raw.version != FILE_VERSION {
         return Err(AppError::Invalid(format!(
             "{PROFILES_FILE} is version {}; this app reads version {FILE_VERSION}. Update Hitbox Factory.",
@@ -276,8 +275,7 @@ pub fn parse_profiles_file(text: &str) -> AppResult<Vec<RunProfileInput>> {
             Some(name) if !name.is_empty() => format!("Profile {} (“{name}”) in {PROFILES_FILE}", i + 1),
             _ => format!("Profile {} in {PROFILES_FILE}", i + 1),
         };
-        let entry: FileProfile =
-            serde_json::from_value(value).map_err(|e| AppError::Invalid(format!("{which}: {e}.")))?;
+        let entry: FileProfile = serde_json::from_value(value).map_err(|e| AppError::Invalid(format!("{which}: {e}.")))?;
         let p = clean(entry.into()).map_err(|e| AppError::Invalid(format!("{which}: {e}")))?;
         if out.iter().any(|o| o.name.eq_ignore_ascii_case(&p.name)) {
             return Err(AppError::Invalid(format!("Two profiles in {PROFILES_FILE} are named “{}”.", p.name)));
@@ -331,9 +329,11 @@ fn write_file(project: &Project, profiles: &[RunProfileInput]) -> AppResult<()> 
     if !Path::new(&project.repo_path).is_dir() {
         return Err(AppError::Invalid("The project's folder no longer exists.".into()));
     }
-    if let Some(p) = profiles.iter().enumerate().find_map(|(i, p)| {
-        profiles[..i].iter().any(|o| o.name.eq_ignore_ascii_case(&p.name)).then_some(p)
-    }) {
+    if let Some(p) = profiles
+        .iter()
+        .enumerate()
+        .find_map(|(i, p)| profiles[..i].iter().any(|o| o.name.eq_ignore_ascii_case(&p.name)).then_some(p))
+    {
         return Err(AppError::Invalid(format!(
             "Two profiles are named “{}”. Names must differ to keep profiles in the repository.",
             p.name
@@ -453,8 +453,8 @@ pub fn save_profiles_file(db: &Connection, project_id: &str) -> AppResult<RunPro
 /// Profiles not in the file go.
 pub fn load_profiles_file(db: &Connection, project_id: &str) -> AppResult<Synced> {
     let project = get_project(db, project_id)?;
-    let file = read_file(&project)?
-        .ok_or_else(|| AppError::NotFound(format!("There's no {PROFILES_FILE} in the project folder.")))?;
+    let file =
+        read_file(&project)?.ok_or_else(|| AppError::NotFound(format!("There's no {PROFILES_FILE} in the project folder.")))?;
     let removed = apply(db, project_id, &file)?;
     set_in_repo(db, project_id, true)?;
     Ok(Synced { file: sync_profiles_file(db, project_id)?.file, removed })

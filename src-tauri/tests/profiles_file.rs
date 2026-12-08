@@ -283,18 +283,37 @@ fn a_broken_file_says_what_is_wrong_and_is_not_written_over() {
         assert_eq!(list_run_profiles(&db, &p.id).unwrap(), before);
     };
     let one = |profile: &str| {
-        format!(r#"{{ "version": 1, "profiles": [ {{ "name": "Dev", "steps": [{{ "kind": "command", "name": "dev", "command": "npm start" }}] }}, {profile} ] }}"#)
+        format!(
+            r#"{{ "version": 1, "profiles": [ {{ "name": "Dev", "steps": [{{ "kind": "command", "name": "dev", "command": "npm start" }}] }}, {profile} ] }}"#
+        )
     };
 
     check("{ \"version\": 1, \"profiles\": [", ".hitbox/run-profiles.json isn't valid");
     check(r#"{ "version": 2, "profiles": [] }"#, "version 2");
-    check(&one(r#"{ "name": "Tests", "steps": [{ "kind": "command", "name": "run", "command": " " }] }"#), "Profile 2 (“Tests”) in .hitbox/run-profiles.json: Step 1 needs a command.");
+    check(
+        &one(r#"{ "name": "Tests", "steps": [{ "kind": "command", "name": "run", "command": " " }] }"#),
+        "Profile 2 (“Tests”) in .hitbox/run-profiles.json: Step 1 needs a command.",
+    );
     check(&one(r#"{ "name": "Tests" }"#), "Profile 2 (“Tests”) in .hitbox/run-profiles.json: missing field `steps`");
     check(&one(r#"{ "name": "Tests", "steps": [], "comand": "x" }"#), "unknown field `comand`");
-    check(&one(r#"{ "name": "Tests", "id": "abc", "steps": [{ "kind": "command", "name": "run", "command": "x" }] }"#), "unknown field `id`");
-    check(&one(r#"{ "name": "Tests", "steps": [{ "kind": "command", "name": "run", "command": "x" }], "workingDir": "../up" }"#), "The working folder must be inside the repository");
-    check(&one(r#"{ "name": "Tests", "steps": [{ "kind": "command", "name": "run", "command": "x" }], "env": [{ "key": "PORT", "value": "1" }] }"#), "PORT is set for each run");
-    check(&one(r#"{ "name": "dev", "steps": [{ "kind": "command", "name": "run", "command": "x" }] }"#), "Two profiles in .hitbox/run-profiles.json are named “dev”");
+    check(
+        &one(r#"{ "name": "Tests", "id": "abc", "steps": [{ "kind": "command", "name": "run", "command": "x" }] }"#),
+        "unknown field `id`",
+    );
+    check(
+        &one(r#"{ "name": "Tests", "steps": [{ "kind": "command", "name": "run", "command": "x" }], "workingDir": "../up" }"#),
+        "The working folder must be inside the repository",
+    );
+    check(
+        &one(
+            r#"{ "name": "Tests", "steps": [{ "kind": "command", "name": "run", "command": "x" }], "env": [{ "key": "PORT", "value": "1" }] }"#,
+        ),
+        "PORT is set for each run",
+    );
+    check(
+        &one(r#"{ "name": "dev", "steps": [{ "kind": "command", "name": "run", "command": "x" }] }"#),
+        "Two profiles in .hitbox/run-profiles.json are named “dev”",
+    );
 
     // Fixed, it loads.
     write(&repo, &one(r#"{ "name": "Tests", "steps": [{ "kind": "command", "name": "run", "command": "npm test" }] }"#));
@@ -317,8 +336,7 @@ fn edits_write_through_to_the_file_only_when_kept_there() {
     // Add, edit and delete: each lands in the file.
     let t = create_run_profile(&db, &p.id, tests()).unwrap();
     assert!(read(&repo).contains("\"name\": \"Tests\""));
-    update_run_profile(&db, &t.id, RunProfileInput { steps: vec![ProfileStep::command("npm run test:ci")], ..tests() })
-        .unwrap();
+    update_run_profile(&db, &t.id, RunProfileInput { steps: vec![ProfileStep::command("npm run test:ci")], ..tests() }).unwrap();
     assert!(read(&repo).contains("npm run test:ci"));
     delete_run_profile(&db, &dev.id).unwrap();
     assert!(!read(&repo).contains("Dev server"));

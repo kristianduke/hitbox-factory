@@ -666,7 +666,12 @@ pub fn unlink_run_profiles_file(state: State<AppState>, project_id: String) -> A
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn create_run_profile(app: AppHandle, state: State<AppState>, project_id: String, input: RunProfileInput) -> AppResult<RunProfile> {
+pub fn create_run_profile(
+    app: AppHandle,
+    state: State<AppState>,
+    project_id: String,
+    input: RunProfileInput,
+) -> AppResult<RunProfile> {
     sync_profiles(&app, &state, &project_id)?;
     profile_store::create_run_profile(&*state.db()?, &project_id, input)
 }
