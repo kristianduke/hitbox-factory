@@ -1292,6 +1292,102 @@ export const DocsError: Story = {
 
 export const ProjectSettings: Story = { args: { path: '/projects/fighter/settings' } }
 
+const fighter = () => backend!.projects.find((p) => p.id === 'fighter')!
+
+/** Edits on two tabs, then one Save: both are saved, and the page stays on the tab it was on. */
+export const ProjectSettingsTabs: Story = {
+  args: {
+    path: '/projects/fighter/settings',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    const tab = (name: string | RegExp) => page().getByRole('tab', { name })
+    const name = await page().findByLabelText('Name')
+    await expect(page().queryByText('Unsaved changes')).toBeNull()
+    await userEvent.type(name, ' II')
+    await expect(page().getByText('Unsaved changes')).toBeInTheDocument()
+    await expect(tab('General (unsaved changes)')).toHaveAttribute('aria-selected', 'true')
+    await expect(tab('Prompts')).toBeInTheDocument()
+
+    // Another tab: no question asked, and the edit is still there.
+    await userEvent.click(tab('Prompts'))
+    await expect(page().queryByRole('dialog')).toBeNull()
+    await userEvent.type(page().getByLabelText('Project brief'), ' Keep it fast.')
+    await expect(tab('Prompts (unsaved changes)')).toHaveAttribute('aria-selected', 'true')
+    await expect(tab('General (unsaved changes)')).toBeInTheDocument()
+
+    await userEvent.click(page().getByRole('button', { name: 'Save changes' }))
+    await expect(await page().findByText('Project settings saved.')).toBeInTheDocument()
+    await expect(fighter().name).toBe('Fighter II')
+    await expect(fighter().brief).toMatch(/Keep it fast\.$/)
+    // The form reloads from the saved project, on the same tab.
+    await waitFor(() => expect(page().queryByText('Unsaved changes')).toBeNull())
+    await expect(tab('Prompts')).toHaveAttribute('aria-selected', 'true')
+    await expect(page().getByLabelText('Project brief')).toBeVisible()
+  },
+}
+
+/** Leaving unsaved edits asks first: Stay keeps them, Discard goes anyway. */
+export const ProjectSettingsLeaveDiscard: Story = {
+  args: {
+    path: '/projects/fighter/settings',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    await userEvent.type(await page().findByLabelText('Name'), ' II')
+
+    await userEvent.click(page().getByRole('link', { name: 'Board' }))
+    let dialog = await page().findByRole('dialog', { name: 'Unsaved changes' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stay' }))
+    await waitFor(() => expect(page().queryByRole('dialog')).toBeNull())
+    await expect(page().getByRole('heading', { name: 'Project settings' })).toBeInTheDocument()
+    await expect(page().getByLabelText('Name')).toHaveValue('Fighter II')
+
+    // The app bar asks too.
+    await userEvent.click(sections().getByRole('link', { name: 'Agents' }))
+    dialog = await page().findByRole('dialog', { name: 'Unsaved changes' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Discard' }))
+    await expect(await page().findByRole('heading', { name: 'Agents' })).toBeInTheDocument()
+    await expect(fighter().name).toBe('Fighter')
+  },
+}
+
+/** Save from the question saves every tab's edits, then goes where you were headed. */
+export const ProjectSettingsLeaveSave: Story = {
+  args: {
+    path: '/projects/fighter/settings?tab=prompts',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    await userEvent.type(await page().findByLabelText('Extra checks'), 'Flag any new dependency.')
+    await userEvent.click(page().getByRole('link', { name: 'Board' }))
+    const dialog = await page().findByRole('dialog', { name: 'Unsaved changes' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await expect(await page().findByText('Project settings saved.')).toBeInTheDocument()
+    await expect(await page().findByRole('region', { name: 'Running' })).toBeInTheDocument()
+    await expect(page().queryByRole('dialog')).toBeNull()
+    await expect(fighter().reviewInstructions).toBe('Flag any new dependency.')
+  },
+}
+
+/** Nothing edited: leaving asks nothing. */
+export const ProjectSettingsLeaveClean: Story = {
+  args: { path: '/projects/fighter/settings' },
+  play: async () => {
+    await page().findByLabelText('Name')
+    await userEvent.click(page().getByRole('tab', { name: 'Agents' }))
+    await userEvent.click(page().getByRole('link', { name: 'Board' }))
+    await expect(await page().findByRole('region', { name: 'Running' })).toBeInTheDocument()
+    await expect(page().queryByRole('dialog')).toBeNull()
+  },
+}
+
 const sections = () => within(page().getByRole('navigation', { name: 'Sections' }))
 
 /** The app bar's project name, apart from the same text elsewhere on the page. */
@@ -1377,7 +1473,7 @@ export const ProjectsRemembersProject: Story = {
 
 /** Inbox and Settings leave the project too; Projects still goes back to it. */
 export const ProjectsRemembersFromSettings: Story = {
-  args: { path: '/projects/fighter/settings' },
+  args: { path: '/projects/fighter/settings?tab=danger' },
   play: async () => {
     await expect(await page().findByRole('button', { name: 'Delete project' })).toBeInTheDocument()
     await userEvent.click(page().getByRole('button', { name: 'Settings' }))
@@ -1385,13 +1481,13 @@ export const ProjectsRemembersFromSettings: Story = {
     await userEvent.click(page().getByRole('link', { name: /^Inbox/ }))
     await expect(await page().findByRole('region', { name: 'Needs input' })).toBeInTheDocument()
     await userEvent.click(sections().getByRole('link', { name: 'Projects' }))
-    await expect(await page().findByRole('button', { name: 'Delete project' })).toBeInTheDocument()
+    await expect(await page().findByRole('heading', { name: 'Project settings' })).toBeInTheDocument()
   },
 }
 
 /** A deleted project is forgotten: Projects shows the list. */
 export const ProjectsAfterDelete: Story = {
-  args: { path: '/projects/tools/settings' },
+  args: { path: '/projects/tools/settings?tab=danger' },
   play: async () => {
     await userEvent.click(await page().findByRole('button', { name: 'Delete project' }))
     const dialog = await page().findByRole('dialog', { name: /Delete/ })
@@ -2513,7 +2609,7 @@ export const CheckpointsMenu: Story = {
 
 /** Right click a run profile: Edit opens its editor; Delete asks first, then removes it. */
 export const ProjectSettingsRunProfilesMenu: Story = {
-  args: { path: '/projects/fighter/settings' },
+  args: { path: '/projects/fighter/settings?tab=agents' },
   play: async () => {
     const list = await page().findByRole('list', { name: 'Run profiles' })
     const row = () => within(list).getByText('Web preview').closest('li') as HTMLElement
@@ -2818,9 +2914,31 @@ export const AppSettingsSounds: Story = {
   },
 }
 
+/** App settings ask before leaving unsaved edits too; Save saves, then goes. */
+export const AppSettingsLeaveSave: Story = {
+  args: {
+    path: '/settings',
+    onBackend: (b) => {
+      backend = b
+    },
+  },
+  play: async () => {
+    await userEvent.click(await page().findByRole('switch', { name: 'Card ready for review' }))
+    await expect(page().getByText('Unsaved changes')).toBeInTheDocument()
+    // Tabs don't ask.
+    await userEvent.click(page().getByRole('tab', { name: 'Updates' }))
+    await expect(page().queryByRole('dialog')).toBeNull()
+    await userEvent.click(sections().getByRole('link', { name: 'Usage' }))
+    const dialog = await page().findByRole('dialog', { name: 'Unsaved changes' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await expect(await page().findByRole('heading', { name: 'Usage' })).toBeInTheDocument()
+    await expect(backend!.settings.soundOnReview).toBe(false)
+  },
+}
+
 /** API key: a bad key is refused; a good one is stored and only its last four characters come back. */
 export const AppSettingsApiKey: Story = {
-  args: { path: '/settings' },
+  args: { path: '/settings?tab=accounts' },
   play: async () => {
     const box = await page().findByLabelText('Key')
     await userEvent.type(box, 'not-a-key')
@@ -2939,7 +3057,7 @@ export const NewProjectSignInFirst: Story = {
 /** No GitHub CLI: say so, and where to get it. */
 export const AppSettingsGithubMissing: Story = {
   args: {
-    path: '/settings',
+    path: '/settings?tab=accounts',
     seed: (b) => {
       seedDemo(b)
       b.github = { installed: false, login: null }
@@ -2952,7 +3070,7 @@ export const AppSettingsGithubMissing: Story = {
 
 /** Signed in, then out. */
 export const AppSettingsGithub: Story = {
-  args: { path: '/settings' },
+  args: { path: '/settings?tab=accounts' },
   play: async () => {
     await expect(await page().findByText('hitbox-dev')).toBeInTheDocument()
     await userEvent.click(page().getByRole('button', { name: 'Sign out' }))
@@ -2978,7 +3096,7 @@ export const ProjectSettingsRemote: Story = {
  * editable (cards can still choose a worktree), and the setting saves and reloads.
  */
 export const ProjectSettingsWithoutWorktrees: Story = {
-  args: { path: '/projects/fighter/settings' },
+  args: { path: '/projects/fighter/settings?tab=agents' },
   play: async () => {
     const concurrent = await page().findByLabelText('Concurrent agents')
     await expect(concurrent).toHaveValue('2')
@@ -3003,7 +3121,7 @@ export const ProjectSettingsWithoutWorktrees: Story = {
 /** AI review's extra checks: saved with the project, and the next review runs with them. */
 export const ProjectSettingsReviewChecks: Story = {
   args: {
-    path: '/projects/fighter/settings',
+    path: '/projects/fighter/settings?tab=prompts',
     onBackend: (b) => {
       b.reviewDelay = 50
       backend = b
@@ -3042,7 +3160,7 @@ export const ProjectSettingsPublish: Story = {
 /** Updates: a check by hand brings up the prompt (warning that an agent is working); "Later" puts it off, Install… brings it back. */
 export const AppSettingsUpdate: Story = {
   args: {
-    path: '/settings',
+    path: '/settings?tab=updates',
     seed: (b) => {
       seedDemo(b)
       b.updates = true
@@ -3064,7 +3182,7 @@ export const AppSettingsUpdate: Story = {
 
 /** A build without a feed (dev) says so and offers no check. */
 export const AppSettingsNoUpdates: Story = {
-  args: { path: '/settings' },
+  args: { path: '/settings?tab=updates' },
   play: async () => {
     await expect(await page().findByText(/no update feed/)).toBeInTheDocument()
     await expect(page().queryByRole('button', { name: 'Check now' })).toBeNull()
@@ -3073,7 +3191,7 @@ export const AppSettingsNoUpdates: Story = {
 
 /** Run profiles in Project settings: add one, edit it, delete it. */
 export const ProjectSettingsRunProfiles: Story = {
-  args: { path: '/projects/fighter/settings' },
+  args: { path: '/projects/fighter/settings?tab=agents' },
   play: async () => {
     const list = await page().findByRole('list', { name: 'Run profiles' })
     await expect(within(list).getByText('Web preview')).toBeInTheDocument()
@@ -3109,7 +3227,7 @@ export const ProjectSettingsRunProfiles: Story = {
  * holds the save back.
  */
 export const ProjectSettingsRunProfileSteps: Story = {
-  args: { path: '/projects/fighter/settings' },
+  args: { path: '/projects/fighter/settings?tab=agents' },
   play: async () => {
     const list = await page().findByRole('list', { name: 'Run profiles' })
     // Profiles from before steps: one command, edited as one.
@@ -3153,7 +3271,7 @@ export const ProjectSettingsRunProfileSteps: Story = {
  * prefilled. Nothing is saved until Add profile.
  */
 export const ProjectSettingsProfileMaker: Story = {
-  args: { path: '/projects/fighter/settings' },
+  args: { path: '/projects/fighter/settings?tab=agents' },
   play: async () => {
     const list = await page().findByRole('list', { name: 'Run profiles' })
     await userEvent.click(page().getByRole('button', { name: 'Draft profile' }))
@@ -3194,7 +3312,7 @@ export const ProjectSettingsProfileMaker: Story = {
 /** Profile Maker, cancelled while drafting: the agent is stopped and nothing opens. */
 export const ProjectSettingsProfileMakerCancelled: Story = {
   args: {
-    path: '/projects/fighter/settings',
+    path: '/projects/fighter/settings?tab=agents',
     seed: (b) => {
       seedDemo(b)
       b.draftDelay = 60_000
@@ -3219,7 +3337,7 @@ export const ProjectSettingsProfileMakerCancelled: Story = {
 /** Profile Maker, failing: a toast says why, and the dialog stays to try again. */
 export const ProjectSettingsProfileMakerFails: Story = {
   args: {
-    path: '/projects/fighter/settings',
+    path: '/projects/fighter/settings?tab=agents',
     seed: (b) => {
       seedDemo(b)
       b.profileDraftError = "The Profile Maker didn't draft a profile: it reached the card's budget."
@@ -3977,7 +4095,7 @@ export const BoardMixedPlaces: Story = {
 
 /** Card Maker can pick the project folder: off by default, saves and reloads. */
 export const ProjectSettingsCardMakerFolder: Story = {
-  args: revertArgs('/projects/fighter/settings'),
+  args: revertArgs('/projects/fighter/settings?tab=agents'),
   play: async () => {
     const toggle = await page().findByRole('switch', { name: 'Card Maker can pick the project folder' })
     await expect(toggle).not.toBeChecked()

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { CheckCircle2, Download, FolderOpen, KeyRound, Play, RefreshCw, Trash2, XCircle } from 'lucide-react'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { errorMessage } from '../api/client'
+import { useLeaveGuard } from '../app/leaveGuard'
 import { useApiKeyStatus, useClaudePath, useClearApiKey, useSetApiKey, useSettings, useUpdateSettings } from '../api/runs'
 import { commands, type Settings, type SoundKind } from '../bindings'
 import { Button } from '../components/ui/Button'
@@ -11,7 +12,7 @@ import { SettingRow, Toggle } from '../components/ui/Toggle'
 import { useToast } from '../components/ui/Toast'
 import { useAppVersion, useDismissedUpdate, useUpdateCheck } from '../api/updates'
 import { GithubAccount } from './GithubAccount'
-import { Page, PageHeader } from './Page'
+import { SettingsLayout, SPAN_ALL } from './SettingsLayout'
 
 /** App-wide settings: where Claude Code is, how many agents run at once, and what closing the window does. */
 export function SettingsPage() {
@@ -29,97 +30,116 @@ function Form({ initial }: { initial: Settings }) {
   const [closeToTray, setCloseToTray] = useState(initial.closeToTray)
   const [soundOnReview, setSoundOnReview] = useState(initial.soundOnReview)
   const [soundOnInput, setSoundOnInput] = useState(initial.soundOnInput)
-  const dirty =
-    path !== initial.claudePath ||
-    concurrent !== String(initial.maxConcurrent) ||
-    closeToTray !== initial.closeToTray ||
-    soundOnReview !== initial.soundOnReview ||
-    soundOnInput !== initial.soundOnInput
+  const general = {
+    claudePath: path !== initial.claudePath,
+    maxConcurrent: concurrent !== String(initial.maxConcurrent),
+    closeToTray: closeToTray !== initial.closeToTray,
+    soundOnReview: soundOnReview !== initial.soundOnReview,
+    soundOnInput: soundOnInput !== initial.soundOnInput,
+  }
+  // Every saved field is on General; Accounts and Updates act straight away.
+  const dirty = Object.values(general).some(Boolean)
+
+  /** Resolves once saved, rejects (having said why) if not. */
+  function save() {
+    return update
+      .mutateAsync({ claudePath: path, maxConcurrent: Number(concurrent) || 1, closeToTray, soundOnReview, soundOnInput })
+      .then(
+        () => toast.success('Settings saved.'),
+        (e) => {
+          toast.error(errorMessage(e))
+          throw e
+        },
+      )
+  }
+  const guard = useLeaveGuard({ dirty, save, what: 'settings' })
+
+  const generalTab = (
+    <>
+      <Card title="Claude Code" description="Leave the path empty to find it automatically." className={SPAN_ALL}>
+        <div className="flex flex-col gap-4">
+          <TextField
+            label="Executable"
+            value={path}
+            onChange={setPath}
+            placeholder="Found automatically"
+            labelAccessory={
+              <Button
+                size="sm"
+                variant="ghost"
+                notch="none"
+                icon={FolderOpen}
+                onClick={async () => {
+                  const file = await openDialog({ title: 'Find claude.exe', filters: [{ name: 'Claude Code', extensions: ['exe', ''] }] })
+                  if (typeof file === 'string') setPath(file)
+                }}
+              >
+                Browse…
+              </Button>
+            }
+          />
+          {located.isPending ? null : located.isError ? (
+            <p className="flex items-start gap-2 text-xs text-danger">
+              <XCircle size={14} strokeWidth={1.75} className="mt-px shrink-0" aria-hidden="true" />
+              {errorMessage(located.error)}
+            </p>
+          ) : (
+            <p className="flex items-center gap-2 text-xs text-fg-muted">
+              <CheckCircle2 size={14} strokeWidth={1.75} className="shrink-0 text-accent" aria-hidden="true" />
+              Using <code className="font-mono text-fg-secondary">{located.data}</code>
+            </p>
+          )}
+        </div>
+      </Card>
+      <Card title="Agents" description="Across all projects. Each project also has its own limit.">
+        <TextField
+          label="Concurrent agents"
+          value={concurrent}
+          onChange={(v) => setConcurrent(v.replace(/\D/g, '').slice(0, 2))}
+          inputMode="numeric"
+          hint="1–32"
+          className="max-w-48"
+        />
+      </Card>
+      <Card title="Window">
+        <SettingRow label="Keep in tray when closed" hint="Agents keep running. Quit from the tray icon.">
+          <Toggle checked={closeToTray} onChange={setCloseToTray} label="Keep in tray when closed" />
+        </SettingRow>
+      </Card>
+      <Card title="Sounds">
+        <div className="flex flex-col gap-3">
+          <SoundRow label="Card ready for review" kind="review" checked={soundOnReview} onChange={setSoundOnReview} />
+          <SoundRow label="Card needs input" kind="input" checked={soundOnInput} onChange={setSoundOnInput} />
+        </div>
+      </Card>
+    </>
+  )
+
+  const accounts = (
+    <>
+      <ApiKeyCard />
+      <Card title="GitHub" description="Uses the GitHub CLI's login.">
+        <GithubAccount />
+      </Card>
+    </>
+  )
 
   return (
-    <Page className="max-w-3xl!">
-      <PageHeader
+    <>
+      <SettingsLayout
+        id="app-settings"
         title="Settings"
-        actions={
-          <Button
-            variant="primary"
-            disabled={!dirty}
-            loading={update.isPending}
-            onClick={() =>
-              update.mutate(
-                { claudePath: path, maxConcurrent: Number(concurrent) || 1, closeToTray, soundOnReview, soundOnInput },
-                { onSuccess: () => toast.success('Settings saved.'), onError: (e) => toast.error(errorMessage(e)) },
-              )
-            }
-          >
-            Save changes
-          </Button>
-        }
+        tabs={[
+          { id: 'general', label: 'General', dirty, content: generalTab },
+          { id: 'accounts', label: 'Accounts', content: accounts },
+          { id: 'updates', label: 'Updates', content: <UpdatesCard /> },
+        ]}
+        dirty={dirty}
+        saving={update.isPending}
+        onSave={() => void save().catch(() => {})}
       />
-      <div className="flex flex-col gap-4">
-        <Card title="Claude Code" description="Leave the path empty to find it automatically.">
-          <div className="flex flex-col gap-4">
-            <TextField
-              label="Executable"
-              value={path}
-              onChange={setPath}
-              placeholder="Found automatically"
-              labelAccessory={
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  notch="none"
-                  icon={FolderOpen}
-                  onClick={async () => {
-                    const file = await openDialog({ title: 'Find claude.exe', filters: [{ name: 'Claude Code', extensions: ['exe', ''] }] })
-                    if (typeof file === 'string') setPath(file)
-                  }}
-                >
-                  Browse…
-                </Button>
-              }
-            />
-            {located.isPending ? null : located.isError ? (
-              <p className="flex items-start gap-2 text-xs text-danger">
-                <XCircle size={14} strokeWidth={1.75} className="mt-px shrink-0" aria-hidden="true" />
-                {errorMessage(located.error)}
-              </p>
-            ) : (
-              <p className="flex items-center gap-2 text-xs text-fg-muted">
-                <CheckCircle2 size={14} strokeWidth={1.75} className="shrink-0 text-accent" aria-hidden="true" />
-                Using <code className="font-mono text-fg-secondary">{located.data}</code>
-              </p>
-            )}
-          </div>
-        </Card>
-        <ApiKeyCard />
-        <Card title="GitHub" description="Uses the GitHub CLI's login.">
-          <GithubAccount />
-        </Card>
-        <Card title="Agents" description="Across all projects. Each project also has its own limit.">
-          <TextField
-            label="Concurrent agents"
-            value={concurrent}
-            onChange={(v) => setConcurrent(v.replace(/\D/g, '').slice(0, 2))}
-            inputMode="numeric"
-            hint="1–32"
-            className="max-w-48"
-          />
-        </Card>
-        <Card title="Window">
-          <SettingRow label="Keep in tray when closed" hint="Agents keep running. Quit from the tray icon.">
-            <Toggle checked={closeToTray} onChange={setCloseToTray} label="Keep in tray when closed" />
-          </SettingRow>
-        </Card>
-        <Card title="Sounds">
-          <div className="flex flex-col gap-3">
-            <SoundRow label="Card ready for review" kind="review" checked={soundOnReview} onChange={setSoundOnReview} />
-            <SoundRow label="Card needs input" kind="input" checked={soundOnInput} onChange={setSoundOnInput} />
-          </div>
-        </Card>
-        <UpdatesCard />
-      </div>
-    </Page>
+      {guard.dialog}
+    </>
   )
 }
 

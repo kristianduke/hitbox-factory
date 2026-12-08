@@ -143,7 +143,7 @@ Built to the dataviz method (form first, colour last, validated palette). Compon
 Everything that can be is in Storybook: shared components *and* whole screens.
 
 - **Transcripts** are real Claude Code runs (`fixtures/stream-json/`), parsed by the app's own Rust parser into `src/fixtures/transcripts/` (`cargo test --test fixtures_export`). Stories show exactly what the app shows.
-- **Screens** (`src/pages/Screens.stories.tsx`) mount the full app in a `MemoryRouter` over an in-memory backend (`src/mocks/`) via Tauri's `mockIPC`, seeded with a card in every state. Play tests drive real flows: answering, approving, stopping, a live run finishing. The mock returns copies and emits `card-changed` like the real runner; keep it that way, or stories pass for the wrong reasons.
+- **Screens** (`src/pages/Screens.stories.tsx`) mount the full app in a memory router (`createMemoryRouter`) over an in-memory backend (`src/mocks/`) via Tauri's `mockIPC`, seeded with a card in every state. Play tests drive real flows: answering, approving, stopping, a live run finishing. The mock returns copies and emits `card-changed` like the real runner; keep it that way, or stories pass for the wrong reasons.
 
 ## Layout
 
@@ -151,6 +151,7 @@ Everything that can be is in Storybook: shared components *and* whole screens.
 - App bar: `sticky top-0 z-50 h-15 border-b border-line bg-canvas px-4`: solid,
   not glass. Icons in bars 14–16px at `strokeWidth={1.75}`.
 - Stacking: content `z-20`, floating chrome `z-40`, app bar `z-50`, dialogs `z-60`.
+- Settings screens use `SettingsLayout` (`src/pages/SettingsLayout.tsx`): a sticky bar with the title, `Tabs` (kept in `?tab=`), an "Unsaved changes" note and Save; each tab's cards in a two-column grid on wide windows (`SPAN_ALL` for full width). Pair it with `useLeaveGuard` (`src/app/leaveGuard.tsx`), which asks Save / Discard / Stay before navigation or a window close leaves unsaved edits.
 - Spacing with `gap-*` between siblings; `mt-*` for rhythm inside cards.
 - `GridBackground` once per page as the first child of a `relative` root, real
   content in a sibling `relative` wrapper.

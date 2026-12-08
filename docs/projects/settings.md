@@ -1,6 +1,31 @@
 # Project settings
 
-The Settings tab inside a project. Changes are saved with the form's Save button, except [run profiles](../run-profiles.md), which save one at a time.
+The Settings tab inside a project. The settings are split over four tabs:
+
+| Tab | Holds |
+| --- | --- |
+| **General** | [Project](#project), [Remote](#remote) |
+| **Agents** | [Agents](#agents), [Billing](#billing), [Run profiles](#run-profiles) |
+| **Prompts** | [Brief](#brief), [AI review](#ai-review) |
+| **Danger zone** | [Delete the project](#danger-zone) |
+
+The tab you are on is kept in the address (`?tab=agents`), so a save or a reload stays on it.
+
+## Saving
+
+The bar at the top, with the title, the tabs, **Revert** and **Save changes**, stays in view while the page scrolls. As soon as a field changes, it shows **Unsaved changes**, and each tab with an edit gets a dot. Edits on every tab are kept while you switch between them, and one **Save changes** saves them all. **Revert** puts every field back as saved.
+
+Some things act straight away instead of waiting for Save: [run profiles](../run-profiles.md) (saved one at a time), Push and Publish under Remote, and deleting the project.
+
+### Leaving with unsaved changes
+
+With unsaved changes, leaving the page (a top bar link, another tab in the project bar, Back, the gear) asks first:
+
+- **Save**: saves, then goes where you were headed. If the save fails, you stay.
+- **Discard**: drops the edits and goes.
+- **Stay**: closes the question and keeps the edits.
+
+Switching tabs within settings never asks. Closing the window asks the same question when it would quit Factory; with **Keep in tray when closed** on, the window only hides and the edits are still there when you bring it back. A reload asks through the window's own prompt.
 
 ## Project
 
@@ -52,4 +77,4 @@ Delete the project. Cards and checkpoints go, the repository stays.
 
 ## Where it lives
 
-`src/pages/ProjectSettingsPage.tsx`; limits and options are read in `src-tauri/src/runner.rs` and `scheduler.rs`.
+`src/pages/ProjectSettingsPage.tsx`, with the tabbed layout in `src/pages/SettingsLayout.tsx` and the question on leaving in `src/app/leaveGuard.tsx`; limits and options are read in `src-tauri/src/runner.rs` and `scheduler.rs`.

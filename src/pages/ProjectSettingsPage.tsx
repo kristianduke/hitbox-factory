@@ -4,6 +4,7 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { useNavigate, useParams } from 'react-router'
 import { errorMessage } from '../api/client'
+import { useLeaveGuard } from '../app/leaveGuard'
 import { useDeleteProject, useProject, useUpdateProject } from '../api/queries'
 import { useGithubStatus, useProjectRemote, usePublishProject, usePushProject } from '../api/github'
 import { useApiKeyStatus, useProjectSpend } from '../api/runs'
@@ -22,8 +23,8 @@ import { SettingRow, Toggle } from '../components/ui/Toggle'
 import { useToast } from '../components/ui/Toast'
 import { EFFORTS, MODELS, PERMISSION_MODES } from '../domain'
 import { GithubAccount } from './GithubAccount'
-import { Page, PageHeader } from './Page'
 import { RunProfilesCard } from './RunProfilesCard'
+import { SettingsLayout, SPAN_ALL } from './SettingsLayout'
 
 export function ProjectSettingsPage() {
   const { projectId = '' } = useParams()
@@ -34,6 +35,24 @@ export function ProjectSettingsPage() {
 }
 
 type Draft = Omit<Project, 'id' | 'createdAt' | 'updatedAt'> & { budget: string; concurrent: string }
+
+/** The fields on each tab, to mark the tabs holding unsaved edits. */
+const TAB_FIELDS: Record<'general' | 'agents' | 'prompts', (keyof Draft)[]> = {
+  general: ['name', 'key', 'repoPath', 'baseBranch', 'active', 'pushAfterMerge'],
+  agents: [
+    'defaultModel',
+    'defaultEffort',
+    'concurrent',
+    'useWorktrees',
+    'cardMakerFolder',
+    'permissionMode',
+    'allowedTools',
+    'mcpConfigPath',
+    'billing',
+    'budget',
+  ],
+  prompts: ['brief', 'reviewInstructions'],
+}
 
 function Form({ project }: { project: Project }) {
   const update = useUpdateProject(project.id)
@@ -47,11 +66,14 @@ function Form({ project }: { project: Project }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }))
   const dirty = JSON.stringify(d) !== JSON.stringify(initial)
+  const tabDirty = (tab: keyof typeof TAB_FIELDS) =>
+    TAB_FIELDS[tab].some((k) => JSON.stringify(d[k]) !== JSON.stringify(initial[k]))
 
+  /** Saves every tab; resolves once saved, rejects (having said why) if not. */
   function save() {
     const budget = d.budget.trim() ? Number(d.budget) : null
-    update.mutate(
-      {
+    return update
+      .mutateAsync({
         name: d.name,
         key: d.key,
         repoPath: d.repoPath,
@@ -70,194 +92,213 @@ function Form({ project }: { project: Project }) {
         useWorktrees: d.useWorktrees,
         cardMakerFolder: d.cardMakerFolder,
         reviewInstructions: d.reviewInstructions,
-      },
-      {
-        onSuccess: () => toast.success('Project settings saved.'),
-        onError: (e) => toast.error(`Couldn’t save: ${errorMessage(e)}`),
-      },
-    )
+      })
+      .then(
+        () => toast.success('Project settings saved.'),
+        (e) => {
+          toast.error(`Couldn’t save: ${errorMessage(e)}`)
+          throw e
+        },
+      )
   }
+  const guard = useLeaveGuard({ dirty, save, what: 'project settings' })
+
+  const general = (
+    <>
+      <Card title="Project">
+        <div className="flex flex-col gap-5">
+          <div className="grid grid-cols-[1fr_7rem] gap-3">
+            <TextField label="Name" value={d.name} onChange={(v) => set('name', v)} />
+            <TextField
+              label="Key"
+              value={d.key}
+              onChange={(v) => set('key', v.toUpperCase())}
+              maxLength={6}
+              className="[&_input]:font-mono"
+              hint="Renames every card code."
+            />
+          </div>
+          <TextField
+            label="Repository folder"
+            value={d.repoPath}
+            onChange={(v) => set('repoPath', v)}
+            labelAccessory={
+              <Button
+                size="sm"
+                variant="ghost"
+                notch="none"
+                icon={FolderOpen}
+                onClick={async () => {
+                  const dir = await openDialog({ directory: true })
+                  if (typeof dir === 'string') set('repoPath', dir)
+                }}
+              >
+                Browse…
+              </Button>
+            }
+          />
+          <TextField
+            label="Base branch"
+            value={d.baseBranch}
+            onChange={(v) => set('baseBranch', v)}
+            hint="Cards branch from here and merge back on approval."
+          />
+          <SettingRow label="Active" hint="Paused projects start no new agents.">
+            <Toggle checked={d.active} onChange={(v) => set('active', v)} label="Project active" />
+          </SettingRow>
+        </div>
+      </Card>
+
+      <RemoteCard
+        project={project}
+        pushAfterMerge={d.pushAfterMerge}
+        onPushAfterMerge={(v) => set('pushAfterMerge', v)}
+      />
+    </>
+  )
+
+  const agents = (
+    <>
+      <Card title="Agents">
+        <div className="flex flex-col gap-5">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <SelectField label="Default model" value={d.defaultModel} onChange={(v) => set('defaultModel', v)} options={MODELS} />
+            <SelectField label="Default effort" value={d.defaultEffort} onChange={(v) => set('defaultEffort', v)} options={EFFORTS} />
+            <TextField
+              label="Concurrent agents"
+              value={d.concurrent}
+              onChange={(v) => set('concurrent', v.replace(/\D/g, '').slice(0, 2))}
+              inputMode="numeric"
+              hint="1–16 at once. Only one in the project folder."
+            />
+          </div>
+          <SettingRow
+            label="Use worktrees"
+            hint="The default for new cards: each gets its own copy of the repository. Off: they work in the repository folder itself. Each card can override it."
+          >
+            <Toggle checked={d.useWorktrees} onChange={(v) => set('useWorktrees', v)} label="Use worktrees" />
+          </SettingRow>
+          <SettingRow
+            label="Card Maker can pick the project folder"
+            hint="Off: generated cards never suggest the folder. You can still set it on a card."
+          >
+            <Toggle
+              checked={d.cardMakerFolder}
+              onChange={(v) => set('cardMakerFolder', v)}
+              label="Card Maker can pick the project folder"
+            />
+          </SettingRow>
+          <SelectField
+            label="Permissions"
+            value={d.permissionMode}
+            onChange={(v) => set('permissionMode', v as PermissionMode)}
+            options={PERMISSION_MODES}
+          />
+          {d.permissionMode === 'acceptEdits' && (
+            <TagInput
+              label="Allowed commands"
+              value={d.allowedTools.map((t) => ({ label: t }))}
+              onChange={(tags) => set('allowedTools', tags.map((t) => t.label))}
+              placeholder="e.g. Bash(dotnet test:*)"
+              hint="Claude Code permission rules. Anything else is refused."
+            />
+          )}
+          <TextField
+            label="MCP config"
+            value={d.mcpConfigPath ?? ''}
+            onChange={(v) => set('mcpConfigPath', v)}
+            placeholder="Optional path to an MCP servers JSON"
+          />
+        </div>
+      </Card>
+
+      <Card title="Billing">
+        <div className="flex flex-col gap-5">
+          <SelectField
+            label="Runs are billed to"
+            value={d.billing}
+            onChange={(v) => set('billing', v as Billing)}
+            options={[
+              { value: 'subscription', label: 'Claude subscription', description: 'The CLI’s own login (Pro / Max). Costs shown are equivalents.' },
+              { value: 'api_key', label: 'API key', description: 'An Anthropic API key, kept in the OS keychain. Costs are real spend.' },
+            ]}
+            hint={
+              d.billing === 'api_key'
+                ? apiKey.data?.set
+                  ? `Uses the key ending ${apiKey.data.hint} (Settings).`
+                  : 'No API key set. Add one in Settings.'
+                : undefined
+            }
+          />
+          <TextField
+            label="Project budget (USD)"
+            value={d.budget}
+            onChange={(v) => set('budget', v.replace(/[^0-9.]/g, ''))}
+            inputMode="decimal"
+            placeholder="No limit"
+            hint="Total across all runs. Nothing new starts once it's reached."
+          />
+          <BudgetMeter spent={spend.data ?? 0} budget={project.budgetUsd} />
+        </div>
+      </Card>
+
+      <div className={SPAN_ALL}>
+        <RunProfilesCard projectId={project.id} />
+      </div>
+    </>
+  )
+
+  const prompts = (
+    <>
+      <Card title="Brief" description="Added to every agent's prompt." className={SPAN_ALL}>
+        <TextAreaField
+          label="Project brief"
+          value={d.brief}
+          onChange={(v) => set('brief', v)}
+          rows={10}
+          placeholder={'A 2D fighting game in Unity 6.\nGameplay code lives in Assets/Scripts/Gameplay.\nUse the new Input System. Prefer ScriptableObjects for data.'}
+        />
+      </Card>
+
+      <Card title="AI review" description="Added to the reviewer's prompt for cards in Review." className={SPAN_ALL}>
+        <TextAreaField
+          label="Extra checks"
+          value={d.reviewInstructions}
+          onChange={(v) => set('reviewInstructions', v)}
+          rows={4}
+          placeholder={'Check for SQL injection.\nFlag any new dependency.'}
+        />
+      </Card>
+    </>
+  )
+
+  const danger = (
+    <Card title="Danger zone" className="border-danger-line">
+      <SettingRow label="Delete this project" hint="Removes its cards and checkpoints. The repository is untouched.">
+        <Button variant="danger" icon={Trash2} onClick={() => setConfirmDelete(true)}>
+          Delete project
+        </Button>
+      </SettingRow>
+    </Card>
+  )
 
   return (
-    <Page className="max-w-3xl!">
-      <PageHeader
+    <>
+      <SettingsLayout
+        id="project-settings"
         title="Project settings"
-        actions={
-          <>
-            <Button variant="ghost" disabled={!dirty} onClick={() => setD(initial)}>
-              Revert
-            </Button>
-            <Button variant="primary" disabled={!dirty} loading={update.isPending} onClick={save}>
-              Save changes
-            </Button>
-          </>
-        }
+        tabs={[
+          { id: 'general', label: 'General', dirty: tabDirty('general'), content: general },
+          { id: 'agents', label: 'Agents', dirty: tabDirty('agents'), content: agents },
+          { id: 'prompts', label: 'Prompts', dirty: tabDirty('prompts'), content: prompts },
+          { id: 'danger', label: 'Danger zone', content: danger },
+        ]}
+        dirty={dirty}
+        saving={update.isPending}
+        onSave={() => void save().catch(() => {})}
+        onRevert={() => setD(initial)}
       />
-
-      <div className="flex flex-col gap-4">
-        <Card title="Project">
-          <div className="flex flex-col gap-5">
-            <div className="grid grid-cols-[1fr_7rem] gap-3">
-              <TextField label="Name" value={d.name} onChange={(v) => set('name', v)} />
-              <TextField
-                label="Key"
-                value={d.key}
-                onChange={(v) => set('key', v.toUpperCase())}
-                maxLength={6}
-                className="[&_input]:font-mono"
-                hint="Renames every card code."
-              />
-            </div>
-            <TextField
-              label="Repository folder"
-              value={d.repoPath}
-              onChange={(v) => set('repoPath', v)}
-              labelAccessory={
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  notch="none"
-                  icon={FolderOpen}
-                  onClick={async () => {
-                    const dir = await openDialog({ directory: true })
-                    if (typeof dir === 'string') set('repoPath', dir)
-                  }}
-                >
-                  Browse…
-                </Button>
-              }
-            />
-            <TextField
-              label="Base branch"
-              value={d.baseBranch}
-              onChange={(v) => set('baseBranch', v)}
-              hint="Cards branch from here and merge back on approval."
-            />
-            <SettingRow label="Active" hint="Paused projects start no new agents.">
-              <Toggle checked={d.active} onChange={(v) => set('active', v)} label="Project active" />
-            </SettingRow>
-          </div>
-        </Card>
-
-        <RemoteCard
-          project={project}
-          pushAfterMerge={d.pushAfterMerge}
-          onPushAfterMerge={(v) => set('pushAfterMerge', v)}
-        />
-
-        <Card title="Brief" description="Added to every agent's prompt.">
-          <TextAreaField
-            label="Project brief"
-            value={d.brief}
-            onChange={(v) => set('brief', v)}
-            rows={8}
-            placeholder={'A 2D fighting game in Unity 6.\nGameplay code lives in Assets/Scripts/Gameplay.\nUse the new Input System. Prefer ScriptableObjects for data.'}
-          />
-        </Card>
-
-        <Card title="AI review" description="Added to the reviewer's prompt for cards in Review.">
-          <TextAreaField
-            label="Extra checks"
-            value={d.reviewInstructions}
-            onChange={(v) => set('reviewInstructions', v)}
-            rows={3}
-            placeholder={'Check for SQL injection.\nFlag any new dependency.'}
-          />
-        </Card>
-
-        <Card title="Agents">
-          <div className="flex flex-col gap-5">
-            <div className="grid gap-3 sm:grid-cols-3">
-              <SelectField label="Default model" value={d.defaultModel} onChange={(v) => set('defaultModel', v)} options={MODELS} />
-              <SelectField label="Default effort" value={d.defaultEffort} onChange={(v) => set('defaultEffort', v)} options={EFFORTS} />
-              <TextField
-                label="Concurrent agents"
-                value={d.concurrent}
-                onChange={(v) => set('concurrent', v.replace(/\D/g, '').slice(0, 2))}
-                inputMode="numeric"
-                hint="1–16 at once. Only one in the project folder."
-              />
-            </div>
-            <SettingRow
-              label="Use worktrees"
-              hint="The default for new cards: each gets its own copy of the repository. Off: they work in the repository folder itself. Each card can override it."
-            >
-              <Toggle checked={d.useWorktrees} onChange={(v) => set('useWorktrees', v)} label="Use worktrees" />
-            </SettingRow>
-            <SettingRow
-              label="Card Maker can pick the project folder"
-              hint="Off: generated cards never suggest the folder. You can still set it on a card."
-            >
-              <Toggle
-                checked={d.cardMakerFolder}
-                onChange={(v) => set('cardMakerFolder', v)}
-                label="Card Maker can pick the project folder"
-              />
-            </SettingRow>
-            <SelectField
-              label="Permissions"
-              value={d.permissionMode}
-              onChange={(v) => set('permissionMode', v as PermissionMode)}
-              options={PERMISSION_MODES}
-            />
-            {d.permissionMode === 'acceptEdits' && (
-              <TagInput
-                label="Allowed commands"
-                value={d.allowedTools.map((t) => ({ label: t }))}
-                onChange={(tags) => set('allowedTools', tags.map((t) => t.label))}
-                placeholder="e.g. Bash(dotnet test:*)"
-                hint="Claude Code permission rules. Anything else is refused."
-              />
-            )}
-            <TextField
-              label="MCP config"
-              value={d.mcpConfigPath ?? ''}
-              onChange={(v) => set('mcpConfigPath', v)}
-              placeholder="Optional path to an MCP servers JSON"
-            />
-          </div>
-        </Card>
-
-        <RunProfilesCard projectId={project.id} />
-
-        <Card title="Billing">
-          <div className="flex flex-col gap-5">
-            <SelectField
-              label="Runs are billed to"
-              value={d.billing}
-              onChange={(v) => set('billing', v as Billing)}
-              options={[
-                { value: 'subscription', label: 'Claude subscription', description: 'The CLI’s own login (Pro / Max). Costs shown are equivalents.' },
-                { value: 'api_key', label: 'API key', description: 'An Anthropic API key, kept in the OS keychain. Costs are real spend.' },
-              ]}
-              hint={
-                d.billing === 'api_key'
-                  ? apiKey.data?.set
-                    ? `Uses the key ending ${apiKey.data.hint} (Settings).`
-                    : 'No API key set. Add one in Settings.'
-                  : undefined
-              }
-            />
-            <TextField
-              label="Project budget (USD)"
-              value={d.budget}
-              onChange={(v) => set('budget', v.replace(/[^0-9.]/g, ''))}
-              inputMode="decimal"
-              placeholder="No limit"
-              hint="Total across all runs. Nothing new starts once it's reached."
-            />
-            <BudgetMeter spent={spend.data ?? 0} budget={project.budgetUsd} />
-          </div>
-        </Card>
-
-        <Card title="Danger zone" className="border-danger-line">
-          <SettingRow label="Delete this project" hint="Removes its cards and checkpoints. The repository is untouched.">
-            <Button variant="danger" icon={Trash2} onClick={() => setConfirmDelete(true)}>
-              Delete project
-            </Button>
-          </SettingRow>
-        </Card>
-      </div>
+      {guard.dialog}
 
       <Dialog
         open={confirmDelete}
@@ -275,7 +316,11 @@ function Form({ project }: { project: Project }) {
               loading={remove.isPending}
               onClick={() =>
                 remove.mutate(project.id, {
-                  onSuccess: () => navigate('/'),
+                  onSuccess: () => {
+                    // Nothing left to save: no asking on the way out.
+                    guard.release()
+                    navigate('/')
+                  },
                   onError: (e) => toast.error(errorMessage(e)),
                 })
               }
@@ -285,7 +330,7 @@ function Form({ project }: { project: Project }) {
           </>
         }
       />
-    </Page>
+    </>
   )
 }
 

@@ -4,6 +4,12 @@ Settings is the gear in the top bar. These apply across all projects. Each proje
 
 ## Settings
 
+Three tabs: **General** (Claude Code, Concurrent agents, Keep in tray when closed, Sounds), **Accounts** (API key, GitHub) and **Updates**. The tab you are on is kept in the address (`?tab=accounts`).
+
+The bar at the top stays in view while the page scrolls. It shows **Unsaved changes** as soon as a field changes, and **Save changes** saves them. The API key's own Save key and Remove, GitHub sign in and out, and the update buttons act straight away and are not part of Save changes.
+
+Leaving with unsaved changes asks first, as in [project settings](../projects/settings.md#leaving-with-unsaved-changes): **Save** saves and goes, **Discard** goes without saving, **Stay** keeps the edits. Switching tabs never asks.
+
 - **Claude Code**: the executable. Leave it empty and Factory finds it. Browse to choose one. The card shows which one it will use, or why it cannot find one.
 - **API key**: for projects billed to an API key. Stored in Windows Credential Manager. The screen only shows whether one is set and its last characters. Replace or clear it here.
 - **GitHub**: sign in or out. See [GitHub](../projects/github.md).
@@ -30,4 +36,4 @@ Updates are signed, and the app checks the signature before installing. They com
 
 ## Where it lives
 
-`src/pages/SettingsPage.tsx`, `src/app/Updates.tsx`; `src-tauri/src/updates.rs`, `tray.rs`, `secrets.rs`; the release script is `scripts/release.mjs`.
+`src/pages/SettingsPage.tsx` (layout in `src/pages/SettingsLayout.tsx`, the question on leaving in `src/app/leaveGuard.tsx`), `src/app/Updates.tsx`; `src-tauri/src/updates.rs`, `tray.rs`, `secrets.rs`; the release script is `scripts/release.mjs`.
