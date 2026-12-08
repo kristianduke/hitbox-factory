@@ -2,7 +2,10 @@
 //! setup. Plain functions over a `&Connection`, like `store`; the processes
 //! themselves are `profile_runner`'s.
 
+use std::path::{Path, PathBuf};
+
 use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::models::*;
@@ -47,37 +50,81 @@ pub fn get_run_profile(db: &Connection, id: &str) -> AppResult<RunProfile> {
 pub fn create_run_profile(db: &Connection, project_id: &str, input: RunProfileInput) -> AppResult<RunProfile> {
     get_project(db, project_id)?;
     let p = clean(input)?;
-    let order: i32 =
-        db.query_row("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM run_profiles WHERE project_id = ?1", [project_id], |r| {
-            r.get(0)
-        })?;
+    write_through(db, project_id, |db| insert(db, project_id, &p, None))
+}
+
+/// Add a clean profile: last, or at `order`.
+fn insert(db: &Connection, project_id: &str, p: &RunProfileInput, order: Option<i32>) -> AppResult<RunProfile> {
+    let order: i32 = match order {
+        Some(o) => o,
+        None => db.query_row(
+            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM run_profiles WHERE project_id = ?1",
+            [project_id],
+            |r| r.get(0),
+        )?,
+    };
     let id = new_id();
     db.execute(
         "INSERT INTO run_profiles (id, project_id, name, steps, working_dir, env, url, setup_command, copy_files,
                                    sort_order, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
-        params![id, project_id, p.name, p.steps, p.working_dir, p.env, p.url, p.setup_command, p.copy_files, order, now()],
+        params![
+            id,
+            project_id,
+            p.name,
+            serde_json::to_string(&p.steps)?,
+            p.working_dir,
+            serde_json::to_string(&p.env)?,
+            p.url,
+            p.setup_command,
+            serde_json::to_string(&p.copy_files)?,
+            order,
+            now()
+        ],
     )?;
     get_run_profile(db, &id)
 }
 
 pub fn update_run_profile(db: &Connection, id: &str, input: RunProfileInput) -> AppResult<RunProfile> {
     let p = clean(input)?;
+    let project_id = get_run_profile(db, id)?.project_id;
+    write_through(db, &project_id, |db| {
+        replace(db, id, &p, None)?;
+        get_run_profile(db, id)
+    })
+}
+
+/// Replace a profile's fields with clean ones, and its place if `order` is given.
+fn replace(db: &Connection, id: &str, p: &RunProfileInput, order: Option<i32>) -> AppResult<()> {
     let changed = db.execute(
         "UPDATE run_profiles SET name = ?1, steps = ?2, working_dir = ?3, env = ?4, url = ?5, setup_command = ?6,
-                                 copy_files = ?7, updated_at = ?8
-         WHERE id = ?9",
-        params![p.name, p.steps, p.working_dir, p.env, p.url, p.setup_command, p.copy_files, now(), id],
+                                 copy_files = ?7, sort_order = COALESCE(?8, sort_order), updated_at = ?9
+         WHERE id = ?10",
+        params![
+            p.name,
+            serde_json::to_string(&p.steps)?,
+            p.working_dir,
+            serde_json::to_string(&p.env)?,
+            p.url,
+            p.setup_command,
+            serde_json::to_string(&p.copy_files)?,
+            order,
+            now(),
+            id
+        ],
     )?;
     if changed == 0 {
         return Err(AppError::NotFound("That run profile no longer exists.".into()));
     }
-    get_run_profile(db, id)
+    Ok(())
 }
 
 pub fn delete_run_profile(db: &Connection, id: &str) -> AppResult<()> {
-    db.execute("DELETE FROM run_profiles WHERE id = ?1", [id])?;
-    Ok(())
+    let Some(project_id) = get_run_profile(db, id).ok().map(|p| p.project_id) else { return Ok(()) };
+    write_through(db, &project_id, |db| {
+        db.execute("DELETE FROM run_profiles WHERE id = ?1", [id])?;
+        Ok(())
+    })
 }
 
 // ------------------------------------------------------------------- setup
@@ -137,20 +184,304 @@ pub fn mark_main_setup_ran(db: &Connection, profile_id: &str, folder: &str) -> A
     Ok(())
 }
 
-// ------------------------------------------------------------------- rules
+// ------------------------------------------------------ the repository file
+//
+// A project may keep its profiles in its own repository, so they travel with
+// it: `.hitbox/run-profiles.json`, holding each profile's portable fields. Once
+// a project keeps them there (`run_profiles_in_repo`), the file is the source
+// of truth: listing profiles makes the app's the file's, and every edit is
+// written back to it. Profiles are matched by name, so one keeps its id, and
+// with it the setup state and active choice this machine has for it. The app
+// never commits the file; the person does.
 
-/// A profile as stored: trimmed, checked, lists as JSON.
-struct Clean {
+/// Where a project keeps its run profiles, from its repository root.
+pub const PROFILES_FILE: &str = ".hitbox/run-profiles.json";
+/// The file format this app reads and writes.
+const FILE_VERSION: u32 = 1;
+
+/// A profile as the file holds it: no ids, project, order (the list's own)
+/// or timestamps. Unknown fields are an error, so a typo is caught.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FileProfile {
     name: String,
-    steps: String,
+    steps: Vec<ProfileStep>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     working_dir: String,
-    env: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     setup_command: Option<String>,
-    copy_files: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    env: Vec<EnvVar>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    copy_files: Vec<String>,
 }
 
-fn clean(input: RunProfileInput) -> AppResult<Clean> {
+impl From<FileProfile> for RunProfileInput {
+    fn from(f: FileProfile) -> Self {
+        RunProfileInput {
+            name: f.name,
+            steps: f.steps,
+            working_dir: f.working_dir,
+            env: f.env,
+            url: f.url,
+            setup_command: f.setup_command,
+            copy_files: f.copy_files,
+        }
+    }
+}
+
+impl From<RunProfileInput> for FileProfile {
+    fn from(p: RunProfileInput) -> Self {
+        FileProfile {
+            name: p.name,
+            steps: p.steps,
+            working_dir: p.working_dir,
+            url: p.url,
+            setup_command: p.setup_command,
+            env: p.env,
+            copy_files: p.copy_files,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFile {
+    version: u32,
+    profiles: Vec<serde_json::Value>,
+}
+
+#[derive(Serialize)]
+struct FileOut {
+    version: u32,
+    profiles: Vec<FileProfile>,
+}
+
+/// The file's profiles, each cleaned as the editor's are. The first problem
+/// is the error, saying which profile it's in.
+pub fn parse_profiles_file(text: &str) -> AppResult<Vec<RunProfileInput>> {
+    let raw: RawFile =
+        serde_json::from_str(text).map_err(|e| AppError::Invalid(format!("{PROFILES_FILE} isn't valid: {e}.")))?;
+    if raw.version != FILE_VERSION {
+        return Err(AppError::Invalid(format!(
+            "{PROFILES_FILE} is version {}; this app reads version {FILE_VERSION}. Update Hitbox Factory.",
+            raw.version
+        )));
+    }
+    let mut out: Vec<RunProfileInput> = Vec::new();
+    for (i, value) in raw.profiles.into_iter().enumerate() {
+        let which = match value.get("name").and_then(|n| n.as_str()).map(str::trim) {
+            Some(name) if !name.is_empty() => format!("Profile {} (“{name}”) in {PROFILES_FILE}", i + 1),
+            _ => format!("Profile {} in {PROFILES_FILE}", i + 1),
+        };
+        let entry: FileProfile =
+            serde_json::from_value(value).map_err(|e| AppError::Invalid(format!("{which}: {e}.")))?;
+        let p = clean(entry.into()).map_err(|e| AppError::Invalid(format!("{which}: {e}")))?;
+        if out.iter().any(|o| o.name.eq_ignore_ascii_case(&p.name)) {
+            return Err(AppError::Invalid(format!("Two profiles in {PROFILES_FILE} are named “{}”.", p.name)));
+        }
+        out.push(p);
+    }
+    Ok(out)
+}
+
+/// The file's text for `profiles`, in order: pretty JSON, so diffs read well.
+pub fn render_profiles_file(profiles: &[RunProfileInput]) -> AppResult<String> {
+    let out = FileOut { version: FILE_VERSION, profiles: profiles.iter().cloned().map(FileProfile::from).collect() };
+    let mut text = serde_json::to_string_pretty(&out)?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// A profile's portable fields, as the file holds them.
+fn portable(p: RunProfile) -> RunProfileInput {
+    RunProfileInput {
+        name: p.name,
+        steps: p.steps,
+        working_dir: p.working_dir,
+        env: p.env,
+        url: p.url,
+        setup_command: p.setup_command,
+        copy_files: p.copy_files,
+    }
+}
+
+fn portable_list(db: &Connection, project_id: &str) -> AppResult<Vec<RunProfileInput>> {
+    Ok(list_run_profiles(db, project_id)?.into_iter().map(portable).collect())
+}
+
+fn file_path(project: &Project) -> PathBuf {
+    Path::new(&project.repo_path).join(PROFILES_FILE)
+}
+
+/// The file's profiles, or None if it isn't there.
+fn read_file(project: &Project) -> AppResult<Option<Vec<RunProfileInput>>> {
+    match std::fs::read_to_string(file_path(project)) {
+        Ok(text) => parse_profiles_file(&text).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(AppError::Invalid(format!("{PROFILES_FILE} can't be read: {e}"))),
+    }
+}
+
+/// Write `profiles` to the file, creating `.hitbox/` if needed. Left alone
+/// when it already says exactly that.
+fn write_file(project: &Project, profiles: &[RunProfileInput]) -> AppResult<()> {
+    if !Path::new(&project.repo_path).is_dir() {
+        return Err(AppError::Invalid("The project's folder no longer exists.".into()));
+    }
+    if let Some(p) = profiles.iter().enumerate().find_map(|(i, p)| {
+        profiles[..i].iter().any(|o| o.name.eq_ignore_ascii_case(&p.name)).then_some(p)
+    }) {
+        return Err(AppError::Invalid(format!(
+            "Two profiles are named “{}”. Names must differ to keep profiles in the repository.",
+            p.name
+        )));
+    }
+    let path = file_path(project);
+    let text = render_profiles_file(profiles)?;
+    if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, text)?;
+    Ok(())
+}
+
+fn in_repo(db: &Connection, project_id: &str) -> AppResult<bool> {
+    db.query_row("SELECT run_profiles_in_repo FROM projects WHERE id = ?1", [project_id], |r| r.get(0))
+        .optional()?
+        .ok_or_else(|| AppError::NotFound("That project no longer exists.".into()))
+}
+
+fn set_in_repo(db: &Connection, project_id: &str, on: bool) -> AppResult<()> {
+    db.execute("UPDATE projects SET run_profiles_in_repo = ?1 WHERE id = ?2", params![on, project_id])?;
+    Ok(())
+}
+
+/// Make the project's profiles `file`'s, in its order. Matched by name
+/// (ignoring case), so a profile keeps its id; unchanged ones aren't touched.
+/// Returns the ids of profiles that went.
+fn apply(db: &Connection, project_id: &str, file: &[RunProfileInput]) -> AppResult<Vec<String>> {
+    let mut rows = list_run_profiles(db, project_id)?;
+    for (i, want) in file.iter().enumerate() {
+        let order = i as i32;
+        match rows.iter().position(|r| r.name.eq_ignore_ascii_case(&want.name)) {
+            Some(at) => {
+                let row = rows.remove(at);
+                if row.sort_order != order || &portable(row.clone()) != want {
+                    replace(db, &row.id, want, Some(order))?;
+                }
+            }
+            None => {
+                insert(db, project_id, want, Some(order))?;
+            }
+        }
+    }
+    let gone: Vec<String> = rows.into_iter().map(|r| r.id).collect();
+    for id in &gone {
+        db.execute("DELETE FROM run_profiles WHERE id = ?1", [id])?;
+    }
+    Ok(gone)
+}
+
+/// An edit to a project's profiles. Kept in the repository, the file is read
+/// first (so changes made there aren't lost, and a broken file isn't written
+/// over), then the edit is written back to it; if that fails, the edit is
+/// undone.
+fn write_through<T>(db: &Connection, project_id: &str, edit: impl FnOnce(&Connection) -> AppResult<T>) -> AppResult<T> {
+    if !in_repo(db, project_id)? {
+        return edit(db);
+    }
+    let project = get_project(db, project_id)?;
+    match read_file(&project) {
+        Ok(Some(file)) => {
+            apply(db, project_id, &file)?;
+        }
+        Ok(None) => {}
+        Err(e) => return Err(AppError::Invalid(format!("{e} Fix the file, then try again."))),
+    }
+    let tx = db.unchecked_transaction()?;
+    let out = edit(&tx)?;
+    write_file(&project, &portable_list(&tx, project_id)?)?;
+    tx.commit()?;
+    Ok(out)
+}
+
+/// The file's state, and the ids of profiles a sync removed (their runs
+/// should stop).
+pub struct Synced {
+    pub file: RunProfilesFile,
+    pub removed: Vec<String>,
+}
+
+/// How the project's profiles file stands. Kept in the repository and
+/// loading cleanly, the app's profiles are made the file's first.
+pub fn sync_profiles_file(db: &Connection, project_id: &str) -> AppResult<Synced> {
+    let project = get_project(db, project_id)?;
+    let linked = in_repo(db, project_id)?;
+    let read = read_file(&project);
+    let removed = match (&read, linked) {
+        (Ok(Some(file)), true) => apply(db, project_id, file)?,
+        _ => Vec::new(),
+    };
+    let current = portable_list(db, project_id)?;
+    let file = RunProfilesFile {
+        path: PROFILES_FILE.into(),
+        in_repo: linked,
+        exists: !matches!(read, Ok(None)),
+        count: read.as_ref().ok().and_then(|f| f.as_ref()).map(|f| f.len() as u32),
+        in_sync: matches!(&read, Ok(Some(f)) if *f == current),
+        error: read.err().map(|e| e.to_string()),
+    };
+    Ok(Synced { file, removed })
+}
+
+/// Save the project's profiles to the file and keep them there from now on.
+/// Overwrites whatever the file said.
+pub fn save_profiles_file(db: &Connection, project_id: &str) -> AppResult<RunProfilesFile> {
+    let project = get_project(db, project_id)?;
+    write_file(&project, &portable_list(db, project_id)?)?;
+    set_in_repo(db, project_id, true)?;
+    Ok(sync_profiles_file(db, project_id)?.file)
+}
+
+/// Make the project's profiles the file's and keep them there from now on.
+/// Profiles not in the file go.
+pub fn load_profiles_file(db: &Connection, project_id: &str) -> AppResult<Synced> {
+    let project = get_project(db, project_id)?;
+    let file = read_file(&project)?
+        .ok_or_else(|| AppError::NotFound(format!("There's no {PROFILES_FILE} in the project folder.")))?;
+    let removed = apply(db, project_id, &file)?;
+    set_in_repo(db, project_id, true)?;
+    Ok(Synced { file: sync_profiles_file(db, project_id)?.file, removed })
+}
+
+/// Stop keeping the project's profiles in the repository. The app keeps
+/// them as they are; the file is left alone.
+pub fn unlink_profiles_file(db: &Connection, project_id: &str) -> AppResult<RunProfilesFile> {
+    set_in_repo(db, project_id, false)?;
+    Ok(sync_profiles_file(db, project_id)?.file)
+}
+
+/// A new project whose repository already has the file keeps its profiles
+/// there: they load on the first list. A broken file shows its error then.
+pub fn adopt_profiles_file(db: &Connection, project_id: &str) -> AppResult<()> {
+    let project = get_project(db, project_id)?;
+    if file_path(&project).exists() {
+        set_in_repo(db, project_id, true)?;
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------- rules
+
+/// A profile as stored: trimmed and checked. The one place the rules live,
+/// for the editor and the repository file alike.
+fn clean(input: RunProfileInput) -> AppResult<RunProfileInput> {
     let name = input.name.trim().to_string();
     if name.is_empty() {
         return Err(AppError::Invalid("The name can't be empty.".into()));
@@ -191,14 +522,14 @@ fn clean(input: RunProfileInput) -> AppResult<Clean> {
     }
 
     let optional = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    Ok(Clean {
+    Ok(RunProfileInput {
         name,
-        steps: serde_json::to_string(&steps)?,
+        steps,
         working_dir,
-        env: serde_json::to_string(&env)?,
+        env,
         url: optional(input.url),
         setup_command: optional(input.setup_command),
-        copy_files: serde_json::to_string(&files)?,
+        copy_files: files,
     })
 }
 
